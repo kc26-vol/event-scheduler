@@ -4,17 +4,12 @@ import { useState, type FormEvent } from "react";
 import { accountRequest } from "./AccountRequest";
 
 interface Props {
-  token: string | null;
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
 }
 
-export default function AccountRegistration({
-  token,
-  busy,
-  onBusyChange,
-}: Props) {
-  const [sent, setSent] = useState(false);
+export default function AccountRegistration({ busy, onBusyChange }: Props) {
+  const [delivery, setDelivery] = useState<"email" | "terminal">();
   const [error, setError] = useState("");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -22,16 +17,14 @@ export default function AccountRegistration({
     onBusyChange(true);
     setError("");
     try {
-      if (token !== null) {
-        await accountRequest("redeem", { token });
-        location.replace("/");
-        return;
-      }
-      setSent(false);
-      await accountRequest("register", {
-        email: new FormData(event.currentTarget).get("email"),
-      });
-      setSent(true);
+      setDelivery(undefined);
+      const result = await accountRequest<{ delivery: "email" | "terminal" }>(
+        "register",
+        {
+          email: new FormData(event.currentTarget).get("email"),
+        },
+      );
+      setDelivery(result.delivery);
     } catch (error) {
       setError(
         error instanceof Error
@@ -44,37 +37,28 @@ export default function AccountRegistration({
 
   return (
     <form onSubmit={submit}>
-      {token !== null ? (
-        <>
-          <p>
-            下のボタンを押すと、メールアドレスの確認が完了し、ログインできます。
-          </p>
-          <button disabled={busy}>ログインする</button>
-          {error && <a href="/login">新しいログインリンクを受け取る</a>}
-        </>
-      ) : (
-        <>
-          <p>管理者に届け出たメールアドレスにログインリンクを送ります。</p>
-          <label>
-            メールアドレス
-            <input
-              type="email"
-              name="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              required
-              onChange={() => setSent(false)}
-            />
-          </label>
-          <button className="auth-email-start" disabled={busy}>
-            ログインリンクを送る
-          </button>
-          {sent && (
-            <p role="status">
-              入力したアドレスが名簿に登録されていれば、ログイン用のリンクが届きます。20分以内にリンクを開いてください。
-            </p>
-          )}
-        </>
+      <p>登録時に使用したメールアドレスにログインリンクを送信します。</p>
+      <label>
+        メールアドレス
+        <input
+          type="email"
+          name="email"
+          autoComplete="email"
+          autoCapitalize="none"
+          required
+          onChange={() => setDelivery(undefined)}
+        />
+      </label>
+      <button className="auth-email-start" disabled={busy}>
+        ログインリンクを送る
+      </button>
+      {delivery && (
+        <p role="status">
+          {delivery === "terminal"
+            ? "登録済みのアドレスの場合、開発サーバーのターミナルに「Local sign-in link:」が表示されます。"
+            : "登録済みのアドレスの場合、メールでログインリンクが届きます。"}
+          20分以内にリンクを開いてください。
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
     </form>

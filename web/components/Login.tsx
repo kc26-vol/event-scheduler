@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { FirebaseWebConfig } from "@/lib/provider-config";
 import AuthMethodIcon from "./AuthMethodIcon";
 import AccountRegistration from "./AccountRegistration";
+import { accountRequest } from "./AccountRequest";
 import ProviderButton from "./ProviderButton";
 
 interface Props {
@@ -25,53 +26,66 @@ export default function Login({
 }: Props) {
   const [error, setError] = useState(initialError || "");
   const [busy, setBusy] = useState(false);
-  const [token, setToken] = useState<string | null>();
+  const [emailLink, setEmailLink] = useState<
+    "checking" | "absent" | "redeeming" | "failed"
+  >("checking");
   useEffect(() => {
-    function readEmailLink() {
-      const value = new URLSearchParams(location.hash.slice(1)).get("token");
-      if (value !== null) {
-        setToken(value);
-        // Keep the credential in memory until the user confirms.
-        history.replaceState(
-          history.state,
-          "",
-          location.pathname + location.search,
+    async function openEmailLink() {
+      const token = new URLSearchParams(location.hash.slice(1)).get("token");
+      if (token === null) {
+        setEmailLink((state) => (state === "checking" ? "absent" : state));
+        return;
+      }
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname + location.search,
+      );
+      setEmailLink("redeeming");
+      try {
+        await accountRequest("redeem", { token });
+        location.replace("/");
+      } catch (error) {
+        setError(
+          error instanceof Error ? error.message : "ログインできませんでした。",
         );
-      } else {
-        setToken((previous) => previous ?? null);
+        setEmailLink("failed");
       }
     }
-    readEmailLink();
-    window.addEventListener("hashchange", readEmailLink);
-    return () => window.removeEventListener("hashchange", readEmailLink);
+    void openEmailLink();
+    window.addEventListener("hashchange", openEmailLink);
+    return () => window.removeEventListener("hashchange", openEmailLink);
   }, []);
   useEffect(() => {
-    if (signedIn && token === null) location.replace("/");
-  }, [signedIn, token]);
+    if (signedIn && emailLink === "absent") location.replace("/");
+  }, [signedIn, emailLink]);
   const methods = [
     { provider: "line", name: "LINE", available: line },
     { provider: "google", name: "Google", available: Boolean(firebase) },
     { provider: "github", name: "GitHub", available: github },
   ] as const;
 
-  if (signedIn && token == null) return null;
+  const showLoginMethods = emailLink === "checking" || emailLink === "absent";
+  if (signedIn && showLoginMethods) return null;
   return (
     <main className="auth">
       <div className="auth-card">
         <p>{title}</p>
         <h1>ログイン</h1>
         <section className="auth-section" aria-labelledby="email-login">
-          <h2 id="email-login">
-            {token != null ? "メールアドレスを確認" : "メールアドレスでログイン"}
-          </h2>
-          <AccountRegistration
-            key={token != null ? "confirm" : "email"}
-            token={token ?? null}
-            busy={busy}
-            onBusyChange={setBusy}
-          />
+          <h2 id="email-login">メールアドレスでログイン</h2>
+          {emailLink === "redeeming" ? (
+            <p role="status">ログインしています…</p>
+          ) : emailLink === "failed" ? (
+            <>
+              <p role="alert">{error}</p>
+              <a href="/login">新しいログインリンクを受け取る</a>
+            </>
+          ) : (
+            <AccountRegistration busy={busy} onBusyChange={setBusy} />
+          )}
         </section>
-        {token == null && (
+        {showLoginMethods && (
           <section className="auth-section" aria-labelledby="linked-login">
             <h2 id="linked-login">連携したアカウントでログイン</h2>
             <div className="auth-methods">

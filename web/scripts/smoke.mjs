@@ -40,18 +40,13 @@ async function fixtureEmailToken(email) {
   return token;
 }
 
-async function confirmEmailLogin(page, path, email) {
+async function signInWithEmailLink(page, path, email) {
   const token = await fixtureEmailToken(email);
-  await page.goto(alias + path + "#token=" + token);
-  const confirm = page.getByRole("button", {
-    name: "ログインする",
-    exact: true,
-  });
-  await confirm.waitFor();
-  assert.equal(page.url(), url + "/login");
-  assert.equal((await page.request.get(url + "/api/workspace")).status(), 401);
-  await confirm.click();
+  const link = alias + path + "#token=" + token;
+  await page.goto(link, { waitUntil: "commit" });
   await page.waitForURL(url + "/");
+  assert.equal((await page.request.get(url + "/api/workspace")).status(), 200);
+  return link;
 }
 
 async function verifyShiftPreferences(
@@ -423,7 +418,30 @@ try {
       }
       const adminContext = await browser.newContext();
       const adminPage = await adminContext.newPage();
-      await confirmEmailLogin(adminPage, "/register", "admin@example.test");
+      const usedLink = await signInWithEmailLink(
+        adminPage,
+        "/register",
+        "admin@example.test",
+      );
+      const [reused] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url() === url + "/auth/redeem" &&
+            response.request().method() === "POST",
+        ),
+        page.goto(usedLink, { waitUntil: "commit" }),
+      ]);
+      assert.equal(reused.status(), 410);
+      await page.getByRole("alert").filter({ hasText: "期限切れ" }).waitFor();
+      assert.equal(new URL(page.url()).hash.length, 0);
+      assert.equal(
+        (await page.request.get(url + "/api/workspace")).status(),
+        401,
+      );
+      await page
+        .getByRole("link", { name: "新しいログインリンクを受け取る" })
+        .click();
+      await email.waitFor();
       await adminPage.goto(url + "/accounts");
       await adminPage
         .getByRole("button", { name: "スタッフ表示に切り替える" })
@@ -443,7 +461,7 @@ try {
         .click();
       await adminPage.getByRole("link", { name: "アカウント管理" }).waitFor();
       assert.equal(adminPage.url(), url + "/schedule#timetable");
-      await confirmEmailLogin(page, "/login", "crew@example.test");
+      await signInWithEmailLink(page, "/login", "crew@example.test");
       await page
         .getByRole("heading", { name: "マイページ", exact: true })
         .waitFor();
