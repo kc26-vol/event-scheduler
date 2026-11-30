@@ -310,10 +310,7 @@ figure img {
   margin: 0;
 }
 .auth-email-start {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 0.6rem;
+  justify-self: stretch;
   min-height: 2.9rem;
   font-weight: 600;
 }
@@ -340,7 +337,6 @@ figure img {
   font-size: 0.82rem;
   font-weight: 600;
 }
-.auth-methods a:hover,
 .auth-methods button:enabled:hover {
   border-color: #245747;
   background: #f2f6f2;

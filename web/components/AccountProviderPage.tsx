@@ -1,5 +1,4 @@
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { currentAccount } from "@/lib/accounts";
 import { setting } from "@/lib/auth";
 import { getProviderConfig } from "@/lib/provider-config";
@@ -16,10 +15,9 @@ export default async function AccountProviderPage({
   const req = new Request("https://scheduler.local", {
     headers: await headers(),
   });
-  if (await currentAccount(req, env)) redirect("/");
-
   return (
     <Login
+      signedIn={Boolean(await currentAccount(req, env))}
       title={(await setting(env.DB, "app_title")) || "Event Scheduler"}
       {...getProviderConfig(env)}
       initialError={recoveryMessage(reason)}

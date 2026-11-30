@@ -1,35 +1,27 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent, type RefObject } from "react";
 import { accountRequest } from "./AccountRequest";
 
+interface Props {
+  token: string | null;
+  inputRef: RefObject<HTMLInputElement | null>;
+  busy: boolean;
+  onBusyChange: (busy: boolean) => void;
+}
+
 export default function AccountRegistration({
-  returning,
-}: {
-  returning: boolean;
-}) {
-  const [token, setToken] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  token,
+  inputRef,
+  busy,
+  onBusyChange,
+}: Props) {
   const [sent, setSent] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    const fragment = new URLSearchParams(location.hash.slice(1));
-    if (fragment.has("token")) {
-      setToken(fragment.get("token"));
-      // Keep the credential in memory for confirmation and out of browser history.
-      history.replaceState(
-        history.state,
-        "",
-        location.pathname + location.search,
-      );
-    }
-    setReady(true);
-  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
+    onBusyChange(true);
     setError("");
     try {
       if (token !== null) {
@@ -37,6 +29,7 @@ export default function AccountRegistration({
         location.replace("/");
         return;
       }
+      setSent(false);
       await accountRequest("register", {
         email: new FormData(event.currentTarget).get("email"),
       });
@@ -48,69 +41,48 @@ export default function AccountRegistration({
           : "処理できませんでした。もう一度お試しください。",
       );
     }
-    setBusy(false);
+    onBusyChange(false);
   }
 
   return (
-    <main className="auth">
-      <form onSubmit={submit} className="auth-card">
-        <h1>
-          {token !== null
-            ? "メールアドレスを確認"
-            : returning
-              ? "メールアドレスでログイン"
-              : "メールアドレスで始める"}
-        </h1>
-        {!ready ? (
-          <p>読み込み中…</p>
-        ) : token !== null ? (
-          <>
-            <p>
-              下のボタンを押すと、メールアドレスの確認が完了し、ログインできます。
-            </p>
-            <button disabled={busy}>ログインする</button>
-            {error && (
-              <a href="/register?mode=login">新しいログインリンクを受け取る</a>
-            )}
-          </>
-        ) : sent ? (
-          <>
+    <form onSubmit={submit}>
+      {token !== null ? (
+        <>
+          <p>
+            下のボタンを押すと、メールアドレスの確認が完了し、ログインできます。
+          </p>
+          <button disabled={busy}>ログインする</button>
+          {error && <a href="/login">新しいログインリンクを受け取る</a>}
+        </>
+      ) : (
+        <>
+          <p>
+            管理者に届け出たメールアドレスにログイン用のリンクを送ります。初めての方は、リンクからログインすると登録が完了します。
+          </p>
+          <label>
+            メールアドレス
+            <input
+              id="login-email"
+              type="email"
+              name="email"
+              ref={inputRef}
+              autoComplete="email"
+              autoCapitalize="none"
+              required
+              onChange={() => setSent(false)}
+            />
+          </label>
+          <button className="auth-email-start" disabled={busy}>
+            ログインリンクを送る
+          </button>
+          {sent && (
             <p role="status">
-              登録対象のメールアドレスにログイン用のリンクを送ります。メールに記載されたリンクを20分以内に開いてください。
+              入力したアドレスが名簿に登録されていれば、ログイン用のリンクが届きます。20分以内にリンクを開いてください。
             </p>
-            <button
-              className="light"
-              type="button"
-              onClick={() => setSent(false)}
-            >
-              メールアドレスを再入力
-            </button>
-          </>
-        ) : (
-          <>
-            <p>
-              {returning
-                ? "登録済みのメールアドレスに、ログイン用のリンクを送ります。"
-                : "管理者に届け出たメールアドレスを入力してください。メールに届くリンクから初回ログインできます。"}
-            </p>
-            <label>
-              メールアドレス
-              <input
-                type="email"
-                name="email"
-                autoComplete="email"
-                autoCapitalize="none"
-                required
-              />
-            </label>
-            <button disabled={busy}>
-              {busy ? "送信中…" : "ログインリンクを送る"}
-            </button>
-          </>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <a href="/login">ログイン方法の選択に戻る</a>
-      </form>
-    </main>
+          )}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </form>
   );
 }

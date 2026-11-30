@@ -1,11 +1,5 @@
-import AccountRegistration from "@/components/AccountRegistration";
+import { redirect } from "next/navigation";
 export const dynamic = "force-dynamic";
-export default async function Page({
-  searchParams,
-}: {
-  searchParams: Promise<{ mode?: string }>;
-}) {
-  return (
-    <AccountRegistration returning={(await searchParams).mode === "login"} />
-  );
+export default function Page() {
+  redirect("/login");
 }

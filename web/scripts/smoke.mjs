@@ -40,6 +40,20 @@ async function fixtureEmailToken(email) {
   return token;
 }
 
+async function confirmEmailLogin(page, path, email) {
+  const token = await fixtureEmailToken(email);
+  await page.goto(alias + path + "#token=" + token);
+  const confirm = page.getByRole("button", {
+    name: "ログインする",
+    exact: true,
+  });
+  await confirm.waitFor();
+  assert.equal(page.url(), url + "/login");
+  assert.equal((await page.request.get(url + "/api/workspace")).status(), 401);
+  await confirm.click();
+  await page.waitForURL(url + "/");
+}
+
 async function verifyShiftPreferences(
   adminPage,
   staffPage,
@@ -361,28 +375,39 @@ try {
         page = await context.newPage();
       await page.goto(alias + "/");
       assert.equal(page.url(), url + "/login");
-      await page.getByRole("link", { name: "メールアドレスで始める" }).click();
-      await page.locator('input[type="email"]').waitFor();
-      await page.goto(url + "/login");
+      const email = page.getByRole("textbox", {
+        name: "メールアドレス",
+        exact: true,
+      });
+      await email.waitFor();
+      await email.fill("unlisted@example.test");
       await page
-        .getByRole("link", { name: "メールアドレスでログイン" })
+        .getByRole("button", { name: "メールアドレスでログイン", exact: true })
         .click();
-      assert.equal(new URL(page.url()).searchParams.get("mode"), "login");
-      await page.locator('input[type="email"]').waitFor();
-      const scope = {
-        domain: new URL(url).hostname,
-        path: "/",
-        secure: true,
-        sameSite: "Lax",
-      };
+      assert.equal(
+        await email.evaluate((input) => document.activeElement === input),
+        true,
+      );
+      assert.equal(await email.inputValue(), "unlisted@example.test");
+      assert.equal(page.url(), url + "/login");
+      const [sendLink] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url() === url + "/auth/register" &&
+            response.request().method() === "POST",
+        ),
+        page.getByRole("button", { name: "ログインリンクを送る" }).click(),
+      ]);
+      assert.equal(sendLink.status(), 202);
+      await page.getByRole("status").waitFor();
+      for (const path of ["/register", "/register?mode=login"]) {
+        await page.goto(url + path);
+        await page.waitForURL(url + "/login");
+        await email.waitFor();
+      }
       const adminContext = await browser.newContext();
       const adminPage = await adminContext.newPage();
-      await adminContext.addCookies(
-        adminCookies.map((cookie) => {
-          const [name, value] = cookie.split("=");
-          return { ...scope, name, value, httpOnly: name === "es_session" };
-        }),
-      );
+      await confirmEmailLogin(adminPage, "/register", "admin@example.test");
       await adminPage.goto(url + "/accounts");
       await adminPage
         .getByRole("button", { name: "スタッフ表示に切り替える" })
@@ -402,18 +427,7 @@ try {
         .click();
       await adminPage.getByRole("link", { name: "アカウント管理" }).waitFor();
       assert.equal(adminPage.url(), url + "/schedule#timetable");
-      await page.goto(
-        alias +
-          "/register#token=" +
-          (await fixtureEmailToken("crew@example.test")),
-      );
-      const confirm = page.getByRole("button", {
-        name: "ログインする",
-        exact: true,
-      });
-      await confirm.waitFor();
-      assert.equal(page.url(), url + "/register");
-      await confirm.click();
+      await confirmEmailLogin(page, "/login", "crew@example.test");
       await page
         .getByRole("heading", { name: "マイページ", exact: true })
         .waitFor();
@@ -466,7 +480,7 @@ try {
         .getByRole("option", { name: "Crew" })
         .waitFor({ state: "attached" });
       console.log(
-        "Chrome registration page, staff-only access, timetable and first offline staff-page visit passed.",
+        "Chrome email sign-in, legacy registration links, staff-only access, timetable and first offline staff-page visit passed.",
       );
     } finally {
       await browser.close();

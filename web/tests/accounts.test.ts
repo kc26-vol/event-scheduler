@@ -60,7 +60,7 @@ test("invited users can sign in by email before and after linking LINE", async (
   function redeemMail(index: number) {
     const link = new URL(outbox[index].text.match(/https:\/\/[^\s<>]+/)![0]);
     assert.equal(link.origin, origin);
-    assert.equal(link.pathname, "/register");
+    assert.equal(link.pathname, "/login");
     assert.equal(link.search, "");
     const token = new URLSearchParams(link.hash.slice(1)).get("token");
     assert.ok(token);

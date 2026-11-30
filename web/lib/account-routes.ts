@@ -81,7 +81,7 @@ async function sendLoginLink(env: Bindings, email: string) {
       text:
         "以下のリンクを20分以内に開いてログインしてください。\n\n" +
         base +
-        "/register#token=" +
+        "/login#token=" +
         raw +
         "\n\n心当たりがない場合は、このメールを破棄してください。",
     });
