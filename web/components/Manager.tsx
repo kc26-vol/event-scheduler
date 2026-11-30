@@ -1,7 +1,7 @@
 "use client";
 import { StaffExclusions, AdminPreferenceEditor } from "./ShiftPreferences";
 import { Dialog } from "./Dialog";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { Schedule } from "@/lib/db";
 import { api, shortTime, type Task } from "./client";
@@ -86,10 +86,14 @@ export default function Manager({
   path,
   data,
   task,
+  feedback,
+  clearFeedback,
 }: {
   path: string;
   data: Schedule;
   task: Task;
+  feedback: ReactNode;
+  clearFeedback: () => void;
 }) {
   const parts = path.split("/").filter(Boolean);
   const resource =
@@ -108,8 +112,17 @@ export default function Manager({
   };
   const [edit, setEdit] = useState<Editor | null>(null),
     [query, setQuery] = useState(""),
-    [busy, setBusy] = useState(false),
+    [pending, setPending] = useState(0),
     [extra, setExtra] = useState<Editor | null>(null);
+  const busy = pending > 0;
+  const dialogTask: Task = async (operation, message) => {
+    setPending((count) => count + 1);
+    try {
+      return await task(operation, message);
+    } finally {
+      setPending((count) => count - 1);
+    }
+  };
   const prefix = "/api/" + resource;
   const rows = lists[resource].filter(
     (r) =>
@@ -122,6 +135,7 @@ export default function Manager({
         .includes(query.toLowerCase()),
   );
   function start(r?: Editor) {
+    clearFeedback();
     const initial: Editor = { ...defaults, ...r };
     if (!r && parts.length > 1) {
       if (parts[0] === "groups") initial.group_id = Number(parts[1]);
@@ -134,12 +148,17 @@ export default function Manager({
     setEdit(initial);
     setExtra(null);
   }
+  function closeDialog() {
+    if (busy) return;
+    clearFeedback();
+    setEdit(null);
+    setExtra(null);
+  }
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!edit || busy) return;
-    setBusy(true);
     const form = new FormData(e.currentTarget);
-    const good = await task(async () => {
+    const good = await dialogTask(async () => {
       const body: Editor = {};
       for (const [k, , t] of forms[resource]) {
         const v = form.get(k);
@@ -177,11 +196,11 @@ export default function Manager({
         await api(prefix + "/" + row.id + "/photo", "POST", f);
       }
     });
-    setBusy(false);
     if (good) setEdit(null);
   }
   return (
     <section>
+      {!edit && !extra && feedback}
       <div className="filters">
         <label>
           検索
@@ -245,6 +264,7 @@ export default function Manager({
               <button
                 className="light"
                 onClick={() => {
+                  clearFeedback();
                   setExtra(r);
                   setEdit(null);
                 }}
@@ -282,10 +302,7 @@ export default function Manager({
       ))}
       {!rows.length && <p>登録がありません。</p>}
       {edit && (
-        <Dialog
-          close={() => setEdit(null)}
-          title={edit.id ? "編集" : "新規登録"}
-        >
+        <Dialog close={closeDialog} title={edit.id ? "編集" : "新規登録"}>
           <form key={edit.id ?? "new"} onSubmit={save}>
             <h2>{edit.id ? "編集" : "新規登録"}</h2>
             <div className="formgrid">
@@ -358,24 +375,27 @@ export default function Manager({
               <button
                 type="button"
                 className="light"
-                onClick={() => setEdit(null)}
+                onClick={closeDialog}
+                disabled={busy}
               >
                 閉じる
               </button>
             </div>
+            {feedback}
           </form>
         </Dialog>
       )}
       {extra && (
-        <Dialog close={() => setExtra(null)} title={extra.name || extra.title}>
-          <button className="light right" onClick={() => setExtra(null)}>
+        <Dialog close={closeDialog} title={extra.name || extra.title}>
+          <button className="light right" onClick={closeDialog} disabled={busy}>
             閉じる
           </button>
           <h2>{extra.name || extra.title}</h2>
+          {feedback}
           {resource === "staffs" ? (
-            <StaffDetails id={extra.id} data={data} task={task} />
+            <StaffDetails id={extra.id} data={data} task={dialogTask} />
           ) : (
-            <Talks id={extra.id} data={data} task={task} />
+            <Talks id={extra.id} data={data} task={dialogTask} />
           )}
         </Dialog>
       )}

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { Handoff, Timetable } from "./Schedule";
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
@@ -57,6 +57,7 @@ export default function Workspace({
 }) {
   const [path, setPath] = useState(initialPath),
     [viewer, setViewer] = useState(0);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [data, setData] = useState<Schedule>(empty),
     [ready, setReady] = useState(false),
     [notice, setNotice] = useState(""),
@@ -66,6 +67,16 @@ export default function Workspace({
     [search, setSearch] = useState(""),
     [detail, setDetail] = useState<Session | null>(null),
     [online, setOnline] = useState(true);
+  useEffect(() => {
+    if (!menu) return;
+    const mobile = window.matchMedia("(max-width: 760px)");
+    const closeOnDesktop = () => {
+      if (!mobile.matches) setMenu(false);
+    };
+    closeOnDesktop();
+    mobile.addEventListener("change", closeOnDesktop);
+    return () => mobile.removeEventListener("change", closeOnDesktop);
+  }, [menu]);
   const load = useCallback(async () => {
     const next = await api<Schedule>(
       offlineShell ? "/api/offline" : "/api/workspace",
@@ -108,9 +119,12 @@ export default function Workspace({
       window.removeEventListener("offline", sync);
     };
   }, [load]);
-  const task: Task = async (fn, msg = "保存しました") => {
+  function clearFeedback() {
     setErr("");
     setNotice("");
+  }
+  const task: Task = async (fn, msg = "保存しました") => {
+    clearFeedback();
     try {
       await fn();
       await load();
@@ -153,13 +167,16 @@ export default function Workspace({
   );
   const personal =
     ["/", "/staff-detail"].includes(path) || (bits[0] === "staffs" && !!id);
+  const awaitingStaff = path === "/staff-detail" && !viewing;
+  const query = search.trim().toLowerCase();
+  const filtered = Boolean(date || query);
   const displayed = (personal ? sessionsFor(data, viewing) : scoped).filter(
     (s) =>
       (!date || s.start_time.startsWith(date)) &&
       (!id || bits[2] !== "roster" || s.room_id === id) &&
       (s.title + " " + s.speaker + " " + (s.room?.name ?? ""))
         .toLowerCase()
-        .includes(search.toLowerCase()),
+        .includes(query),
   );
   const management =
     [
@@ -171,6 +188,12 @@ export default function Workspace({
       "/sessions",
     ].includes(path) ||
     (isScoped && bits.at(-1) === "manage");
+  const feedback = (
+    <>
+      {err && <p role="alert">{err}</p>}
+      {notice && <p role="status">{notice}</p>}
+    </>
+  );
   const ops = [
     "/settings",
     "/export",
@@ -179,12 +202,42 @@ export default function Workspace({
     "/algorithm",
     "/help",
   ].includes(path);
+  const closeMenu = () => setMenu(false);
+  const navigation = (
+    <nav aria-label="メインナビゲーション">
+      {links
+        .filter(
+          ([p]) =>
+            (admin || participantPage(p)) &&
+            !(offlineShell && p === "/profile"),
+        )
+        .map(([p, label]) => (
+          <a
+            key={p}
+            aria-current={path === p ? "page" : undefined}
+            href={p}
+            onClick={closeMenu}
+          >
+            {label}
+          </a>
+        ))}
+      <a href="/auth/logout" onClick={closeMenu}>
+        ログアウト
+      </a>
+    </nav>
+  );
   return (
     <div className="shell">
       <header>
         <button
+          type="button"
           className="menu"
-          onClick={() => setMenu(!menu)}
+          onClick={(event) => {
+            event.currentTarget.focus();
+            setMenu(true);
+          }}
+          aria-expanded={menu}
+          aria-haspopup="dialog"
           aria-label="メニュー"
         >
           ☰
@@ -194,27 +247,20 @@ export default function Workspace({
         </a>
         <span className="status">{online ? "オンライン" : "オフライン"}</span>
       </header>
-      <aside className={menu ? "open" : ""}>
-        <nav>
-          {links
-            .filter(
-              ([p]) =>
-                (admin || participantPage(p)) &&
-                !(offlineShell && p === "/profile"),
-            )
-            .map(([p, label]) => (
-              <a
-                key={p}
-                aria-current={path === p ? "page" : undefined}
-                href={p}
-                onClick={() => setMenu(false)}
-              >
-                {label}
-              </a>
-            ))}
-          <a href="/auth/logout">ログアウト</a>
-        </nav>
-      </aside>
+      <aside>{navigation}</aside>
+      {menu && (
+        <Dialog
+          title="メニュー"
+          close={closeMenu}
+          className="mobile-navigation"
+          dismissOnBackdrop
+        >
+          <button type="button" className="light" onClick={closeMenu}>
+            メニューを閉じる
+          </button>
+          {navigation}
+        </Dialog>
+      )}
       <main>
         {canSwitchView && !offlineShell && (
           <DevelopmentViewSwitch admin={admin} />
@@ -225,12 +271,17 @@ export default function Workspace({
             更新
           </button>
         </div>
-        {err && <p role="alert">{err}</p>}
-        {notice && <p role="status">{notice}</p>}
+        {(!ready || !management) && feedback}
         {!ready ? (
           <p>読み込み中…</p>
         ) : management ? (
-          <Manager path={path} data={data} task={task} />
+          <Manager
+            path={path}
+            data={data}
+            task={task}
+            feedback={feedback}
+            clearFeedback={clearFeedback}
+          />
         ) : ops ? (
           <Operations path={path} data={data} task={task} admin={admin} />
         ) : path === "/venue" ? (
@@ -254,42 +305,64 @@ export default function Workspace({
               <MyShiftPreferences sessions={data.sessions} online={online} />
             )}
             {path === "/" && <h2>自分の担当</h2>}
-            {path === "/staff-detail" && (
-              <label>
-                表示するスタッフ
-                <select
-                  value={viewing?.id ?? ""}
-                  onChange={(e) => setViewer(Number(e.target.value))}
-                >
-                  <option value="">選択してください</option>
-                  {data.staffs.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {path === "/staff-detail" &&
+              (data.staffs.length ? (
+                <label>
+                  表示するスタッフ
+                  <select
+                    value={viewing?.id ?? ""}
+                    onChange={(e) => setViewer(Number(e.target.value))}
+                  >
+                    <option value="">選択してください</option>
+                    {data.staffs.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <p>スタッフはまだ登録されていません。</p>
+              ))}
+            {!awaitingStaff && (
+              <div className="filters">
+                <label>
+                  日程
+                  <select
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                  >
+                    <option value="">すべて</option>
+                    {dates.map((d) => (
+                      <option key={d}>{d}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  検索
+                  <input
+                    ref={searchInput}
+                    type="search"
+                    placeholder="セッション・部屋・登壇者"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </label>
+                {filtered && (
+                  <button
+                    type="button"
+                    className="light"
+                    onClick={() => {
+                      setDate("");
+                      setSearch("");
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    絞り込みを解除
+                  </button>
+                )}
+              </div>
             )}
-            <div className="filters">
-              <label>
-                日程
-                <select value={date} onChange={(e) => setDate(e.target.value)}>
-                  <option value="">すべて</option>
-                  {dates.map((d) => (
-                    <option key={d}>{d}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                検索
-                <input
-                  type="search"
-                  placeholder="セッション・部屋・登壇者"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </label>
-            </div>
             {bits[2] === "assign" || path === "/overall/assign" ? (
               <Operations
                 admin={admin}
@@ -298,7 +371,7 @@ export default function Workspace({
                 task={task}
               />
             ) : null}
-            {path === "/schedule" ? (
+            {path === "/schedule" && displayed.length > 0 ? (
               <Timetable data={data} sessions={displayed} open={setDetail} />
             ) : (
               displayed.map((s) => (
@@ -336,11 +409,21 @@ export default function Workspace({
                 </article>
               ))
             )}
-            {!displayed.length && <p>該当する担当・セッションはありません。</p>}
+            {!awaitingStaff && !displayed.length && (
+              <p>
+                {filtered
+                  ? "条件に一致するセッションはありません。"
+                  : "該当する担当・セッションはありません。"}
+              </p>
+            )}
           </>
         )}
         {detail && (
-          <Dialog close={() => setDetail(null)} title={detail.title}>
+          <Dialog
+            close={() => setDetail(null)}
+            title={detail.title}
+            dismissOnBackdrop
+          >
             <button className="light right" onClick={() => setDetail(null)}>
               閉じる
             </button>

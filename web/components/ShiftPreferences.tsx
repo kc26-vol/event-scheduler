@@ -566,6 +566,17 @@ export function StaffExclusions({
   );
 }
 
+function preferenceSessionLabel(session: Session) {
+  const slot = [
+    session.start_time.slice(0, 10),
+    shortTime(session.start_time),
+    session.room?.name,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return `${session.title}（${slot}）`;
+}
+
 export function AdminPreferenceEditor({
   staff,
   sessions,
@@ -594,20 +605,27 @@ export function AdminPreferenceEditor({
       <LoadError message={error} retry={reload} />
       {!editable && status && <p>{statusLabels[status]}</p>}
       {!staff.preferred_sessions.length && <p>保存済みの希望はありません。</p>}
-      {staff.preferred_sessions.map((p) => (
-        <p key={p.id}>
-          {p.priority} · {p.session?.title}{" "}
-          {editable && (
-            <button
-              type="button"
-              className="light"
-              onClick={() => task(() => api(endpoint + "/" + p.id, "DELETE"))}
-            >
-              削除
-            </button>
-          )}
-        </p>
-      ))}
+      {staff.preferred_sessions.map((p) => {
+        const session = sessions.find((s) => s.id === p.session_id);
+        const label = session
+          ? preferenceSessionLabel(session)
+          : p.session?.title || `セッション #${p.session_id}`;
+        return (
+          <p key={p.id}>
+            {p.priority} · {label}{" "}
+            {editable && (
+              <button
+                type="button"
+                className="light"
+                aria-label={label + "の希望を削除"}
+                onClick={() => task(() => api(endpoint + "/" + p.id, "DELETE"))}
+              >
+                削除
+              </button>
+            )}
+          </p>
+        );
+      })}
       {editable && available.length > 0 && (
         <form
           onSubmit={(e) => {
@@ -621,7 +639,7 @@ export function AdminPreferenceEditor({
             <select name="session_id">
               {available.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.title}
+                  {preferenceSessionLabel(s)}
                 </option>
               ))}
             </select>

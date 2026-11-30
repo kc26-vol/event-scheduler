@@ -71,7 +71,13 @@ export function Timetable({
           ...new Set(items.map((s) => shortTime(s.start_time))),
         ].sort();
         return (
-          <div className="scrolltable" key={day}>
+          <div
+            className="scrolltable"
+            key={day}
+            role="region"
+            aria-label={day + " のタイムテーブル"}
+            tabIndex={0}
+          >
             <table>
               <caption>{day}</caption>
               <thead>
