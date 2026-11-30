@@ -24,7 +24,7 @@ def export(source: Path, output: Path) -> None:
         for table in TABLES:
             old = {r[1] for r in reader.execute(f'PRAGMA table_info("{table}")')}
             if not old:
-                raise ValueError(f"Missing source table {table}. Open a copy with the current reference app first.")
+                raise ValueError(f"Missing required table {table} in the source SQLite archive.")
             columns = [r[1] for r in target.execute(f'PRAGMA table_info("{table}")') if r[1] in old]
             names = ", ".join(f'"{c}"' for c in columns)
             for row in reader.execute(f'SELECT {names} FROM "{table}"'):

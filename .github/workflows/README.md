@@ -46,29 +46,26 @@ GitHub の **Settings → Environments** で `staging` と `production` のそ�
 
 共有パスワードから切り替える際には、個別ログイン版のデプロイで旧パスワードとログイン済みセッションが使えなくなります。管理者のメール登録、プロバイダー連携、スタッフ権限での参照を staging で確認してから production を切り替えてください。
 
-## 既存イベントを移す
+## 保存済みの SQLite とファイルを取り込む
 
-まず staging の専用リソースでリハーサルします。本番切替時は旧アプリの更新とバックアップジョブを止め、同じ時点の SQLite とファイルをコピーします。SQLite はオンラインバックアップか停止後の一貫したコピーを使用します。
+過去のイベントの `scheduler.db` とファイルを保管している場合は、空のイベントに取り込めます。`DATA_COPY` には同じ時点のデータをまとめたディレクトリの絶対パスを指定します。写真・会場地図は `uploads/`、バックアップは `backups/`、公開スナップショットは `public_snapshots/` に置き、履歴の `metadata.json` も一緒に用意します。
 
-1. 対象環境へ先にデプロイしてスキーマを作ります。管理者の名簿だけが初期化されます。初回の管理者ログインはデータ取り込み後に行い、D1 のイベント用テーブルが空であることを確認します。
-2. 作業マシン上で対象アカウントの `CLOUDFLARE_ACCOUNT_ID` と `CLOUDFLARE_API_TOKEN` を設定します。以下はリポジトリのルートから実行します。`DATA_COPY` は旧環境データのコピーを置いた絶対パス、`SQL_OUT` は非公開ディレクトリの未使用ファイル名です。
-3. SQLite とオブジェクトを検証してインポートします。
+1. 対象環境へデプロイして D1 のスキーマと最初の管理者を作成します。初回の管理者ログインでイベントの初期データが作られるため、取り込みはログイン前に行います。
+2. 作業マシンで対象環境の `CLOUDFLARE_ACCOUNT_ID` と `CLOUDFLARE_API_TOKEN` を設定します。`SQL_OUT` には非公開ディレクトリ内の新しい SQL ファイルの絶対パスを指定します。SQL にはイベント設定や個人情報が含まれます。
+3. リポジトリのルートから次の例を実行します。`staging` で件数と画像を確認してから、必要に応じて同じ手順を `production` に適用します。
 
 ```sh
 (cd web && npm ci && node scripts/prepare-cloudflare.mjs staging --storage-only)
-uv run --no-sync scripts/export_d1.py "$DATA_COPY/scheduler.db" "$SQL_OUT"
-uv run --no-sync scripts/import_objects.py "$DATA_COPY" --config web/wrangler.deploy.json
+python3 scripts/export_d1.py "$DATA_COPY/scheduler.db" "$SQL_OUT"
+python3 scripts/import_objects.py "$DATA_COPY" --config web/wrangler.deploy.json
 (cd web && npx --no-install wrangler d1 execute DB --config wrangler.deploy.json --remote --file "$SQL_OUT")
-uv run --no-sync scripts/import_objects.py "$DATA_COPY" --config web/wrangler.deploy.json --apply-remote
+python3 scripts/import_objects.py "$DATA_COPY" --config web/wrangler.deploy.json --apply-remote
 ```
 
-SQL にはログイン設定や個人情報が含まれます。SQL の再投入先には空の D1 を使用してください。オブジェクト転送は同じ凍結コピーから再実行できます。ファイルをすべて転送してから D1 の履歴を登録します。旧バックアップ ID には公開スナップショット ID との衝突を避けるため `legacy-backup-` が付きます。公開中のスナップショット ID と API キーは維持します。
-
-4. 旧環境とセッション数・スタッフ数・配置数を照合します。上の手順で最初の管理者を登録し、各スタッフの名簿にメールを追加します。管理者としてのログイン、スタッフ権限での閲覧、写真、バックアップ ZIP と公開 API を確認します。
-5. production でも同じ手順を実施し、利用者と外部 API クライアントの接続先を切り替えます。新規イベントの場合はデータ移行を省略して、デプロイ時に登録した管理者のメールで登録を開始します。
+SQL は空のイベントテーブルに一度だけ取り込みます。R2 への転送は同じ保存データから再実行でき、転送完了後に D1 に履歴が登録されます。取り込み後は元のデータとセッション数・スタッフ数・配置数を照合し、ログイン名簿で各スタッフとの関連付けを設定してください。
 
 イベントの ZIP バックアップを後から復元する場合、ログイン名簿と権限は保持されます。復元前後でスタッフ ID の指す人が変わる可能性があるため、各アカウントとスケジュール上のスタッフとの関連付けは解除されます。復元後に管理者が `/accounts` で対応するスタッフを再選択してください。
 
 ## 切り戻し
 
-互換性のある以前の Worker は Cloudflare の Worker バージョンから再配置できます。コードの切り戻しと D1 の復元は別操作です。データの復元時は書き込みを止め、対象時刻の D1 と R2 オブジェクトを揃えて検証します。移行中に旧 Azure へ戻す場合、新環境で受け付けた更新を照合してから接続先を戻します。既存 Azure リソースと移行元ファイルはこのワークフローでは削除しません。
+互換性のある以前の Worker は Cloudflare の Worker バージョンから再配置できます。コードの切り戻しと D1 の復元は別操作です。データの復元時は書き込みを止め、対象時刻の D1 と R2 オブジェクトを揃えて検証します。
