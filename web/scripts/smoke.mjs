@@ -49,6 +49,51 @@ async function signInWithEmailLink(page, path, email) {
   return link;
 }
 
+async function verifyMobileNavigation(page) {
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  const drawer = page.getByRole("dialog", { name: "メニュー", exact: true });
+  const refresh = page.getByRole("button", { name: "更新", exact: true });
+  const box = await refresh.boundingBox();
+  assert.ok(box);
+  await refresh.evaluate((button) => {
+    button.addEventListener("click", () => (button.dataset.activated = "yes"), {
+      once: true,
+    });
+  });
+
+  await menu.tap();
+  await drawer
+    .getByRole("link", { name: "全体スケジュール", exact: true })
+    .waitFor();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await drawer.waitFor({ state: "hidden" });
+  assert.equal(await refresh.getAttribute("data-activated"), null);
+  assert.equal(await menu.getAttribute("aria-expanded"), "false");
+
+  await menu.press("Enter");
+  await drawer.waitFor();
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  assert.ok(await menu.evaluate((button) => button === document.activeElement));
+
+  const session = page.getByRole("button", { name: /Opening/ });
+  await session.click();
+  const detail = page.getByRole("dialog", { name: "Opening" });
+  await detail.waitFor();
+  await page.touchscreen.tap(2, 2);
+  await detail.waitFor({ state: "hidden" });
+  assert.ok(
+    await session.evaluate((button) => button === document.activeElement),
+  );
+  await page.setViewportSize(desktop);
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "全体スケジュール" })
+    .waitFor();
+}
+
 async function verifyShiftPreferences(
   adminPage,
   staffPage,
@@ -367,7 +412,7 @@ try {
       executablePath: process.env.CHROME_BIN,
     });
     try {
-      const context = await browser.newContext(),
+      const context = await browser.newContext({ hasTouch: true }),
         page = await context.newPage();
       await page.goto(alias + "/");
       assert.equal(page.url(), url + "/login");
@@ -392,7 +437,9 @@ try {
           .waitFor();
       }
       assert.equal(
-        await linkedAccounts.getByText(/このイベントでは.*利用できません/).count(),
+        await linkedAccounts
+          .getByText(/このイベントでは.*利用できません/)
+          .count(),
         0,
       );
       const email = page.getByRole("textbox", {
@@ -443,6 +490,26 @@ try {
         .click();
       await email.waitFor();
       await adminPage.goto(url + "/accounts");
+      const addAccount = adminPage.getByRole("button", {
+        name: "登録対象を追加",
+      });
+      await addAccount.click();
+      const accountEditor = adminPage.getByRole("dialog", {
+        name: "登録対象の追加",
+      });
+      const draftEmail = accountEditor.getByRole("textbox", {
+        name: "メールアドレス",
+      });
+      await draftEmail.fill("draft@example.test");
+      await adminPage.mouse.click(2, 2);
+      assert.equal(await draftEmail.inputValue(), "draft@example.test");
+      await accountEditor.getByRole("button", { name: "キャンセル" }).click();
+      await accountEditor.waitFor({ state: "hidden" });
+      assert.ok(
+        await addAccount.evaluate(
+          (button) => button === document.activeElement,
+        ),
+      );
       await adminPage
         .getByRole("button", { name: "スタッフ表示に切り替える" })
         .click();
@@ -483,9 +550,21 @@ try {
       await page
         .getByRole("link", { name: "全体スケジュール", exact: true })
         .click();
+      const search = page.getByRole("searchbox", { name: "検索", exact: true });
+      await search.fill("unmatched-session");
+      await page
+        .getByText("条件に一致するセッションはありません。", { exact: true })
+        .waitFor();
+      await page.getByRole("button", { name: "絞り込みを解除" }).click();
+      assert.equal(await search.inputValue(), "");
+      assert.ok(
+        await search.evaluate((input) => input === document.activeElement),
+      );
       await page.getByRole("button", { name: /Opening/ }).click();
       await page.getByRole("dialog").waitFor();
       await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await verifyMobileNavigation(page);
       await page.waitForFunction(
         async (image) =>
           !!navigator.serviceWorker.controller &&

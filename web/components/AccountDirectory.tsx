@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./client";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
+import { Dialog } from "./Dialog";
 
 type Member = {
   id: number;
@@ -39,6 +40,7 @@ export default function AccountDirectory({
     load().catch((error) => setError(error.message));
   }, []);
   const selected = edit && edit !== "new" ? edit : null;
+  const editorTitle = selected ? selected.email + " の編集" : "登録対象の追加";
   function begin(value: typeof edit) {
     setEdit(value);
     setError("");
@@ -70,12 +72,12 @@ export default function AccountDirectory({
           email: form.get("email"),
         });
       }
+      await load().catch((error: Error) => setError(error.message));
       setEdit(null);
-      await load();
       setNotice(
         selected
           ? "アカウントを更新しました。"
-          : "登録対象に追加しました。登録ページの URL を本人に共有してください。",
+          : "登録対象に追加しました。ログインページの URL を本人に共有してください。",
       );
     } catch (error) {
       setError((error as Error).message);
@@ -92,16 +94,22 @@ export default function AccountDirectory({
         <a href="/">担当表に戻る</a>
       </div>
       <p>
-        スタッフと管理者のメールアドレスを登録します。初回は各自が
-        <a href="/register">登録ページ</a>
-        でメールを確認してログインします。外部アカウントはプロフィール設定で連携できます。
+        スタッフと管理者のメールアドレスを登録します。各自が
+        <a href="/login">ログインページ</a>
+        で登録済みのアドレスを入力し、届いたリンクを開くとログインできます。外部アカウントはプロフィール設定で連携できます。
       </p>
-      {error && <p role="alert">{error}</p>}
+      {!edit && error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {edit ? (
-        <section className="operations">
+      {edit && (
+        <Dialog
+          title={editorTitle}
+          close={() => {
+            if (!busy) begin(null);
+          }}
+        >
           <form key={selected?.id ?? "new"} onSubmit={save}>
-            <h2>{selected ? selected.email : "登録対象の追加"}</h2>
+            <h2>{editorTitle}</h2>
+            {error && <p role="alert">{error}</p>}
             {!selected && (
               <label>
                 メールアドレス
@@ -159,22 +167,21 @@ export default function AccountDirectory({
               </button>
             </div>
           </form>
-        </section>
-      ) : (
-        <div className="filters">
-          <label>
-            メールアドレスで検索
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          <button disabled={!ready} onClick={() => begin("new")}>
-            登録対象を追加
-          </button>
-        </div>
+        </Dialog>
       )}
+      <div className="filters">
+        <label>
+          メールアドレスで検索
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
+        <button disabled={!ready} onClick={() => begin("new")}>
+          登録対象を追加
+        </button>
+      </div>
       {!ready ? (
         <p>読み込み中…</p>
       ) : (

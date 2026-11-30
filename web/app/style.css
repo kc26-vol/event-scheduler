@@ -35,7 +35,8 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+.scrolltable:focus-visible {
   outline: 3px solid #d69f45;
   outline-offset: 2px;
 }
@@ -244,12 +245,16 @@ form button {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.7rem;
 }
+html:has(dialog:modal) {
+  overflow: hidden;
+}
 dialog[open] {
   position: fixed;
   inset: 0;
   margin: auto;
   max-height: 86dvh;
   overflow: auto;
+  overscroll-behavior: contain;
   width: min(650px, 94vw);
   border: 1px solid #b6c6b8;
   border-radius: 12px;
@@ -362,6 +367,8 @@ figure img {
     display: block;
     background: transparent;
     border: 0;
+    min-width: 44px;
+    min-height: 44px;
     font-size: 1.1rem;
     padding: 0.2rem;
   }
@@ -375,16 +382,31 @@ figure img {
   .shell aside {
     display: none;
   }
-  .shell aside.open {
-    display: block;
-    position: fixed;
-    top: 56px;
-    bottom: 0;
-    left: 0;
-    width: 215px;
-    overflow: auto;
-    z-index: 5;
-    box-shadow: 0 0 0 100vmax #263e342b;
+  .mobile-navigation[open] {
+    inset: 0 auto 0 0;
+    margin: 0;
+    width: min(215px, calc(100% - 3rem));
+    height: 100%;
+    max-height: 100%;
+    border: 0;
+    border-right: 1px solid #d1dcd2;
+    border-radius: 0;
+    padding: 0.65rem;
+    padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+    background: #edf2eb;
+    box-shadow: none;
+  }
+  .mobile-navigation::backdrop {
+    background: #263e3455;
+  }
+  .mobile-navigation > button {
+    min-height: 44px;
+    margin-bottom: 0.6rem;
+  }
+  .mobile-navigation nav a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
   }
   .shift {
     grid-template-columns: 1fr;
@@ -436,9 +458,21 @@ figure img {
   text-align: left;
   padding: 0.3rem;
 }
+@media screen and (max-width: 760px) {
+  .timetable th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    white-space: nowrap;
+  }
+  .timetable th[scope="col"]:not(:first-child) {
+    min-width: 12rem;
+  }
+}
 @media print {
   .shell header,
   .shell aside,
+  .mobile-navigation,
   .pageheading button,
   .filters,
   .print {
