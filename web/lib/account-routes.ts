@@ -28,13 +28,17 @@ const json = (value: unknown, status = 200, headers = new Headers()) => {
   headers.set("Cache-Control", "no-store");
   return Response.json(value, { status, headers });
 };
+function isLocalHttp(url: URL | null) {
+  return (
+    url?.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  );
+}
 function origin(env: Bindings) {
   check(env.APP_ORIGIN, "APP_ORIGIN が未設定です", 503);
   const base = new URL(env.APP_ORIGIN);
   check(
-    base.protocol === "https:" ||
-      (base.protocol === "http:" &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)),
+    base.protocol === "https:" || isLocalHttp(base),
     "公開 URL を確認してください",
     503,
   );
@@ -54,12 +58,11 @@ async function body(req: Request) {
   );
   return value as Record<string, unknown>;
 }
-async function sendLoginLink(env: Bindings, email: string) {
-  check(
-    env.MAILER && env.AUTH_EMAIL_FROM,
-    "ログインメールが設定されていません",
-    503,
-  );
+async function sendLoginLink(
+  env: Bindings,
+  email: string,
+  localTerminal: boolean,
+) {
   const raw = token(),
     stamp = now(),
     hash = digest(raw),
@@ -73,17 +76,22 @@ async function sendLoginLink(env: Bindings, email: string) {
     .bind(hash, stamp, stamp + 1200, email, stamp - 90)
     .run();
   if (!result.meta.changes) return;
+  const link = `${base}/login#token=${raw}`;
+  if (localTerminal) {
+    console.info(`Local sign-in link: ${link}`);
+    return;
+  }
   try {
+    check(
+      env.MAILER && env.AUTH_EMAIL_FROM,
+      "ログインメールが設定されていません",
+      503,
+    );
     await env.MAILER.send({
       from: env.AUTH_EMAIL_FROM,
       to: email,
       subject: "イベントスタッフ用ログインリンク",
-      text:
-        "以下のリンクを20分以内に開いてログインしてください。\n\n" +
-        base +
-        "/login#token=" +
-        raw +
-        "\n\n心当たりがない場合は、このメールを破棄してください。",
+      text: `以下のリンクを20分以内に開いてログインしてください。\n\n${link}\n\n心当たりがない場合は、このメールを破棄してください。`,
     });
   } catch (error) {
     await env.DB.prepare("DELETE FROM login_links WHERE token_hash=?")
@@ -98,6 +106,7 @@ async function requestLink(
   email: string,
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ) {
+  const localTerminal = isLocalHttp(URL.parse(env.APP_ORIGIN || ""));
   const stamp = now(),
     ip =
       "registration:" + digest(req.headers.get("cf-connecting-ip") || "local");
@@ -112,13 +121,16 @@ async function requestLink(
     ).bind(ip, stamp, ip, stamp - 3600),
   ]);
   if (count.meta.changes) {
-    const work = sendLoginLink(env, email).catch(() =>
+    const work = sendLoginLink(env, email, localTerminal).catch(() =>
       console.error("Login email delivery failed"),
     );
     if (ctx) ctx.waitUntil(work);
     else await work;
   }
-  return json({ status: "accepted" }, 202);
+  return json(
+    { status: "accepted", delivery: localTerminal ? "terminal" : "email" },
+    202,
+  );
 }
 async function linkSession(
   req: Request,

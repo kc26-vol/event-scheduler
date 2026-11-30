@@ -20,6 +20,60 @@ function cookies(previous: string, response: Response) {
   return [...fields].map(([name, value]) => name + "=" + value).join("; ");
 }
 
+test("local sign-in prints a single-use link without sending email", async (t) => {
+  const env = { ...(await scheduler(t)), APP_ORIGIN: "http://localhost:3000" };
+  const email = "admin@example.test";
+  await seedLocalAdmin(env.DB, email);
+  const info = t.mock.method(console, "info", () => {});
+  const send = t.mock.fn(async () => {});
+  for (const mail of [
+    { MAILER: undefined, AUTH_EMAIL_FROM: undefined },
+    { MAILER: { send }, AUTH_EMAIL_FROM: "scheduler@example.test" },
+  ]) {
+    const local = { ...env, ...mail };
+    info.mock.resetCalls();
+    await request(local, "/auth/register", "POST", { email });
+    await request(local, "/auth/register", "POST", { email });
+    await request(local, "/auth/register", "POST", {
+      email: "unknown@example.test",
+    });
+    assert.equal(info.mock.callCount(), 1);
+    const [line] = info.mock.calls[0].arguments;
+    const token =
+      /^Local sign-in link: http:\/\/localhost:3000\/login#token=(\S+)$/.exec(
+        line,
+      )?.[1];
+    assert.ok(token);
+    const redeem = () => request(local, "/auth/redeem", "POST", { token });
+    assert.equal((await redeem()).status, 200);
+    assert.equal((await redeem()).status, 410);
+  }
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test("hosted sign-in retries failed email delivery and keeps links out of the log", async (t) => {
+  const send = t.mock.fn(async (_message: { text: string }) => {});
+  send.mock.mockImplementationOnce(async () => {
+    throw Error("Delivery failed");
+  });
+  const env = {
+    ...(await scheduler(t)),
+    AUTH_EMAIL_FROM: "scheduler@example.test",
+    MAILER: { send },
+  };
+  const email = "admin@example.test";
+  await seedLocalAdmin(env.DB, email);
+  const info = t.mock.method(console, "info", () => {});
+  t.mock.method(console, "error", () => {});
+
+  await request(env, "/auth/register", "POST", { email });
+  await request(env, "/auth/register", "POST", { email });
+  assert.equal(send.mock.callCount(), 2);
+  const [message] = send.mock.calls[1].arguments;
+  assert.match(message.text, /^https:\/\/scheduler\.test\/login#token=\S+$/m);
+  assert.equal(info.mock.callCount(), 0);
+});
+
 test("invited users can sign in by email before and after linking LINE", async (t) => {
   const origin = "https://scheduler.test";
   const outbox: { to: string; text: string }[] = [];
