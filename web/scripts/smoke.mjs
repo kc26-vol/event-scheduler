@@ -19,25 +19,16 @@ const { port } = probe.address();
 await new Promise((resolve) => probe.close(resolve));
 const url = "http://127.0.0.1:" + port;
 const alias = "http://localhost:" + port;
-// Provision browser/API sessions directly in this isolated database. Provider
-// redirects and email redemption are exercised in the account integration tests.
-async function fixtureLogin(email) {
+// Stand in for the recipient's inbox. The browser and API use the regular redemption flow.
+async function fixtureEmailToken(email) {
   const token = randomBytes(32).toString("hex");
-  const hash = (value) => createHash("sha256").update(value).digest("hex");
-  const file = join(state, "session.sql");
+  const hash = createHash("sha256").update(token).digest("hex");
+  const file = join(state, "email-link.sql");
   assert.match(email, /^[a-z]+@example\.test$/);
   await writeFile(
     file,
-    [
-      "INSERT INTO login_identities(account_id, provider, subject) SELECT id,'line','fixture-' || id FROM login_accounts WHERE email='" +
-        email +
-        "';",
-      "INSERT INTO login_sessions(account_id,token_hash,purpose,expires_at) SELECT id,'" +
-        hash(token) +
-        "','login',unixepoch()+3600 FROM login_accounts WHERE email='" +
-        email +
-        "';",
-    ].join("\n"),
+    `INSERT INTO login_links(token_hash,account_id,sent_at,expires_at)
+     SELECT '${hash}',id,unixepoch(),unixepoch()+1200 FROM login_accounts WHERE email='${email}';`,
     { mode: 0o600 },
   );
   const seeded = spawnSync(
@@ -46,7 +37,7 @@ async function fixtureLogin(email) {
     { stdio: "inherit" },
   );
   assert.equal(seeded.status, 0);
-  return { token, offline: hash("offline:" + token) };
+  return token;
 }
 
 async function verifyShiftPreferences(
@@ -212,6 +203,8 @@ try {
       "--var",
       "FIREBASE_API_KEY:local-only",
       "--var",
+      "FIREBASE_GITHUB_ENABLED:1",
+      "--var",
       "DEVELOPMENT_ROLE_SWITCH:1",
     ],
     { stdio: "inherit" },
@@ -246,6 +239,7 @@ try {
     "/login?next=https://other.example",
     "/register",
     "/link-account/",
+    "/profile",
   ]) {
     const redirect = await fetch(alias + path, { redirect: "manual" });
     assert.equal(redirect.status, 307);
@@ -260,7 +254,8 @@ try {
   assert.equal(signIn.url, url + "/login");
   const start = await fetch(new URL("/auth/line-start", signIn.url), {
     method: "POST",
-    headers: { Origin: url },
+    headers: { Origin: url, "Content-Type": "application/json" },
+    body: JSON.stringify({}),
   });
   assert.equal(start.status, 200);
   assert.match(start.headers.get("set-cookie") ?? "", /(?:^|, )es_line=/);
@@ -273,6 +268,8 @@ try {
   const html = await signIn.text();
   assert.match(html, /LINE でログイン/);
   assert.match(html, /Google でログイン/);
+  assert.match(html, /GitHub でログイン/);
+  assert.match(html, /メールアドレスでログイン/);
   assert.doesNotMatch(html, /type="password"/);
   assert.equal((await call("/login.html")).status, 404);
   assert.equal((await call("/setup.html")).status, 404);
@@ -290,8 +287,14 @@ try {
       .status,
     404,
   );
-  const admin = await fixtureLogin("admin@example.test");
-  cookie = "es_session=" + admin.token + "; es_offline=" + admin.offline;
+  const adminLogin = await call("/auth/redeem", "POST", {
+    token: await fixtureEmailToken("admin@example.test"),
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminCookies = adminLogin.headers
+    .getSetCookie()
+    .map((line) => line.split(";")[0]);
+  cookie = adminCookies.join("; ");
   const schedule = await call("/schedule");
   assert.equal(schedule.headers.get("x-frame-options"), "DENY");
   assert.match(await schedule.text(), /全体スケジュール/);
@@ -328,7 +331,6 @@ try {
     ).status,
     201,
   );
-  const crew = await fixtureLogin("crew@example.test");
   const file = new FormData();
   file.set(
     "photo",
@@ -359,13 +361,13 @@ try {
         page = await context.newPage();
       await page.goto(alias + "/");
       assert.equal(page.url(), url + "/login");
-      await page.getByRole("button", { name: "LINE でログイン" }).waitFor();
-      await page.goto(alias + "/register#token=" + "a".repeat(64));
+      await page.getByRole("link", { name: "メールアドレスで始める" }).click();
+      await page.locator('input[type="email"]').waitFor();
+      await page.goto(url + "/login");
       await page
-        .getByRole("button", { name: "確認して登録を続ける" })
-        .waitFor();
-      assert.equal(page.url(), url + "/register");
-      await page.goto(url + "/register");
+        .getByRole("link", { name: "メールアドレスでログイン" })
+        .click();
+      assert.equal(new URL(page.url()).searchParams.get("mode"), "login");
       await page.locator('input[type="email"]').waitFor();
       const scope = {
         domain: new URL(url).hostname,
@@ -375,10 +377,12 @@ try {
       };
       const adminContext = await browser.newContext();
       const adminPage = await adminContext.newPage();
-      await adminContext.addCookies([
-        { ...scope, name: "es_session", value: admin.token, httpOnly: true },
-        { ...scope, name: "es_offline", value: admin.offline },
-      ]);
+      await adminContext.addCookies(
+        adminCookies.map((cookie) => {
+          const [name, value] = cookie.split("=");
+          return { ...scope, name, value, httpOnly: name === "es_session" };
+        }),
+      );
       await adminPage.goto(url + "/accounts");
       await adminPage
         .getByRole("button", { name: "スタッフ表示に切り替える" })
@@ -398,20 +402,32 @@ try {
         .click();
       await adminPage.getByRole("link", { name: "アカウント管理" }).waitFor();
       assert.equal(adminPage.url(), url + "/schedule#timetable");
-      await context.addCookies([
-        {
-          ...scope,
-          name: "es_session",
-          value: crew.token,
-          httpOnly: true,
-        },
-        { ...scope, name: "es_offline", value: crew.offline },
-      ]);
-      await page.goto(url + "/");
+      await page.goto(
+        alias +
+          "/register#token=" +
+          (await fixtureEmailToken("crew@example.test")),
+      );
+      const confirm = page.getByRole("button", {
+        name: "ログインする",
+        exact: true,
+      });
+      await confirm.waitFor();
+      assert.equal(page.url(), url + "/register");
+      await confirm.click();
       await page
         .getByRole("heading", { name: "マイページ", exact: true })
         .waitFor();
       assert.equal(await page.locator('a[href="/accounts"]').count(), 0);
+      await page
+        .getByRole("link", { name: "プロフィール設定", exact: true })
+        .click();
+      await page.getByText("crew@example.test", { exact: true }).waitFor();
+      for (const provider of ["LINE", "Google", "GitHub"])
+        assert.ok(
+          await page
+            .getByRole("button", { name: provider + " と連携する" })
+            .isEnabled(),
+        );
       const guarded = await context.request.get(url + "/api/accounts");
       assert.equal(guarded.status(), 403);
       await verifyShiftPreferences(adminPage, page, who.id, session.id);

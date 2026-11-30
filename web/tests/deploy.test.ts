@@ -48,6 +48,7 @@ test("provision missing environment resources, then reuse their IDs on retry", a
           AUTH_EMAIL_FROM: "staff@example.org",
           FIREBASE_PROJECT_ID: "my-staging",
           FIREBASE_API_KEY: "web-key",
+          FIREBASE_GITHUB_ENABLED: "1",
         };
     const result = await prepare(
       "staging",
@@ -75,6 +76,10 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       attempt ? undefined : "my-staging.firebaseapp.com",
     );
     assert.equal(
+      result.config.vars.FIREBASE_GITHUB_ENABLED,
+      attempt ? undefined : "1",
+    );
+    assert.equal(
       result.config.vars.LINE_CHANNEL_ID,
       attempt ? "1234" : undefined,
     );
@@ -86,7 +91,7 @@ test("provision missing environment resources, then reuse their IDs on retry", a
   );
 });
 
-test("production deployments omit the development role switch", async () => {
+test("production supports email-only sign-in and omits the development role switch", async () => {
   const request = async (url: string) => {
     const name = "event-scheduler-production";
     const result = url.includes("/workers/subdomain")
@@ -103,7 +108,6 @@ test("production deployments omit the development role switch", async () => {
     request as typeof fetch,
     {
       AUTH_EMAIL_FROM: "staff@example.org",
-      LINE_CHANNEL_ID: "1234",
       DEVELOPMENT_ROLE_SWITCH: "1",
     },
   );
@@ -119,7 +123,10 @@ test("reject incomplete login settings before provisioning storage", async () =>
     prepare("staging", "a".repeat(32), "token", request as typeof fetch, env);
   await assert.rejects(run({}), /AUTH_EMAIL_FROM/);
   const sender = { AUTH_EMAIL_FROM: "from@example.org" };
-  await assert.rejects(run(sender), /Google or LINE/);
+  await assert.rejects(
+    run({ ...sender, FIREBASE_GITHUB_ENABLED: "1" }),
+    /FIREBASE_PROJECT_ID/,
+  );
   await assert.rejects(
     run({ ...sender, FIREBASE_PROJECT_ID: "project" }),
     /FIREBASE_API_KEY/,

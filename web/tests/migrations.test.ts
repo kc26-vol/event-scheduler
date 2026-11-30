@@ -1,0 +1,141 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { applyMigration, scheduler } from "./scheduler-fixture";
+
+test("the consolidated baseline upgrades a populated pre-email-login event", async (t) => {
+  const baseline = "0001_event_scheduler.sql";
+  const { DB } = await scheduler(t, [baseline]);
+  const sql = (statement: string) => DB.prepare(statement);
+
+  // The old deployment used the same event tables and one identity per account.
+  await DB.batch([
+    sql("ALTER TABLE login_accounts DROP COLUMN registered"),
+    sql("DROP TABLE login_identities"),
+    sql(`CREATE TABLE login_identities (
+      provider TEXT NOT NULL, subject TEXT NOT NULL,
+      account_id INTEGER NOT NULL UNIQUE REFERENCES login_accounts(id) ON DELETE CASCADE,
+      PRIMARY KEY(provider,subject)
+    )`),
+    sql("DROP TABLE login_sessions"),
+    sql(`CREATE TABLE login_sessions (
+      token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES login_accounts(id) ON DELETE CASCADE,
+      purpose TEXT NOT NULL CHECK(purpose IN ('login','enroll')), expires_at INTEGER NOT NULL
+    )`),
+    sql("CREATE INDEX login_sessions_account ON login_sessions(account_id)"),
+    sql("CREATE INDEX login_sessions_expiry ON login_sessions(expires_at)"),
+    sql(
+      "ALTER TABLE login_oauth RENAME COLUMN link_session_hash TO enrollment_hash",
+    ),
+  ]);
+  await DB.batch([
+    sql("INSERT INTO rooms(id,name,capacity) VALUES(12,'Main hall',100)"),
+    sql("INSERT INTO staffs(id,name) VALUES(25,'Crew member')"),
+    sql(`INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id)
+      VALUES(8,'Opening','Host','2030-02-04T09:00','2030-02-04T10:00',12),
+            (9,'Closing','Host','2030-02-04T14:00','2030-02-04T15:00',12)`),
+    sql("INSERT INTO assignments(id,session_id,staff_id) VALUES(36,8,25)"),
+    sql("INSERT INTO staff_blocked_sessions(staff_id,session_id) VALUES(25,9)"),
+    sql("UPDATE scheduler_revision SET version=43 WHERE id=1"),
+    sql(`INSERT INTO archives(id,kind,created_at,object_key,size_bytes,session_count)
+      VALUES('saved','auto','2030-02-01','backups/saved.zip',1234,2)`),
+    sql(`INSERT INTO login_accounts(id,email,role,staff_id)
+      VALUES(17,'linked@example.test','admin',25),(58,'invited@example.test','staff',NULL)`),
+    sql("INSERT INTO login_identities VALUES('line','original-line-user',17)"),
+    sql(`INSERT INTO login_sessions VALUES ('active-login',17,'login',unixepoch()+3600),
+      ('old-enrollment',58,'enroll',unixepoch()+1200)`),
+    sql(
+      "INSERT INTO login_links VALUES ('invitation',58,unixepoch(),unixepoch()+1200)",
+    ),
+    sql(`INSERT INTO login_oauth VALUES
+      ('login-state','browser-1','nonce-1',NULL,unixepoch()+600),
+      ('enroll-state','browser-2','nonce-2','old-enrollment',unixepoch()+600)`),
+  ]);
+
+  const unchangedTables = [
+    "rooms",
+    "staffs",
+    "sessions",
+    "assignments",
+    "staff_blocked_sessions",
+    "scheduler_revision",
+    "archives",
+    "login_links",
+  ];
+  async function eventAndLinks() {
+    const rows = await DB.batch(
+      unchangedTables.map((table) =>
+        sql("SELECT * FROM " + table + " ORDER BY rowid"),
+      ),
+    );
+    return rows.map((row) => row.results);
+  }
+  const saved = await eventAndLinks();
+  await applyMigration(DB, baseline);
+  assert.deepEqual(await eventAndLinks(), saved);
+  assert.deepEqual(
+    (
+      await sql(
+        "SELECT id,email,role,staff_id,registered FROM login_accounts ORDER BY id",
+      ).all()
+    ).results,
+    [
+      {
+        id: 17,
+        email: "linked@example.test",
+        role: "admin",
+        staff_id: 25,
+        registered: 1,
+      },
+      {
+        id: 58,
+        email: "invited@example.test",
+        role: "staff",
+        staff_id: null,
+        registered: 0,
+      },
+    ],
+  );
+  assert.deepEqual(
+    (
+      await sql(
+        "SELECT token_hash,account_id FROM login_sessions WHERE expires_at>unixepoch()",
+      ).all()
+    ).results,
+    [{ token_hash: "active-login", account_id: 17 }],
+  );
+  assert.deepEqual(
+    (await sql("SELECT state_hash,link_session_hash FROM login_oauth").all())
+      .results,
+    [{ state_hash: "login-state", link_session_hash: null }],
+  );
+
+  await sql(
+    "INSERT INTO login_identities VALUES('github','new-github-user',17)",
+  ).run();
+  assert.deepEqual(
+    (
+      await sql(
+        "SELECT provider,subject,account_id FROM login_identities ORDER BY provider",
+      ).all()
+    ).results,
+    [
+      { provider: "github", subject: "new-github-user", account_id: 17 },
+      { provider: "line", subject: "original-line-user", account_id: 17 },
+    ],
+  );
+  await assert.rejects(
+    sql(
+      "INSERT INTO login_identities VALUES('line','original-line-user',58)",
+    ).run(),
+    /UNIQUE/,
+  );
+  await assert.rejects(
+    sql("INSERT INTO login_identities VALUES('line','another-user',17)").run(),
+    /UNIQUE/,
+  );
+  await assert.rejects(
+    sql("INSERT INTO assignments(session_id,staff_id) VALUES(9,25)").run(),
+    /assignment blocked/,
+  );
+  assert.deepEqual((await sql("PRAGMA foreign_key_check").all()).results, []);
+});

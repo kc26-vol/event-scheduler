@@ -42,7 +42,7 @@ export function preferenceWindowGuard(
 }
 
 const liveLogin = `FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
-  WHERE s.token_hash=? AND s.purpose='login' AND s.expires_at>unixepoch()
+  WHERE s.token_hash=? AND s.expires_at>unixepoch()
   AND a.active=1 AND a.id=?`;
 const choices = `SELECT json_group_array(json_array(id,session_id,priority) ORDER BY id)
   FROM staff_preferred_sessions WHERE staff_id=?`;

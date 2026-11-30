@@ -20,6 +20,7 @@ import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 
 const links = [
   ["/", "マイページ"],
+  ["/profile", "プロフィール設定"],
   ["/schedule", "全体スケジュール"],
   ["/staff-detail", "スタッフ別担当"],
   ["/venue", "会場案内"],
@@ -196,7 +197,11 @@ export default function Workspace({
       <aside className={menu ? "open" : ""}>
         <nav>
           {links
-            .filter(([p]) => admin || participantPage(p))
+            .filter(
+              ([p]) =>
+                (admin || participantPage(p)) &&
+                !(offlineShell && p === "/profile"),
+            )
             .map(([p, label]) => (
               <a
                 key={p}

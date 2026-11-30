@@ -2,7 +2,7 @@ import type { Rows } from "./db";
 
 // Every other application screen requires an administrator.
 export function participantPage(path: string) {
-  return /^\/(?:|schedule|staff-detail|venue|help|staffs\/\d+|rooms\/\d+\/roster)$/.test(
+  return /^\/(?:|profile|schedule|staff-detail|venue|help|staffs\/\d+|rooms\/\d+\/roster)$/.test(
     path,
   );
 }

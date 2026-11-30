@@ -8,7 +8,17 @@ import type { Bindings } from "../lib/db";
 
 export const origin = "https://scheduler.test";
 
-export async function scheduler(t: TestContext) {
+export async function applyMigration(db: D1Database, file: string) {
+  const statements = unstable_splitSqlQuery(
+    readFileSync("migrations/" + file, "utf8"),
+  );
+  await db.batch(statements.map((sql) => db.prepare(sql)));
+}
+
+export async function scheduler(
+  t: TestContext,
+  migrations = readdirSync("migrations").sort(),
+) {
   const platform = await getPlatformProxy<Bindings>({
     configPath: "wrangler.json",
     persist: false,
@@ -19,12 +29,7 @@ export async function scheduler(t: TestContext) {
     ...platform.env,
     APP_ORIGIN: origin,
   };
-  for (const file of readdirSync("migrations").sort()) {
-    const statements = unstable_splitSqlQuery(
-      readFileSync("migrations/" + file, "utf8"),
-    );
-    await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
-  }
+  for (const file of migrations) await applyMigration(env.DB, file);
   return env;
 }
 
@@ -53,7 +58,7 @@ export async function loginFixture(db: D1Database, email: string) {
   const tokenHash = createHash("sha256").update(token).digest("hex");
   const result = await db
     .prepare(
-      "INSERT INTO login_sessions(token_hash,account_id,purpose,expires_at) SELECT ?,id,'login',unixepoch()+3600 FROM login_accounts WHERE email=?",
+      "INSERT INTO login_sessions(token_hash,account_id,expires_at) SELECT ?,id,unixepoch()+3600 FROM login_accounts WHERE email=?",
     )
     .bind(tokenHash, email)
     .run();

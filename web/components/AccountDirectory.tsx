@@ -94,7 +94,7 @@ export default function AccountDirectory({
       <p>
         スタッフと管理者のメールアドレスを登録します。初回は各自が
         <a href="/register">登録ページ</a>
-        でメールを確認し、ログイン方法を連携します。
+        でメールを確認してログインします。外部アカウントはプロフィール設定で連携できます。
       </p>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
