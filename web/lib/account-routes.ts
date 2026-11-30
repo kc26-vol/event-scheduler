@@ -73,17 +73,13 @@ async function sendLoginLink(env: Bindings, email: string) {
     .bind(hash, stamp, stamp + 1200, email, stamp - 90)
     .run();
   if (!result.meta.changes) return;
+  const link = `${base}/login#token=${raw}`;
   try {
     await env.MAILER.send({
       from: env.AUTH_EMAIL_FROM,
       to: email,
       subject: "イベントスタッフ用ログインリンク",
-      text:
-        "以下のリンクを20分以内に開いてログインしてください。\n\n" +
-        base +
-        "/login#token=" +
-        raw +
-        "\n\n心当たりがない場合は、このメールを破棄してください。",
+      text: `以下のリンクを20分以内に開いてログインしてください。\n\n${link}\n\n心当たりがない場合は、このメールを破棄してください。`,
     });
   } catch (error) {
     await env.DB.prepare("DELETE FROM login_links WHERE token_hash=?")
@@ -91,6 +87,8 @@ async function sendLoginLink(env: Bindings, email: string) {
       .run();
     throw error;
   }
+  // origin() permits HTTP only on loopback. Deployed environments require HTTPS.
+  if (base.startsWith("http://")) console.info(`Local sign-in link: ${link}`);
 }
 async function requestLink(
   req: Request,

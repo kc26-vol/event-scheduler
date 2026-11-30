@@ -20,6 +20,60 @@ function cookies(previous: string, response: Response) {
   return [...fields].map(([name, value]) => name + "=" + value).join("; ");
 }
 
+test("only delivered local sign-in links appear in the terminal", async (t) => {
+  const info = t.mock.method(console, "info", () => {});
+  const messages: string[] = [];
+  const env = {
+    ...(await scheduler(t)),
+    AUTH_EMAIL_FROM: "scheduler@example.test",
+    MAILER: {
+      async send(message: { text: string }) {
+        messages.push(message.text);
+      },
+    },
+  };
+  const localEmail = "admin@example.test";
+  const remoteEmail = "staff@example.test";
+  await seedLocalAdmin(env.DB, localEmail);
+  await env.DB.prepare(
+    "INSERT INTO login_accounts(email,role) VALUES(?,'staff')",
+  )
+    .bind(remoteEmail)
+    .run();
+
+  const local = { ...env, APP_ORIGIN: "http://localhost:3000" };
+  t.mock.method(console, "error", () => {});
+  t.mock.method(
+    local.MAILER,
+    "send",
+    async () => {
+      throw Error("Delivery failed");
+    },
+    { times: 1 },
+  );
+  await request(local, "/auth/register", "POST", { email: localEmail });
+  assert.equal(info.mock.callCount(), 0);
+
+  await request(local, "/auth/register", "POST", { email: localEmail });
+  const link = messages[0]?.match(
+    /^http:\/\/localhost:3000\/login#token=\S+$/m,
+  )?.[0];
+  assert.ok(link);
+  assert.deepEqual(
+    info.mock.calls.map((call) => call.arguments),
+    [["Local sign-in link: " + link]],
+  );
+
+  await request(local, "/auth/register", "POST", { email: localEmail });
+  await request(local, "/auth/register", "POST", {
+    email: "unknown@example.test",
+  });
+  assert.equal(messages.length, 1);
+  await request(env, "/auth/register", "POST", { email: remoteEmail });
+  assert.match(messages[1], /https:\/\/scheduler\.test\/login#token=/);
+  assert.equal(info.mock.callCount(), 1);
+});
+
 test("invited users can sign in by email before and after linking LINE", async (t) => {
   const origin = "https://scheduler.test";
   const outbox: { to: string; text: string }[] = [];
