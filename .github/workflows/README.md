@@ -43,8 +43,8 @@ GitHub の **Settings → Environments** で `staging` と `production` のそ�
    - **Google** — Firebase プロジェクトにウェブアプリを追加し、コンソールの **Authentication → Sign-in method** で Google を有効にします。**Authentication → Settings → Authorized domains** に対象環境のホスト名 (`stg.lfstaff.shion.dev` または `lfstaff.shion.dev`) を追加し、ウェブアプリ設定の `projectId`、`apiKey` を GitHub 環境変数に転記します。Google ログインには Firebase のウェブ SDK を使用します。[Firebase の Google ログイン](https://firebase.google.com/docs/auth/web/google-signin)
    - **GitHub** — 同じ Firebase プロジェクトの **Authentication → Sign-in method** で GitHub を有効にします。GitHub OAuth App の認証コールバック URL に Firebase が表示する URL を登録し、その App の Client ID と Client secret を Firebase に入力します。Google と GitHub で同じメールアドレスを使えるよう、プロジェクトのアカウント連携設定ではプロバイダーごとにアカウントを作成する設定を選びます。スタッフの名簿との紐付けはプロフィール設定で行います。最後にデプロイ先の `FIREBASE_GITHUB_ENABLED` を `1` にします。[Firebase の GitHub ログイン](https://firebase.google.com/docs/auth/web/github-auth)・[プロバイダー間のアカウント設定](https://docs.cloud.google.com/identity-platform/docs/link-accounts)
    - **LINE** — LINE Developers コンソールでプロバイダーと **LINE Login** チャネルを作成し、アプリタイプに **Web app** を設定します。**LINE Login** タブの Callback URL に表の対象環境の Callback URL を登録します。権限は `openid` を使い、スタッフのメール確認は登録リンクで行います。開発中はチャネルの Admin と Tester が利用でき、全スタッフが利用する際にはチャネルを公開します。[LINE Login の設定](https://developers.line.biz/en/docs/line-login/getting-started/)・[コールバック URL の登録](https://developers.line.biz/en/docs/line-login/integrate-line-login/)
-4. **最初の管理者を登録する。** GitHub の Environment Secret `INITIAL_ADMIN_EMAIL` に管理者のメールアドレスを登録してデプロイします。完了後は本人が `/login` の「初めての方」からメールを送り、届いたリンクでログインします。外部アカウントはログイン後に `/profile` から連携できます。
-5. **名簿を登録する。** 管理者が `/accounts` でスタッフまたは他の管理者のメールアドレスと権限を追加します。各自に `/register` を案内します。参加可否・権限・外部アカウントとの関連は D1 が管理します。
+4. **最初の管理者を登録する。** GitHub の Environment Secret `INITIAL_ADMIN_EMAIL` に管理者のメールアドレスを登録してデプロイします。完了後は本人が `/login` の「メールアドレスでログイン」にそのアドレスを入力し、届いたリンクでログインします。`/profile` で外部アカウントを連携すると、次回から「連携したアカウントでログイン」でも利用できます。
+5. **名簿を登録する。** 管理者が `/accounts` でスタッフまたは他の管理者のメールアドレスと権限を追加します。各自に `/login` を案内します。参加可否・権限・外部アカウントとの関連は D1 が管理します。
 
 統合した D1 マイグレーションは新規環境と旧マイグレーション適用済みの環境の両方に使えます。デプロイ時には既存の企画・配置・名簿・外部アカウントの連携を引き継ぎます。旧方式でメール確認後の連携途中だった利用者は、ログイン画面から新しいメールリンクを受け取ってください。
 

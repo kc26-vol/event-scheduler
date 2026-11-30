@@ -284,6 +284,7 @@ try {
   assert.match(html, /Google でログイン/);
   assert.match(html, /GitHub でログイン/);
   assert.match(html, /メールアドレスでログイン/);
+  assert.match(html, /連携したアカウントでログイン/);
   assert.doesNotMatch(html, /type="password"/);
   assert.equal((await call("/login.html")).status, 404);
   assert.equal((await call("/setup.html")).status, 404);
@@ -375,21 +376,36 @@ try {
         page = await context.newPage();
       await page.goto(alias + "/");
       assert.equal(page.url(), url + "/login");
+      await page
+        .getByRole("heading", { level: 1, name: "ログイン", exact: true })
+        .waitFor();
+      await page
+        .getByRole("heading", {
+          level: 2,
+          name: "メールアドレスでログイン",
+          exact: true,
+        })
+        .waitFor();
+      const linkedAccounts = page.getByRole("region", {
+        name: "連携したアカウントでログイン",
+        exact: true,
+      });
+      assert.equal(await linkedAccounts.getByRole("button").count(), 3);
+      for (const name of ["LINE", "Google", "GitHub"]) {
+        await linkedAccounts
+          .getByRole("button", { name: name + " でログイン", exact: true })
+          .waitFor();
+      }
+      assert.equal(
+        await linkedAccounts.getByText(/このイベントでは.*利用できません/).count(),
+        0,
+      );
       const email = page.getByRole("textbox", {
         name: "メールアドレス",
         exact: true,
       });
-      await email.waitFor();
+      assert.equal(await page.locator('input[type="email"]').count(), 1);
       await email.fill("unlisted@example.test");
-      await page
-        .getByRole("button", { name: "メールアドレスでログイン", exact: true })
-        .click();
-      assert.equal(
-        await email.evaluate((input) => document.activeElement === input),
-        true,
-      );
-      assert.equal(await email.inputValue(), "unlisted@example.test");
-      assert.equal(page.url(), url + "/login");
       const [sendLink] = await Promise.all([
         page.waitForResponse(
           (response) =>

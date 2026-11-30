@@ -21,7 +21,6 @@ type Props = (
   firebase?: FirebaseWebConfig;
   disabled?: boolean;
   label?: string;
-  title?: string;
   children: ReactNode;
   onBusyChange: (busy: boolean) => void;
   onError: (message: string) => void;
@@ -58,7 +57,6 @@ export default function ProviderButton({
   firebase,
   disabled,
   label,
-  title,
   children,
   onBusyChange,
   onError,
@@ -101,7 +99,6 @@ export default function ProviderButton({
       type="button"
       disabled={disabled || (provider !== "line" && !firebase)}
       aria-label={label}
-      title={title}
       onClick={authenticate}
     >
       {children}

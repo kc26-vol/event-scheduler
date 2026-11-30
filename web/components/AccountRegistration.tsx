@@ -1,18 +1,16 @@
 "use client";
 
-import { useState, type FormEvent, type RefObject } from "react";
+import { useState, type FormEvent } from "react";
 import { accountRequest } from "./AccountRequest";
 
 interface Props {
   token: string | null;
-  inputRef: RefObject<HTMLInputElement | null>;
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
 }
 
 export default function AccountRegistration({
   token,
-  inputRef,
   busy,
   onBusyChange,
 }: Props) {
@@ -56,16 +54,12 @@ export default function AccountRegistration({
         </>
       ) : (
         <>
-          <p>
-            管理者に届け出たメールアドレスにログイン用のリンクを送ります。初めての方は、リンクからログインすると登録が完了します。
-          </p>
+          <p>管理者に届け出たメールアドレスにログインリンクを送ります。</p>
           <label>
             メールアドレス
             <input
-              id="login-email"
               type="email"
               name="email"
-              ref={inputRef}
               autoComplete="email"
               autoCapitalize="none"
               required

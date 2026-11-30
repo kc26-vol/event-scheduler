@@ -286,6 +286,7 @@ figure img {
   padding: clamp(1.25rem, 5vw, 2rem);
 }
 .auth-card h1 {
+  margin: 0.2rem 0 0;
   font-size: clamp(1.5rem, 5vw, 1.85rem);
   overflow-wrap: anywhere;
 }
@@ -319,7 +320,7 @@ figure img {
 }
 .auth-methods {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.45rem;
 }
 .auth-methods > * {

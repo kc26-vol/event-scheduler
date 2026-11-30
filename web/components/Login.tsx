@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FirebaseWebConfig } from "@/lib/provider-config";
 import AuthMethodIcon from "./AuthMethodIcon";
 import AccountRegistration from "./AccountRegistration";
@@ -25,7 +25,6 @@ export default function Login({
 }: Props) {
   const [error, setError] = useState(initialError || "");
   const [busy, setBusy] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
   const [token, setToken] = useState<string | null>();
   useEffect(() => {
     function readEmailLink() {
@@ -54,42 +53,28 @@ export default function Login({
     { provider: "google", name: "Google", available: Boolean(firebase) },
     { provider: "github", name: "GitHub", available: github },
   ] as const;
-  const unavailable = methods.filter((method) => !method.available);
 
   if (signedIn && token == null) return null;
   return (
     <main className="auth">
       <div className="auth-card">
-        <h1>{title}</h1>
-        <section className="auth-section" aria-labelledby="first-login">
-          <h2 id="first-login">
-            {token != null ? "メールアドレスを確認" : "初めての方"}
+        <p>{title}</p>
+        <h1>ログイン</h1>
+        <section className="auth-section" aria-labelledby="email-login">
+          <h2 id="email-login">
+            {token != null ? "メールアドレスを確認" : "メールアドレスでログイン"}
           </h2>
           <AccountRegistration
             key={token != null ? "confirm" : "email"}
             token={token ?? null}
-            inputRef={inputRef}
             busy={busy}
             onBusyChange={setBusy}
           />
         </section>
         {token == null && (
-          <section className="auth-section" aria-labelledby="returning-login">
-            <h2 id="returning-login">ログイン</h2>
-            <p>
-              メールアドレス、またはプロフィールで連携したアカウントを選んでください。
-            </p>
+          <section className="auth-section" aria-labelledby="linked-login">
+            <h2 id="linked-login">連携したアカウントでログイン</h2>
             <div className="auth-methods">
-              <button
-                type="button"
-                disabled={busy}
-                aria-controls="login-email"
-                aria-label="メールアドレスでログイン"
-                onClick={() => inputRef.current?.focus()}
-              >
-                <AuthMethodIcon method="email" />
-                メール
-              </button>
               {methods.map(({ provider, name, available }) => (
                 <ProviderButton
                   key={provider}
@@ -100,22 +85,12 @@ export default function Login({
                   onBusyChange={setBusy}
                   onError={setError}
                   label={name + " でログイン"}
-                  title={
-                    available ? undefined : "このイベントでは利用できません"
-                  }
                 >
                   <AuthMethodIcon method={provider} />
                   {name}
                 </ProviderButton>
               ))}
             </div>
-            {unavailable.length > 0 && (
-              <small>
-                このイベントでは{" "}
-                {unavailable.map((method) => method.name).join("、")}{" "}
-                を利用できません。
-              </small>
-            )}
             {error && <p role="alert">{error}</p>}
           </section>
         )}
