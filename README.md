@@ -99,13 +99,10 @@ INITIAL_ADMIN_EMAIL=admin@example.test make dev
 | `make test` | TypeScript、スケジューラ、D1・R2 のテスト |
 | `make preview` | 本番形式のバンドルをビルドし、ローカル Worker で確認 |
 | `make deploy ENV=staging` | GitHub Actions から staging をデプロイ |
-| `uv sync --frozen && uv run pytest` | 移行前の Python 実装の回帰テスト |
 
-## 配置と既存データの移行
+## デプロイとデータ復元
 
-`main` の変更は staging、GitHub Release の公開は production に配置します。各環境は専用の Worker・D1・R2 を使用します。Cloudflare アカウントの指定、GitHub のシークレット設定、既存 SQLite・アップロードの移行と切り戻しは[デプロイ手順](.github/workflows/README.md)を参照してください。
-
-移行元の Python アプリは `app/`、Vue フロントエンドは `frontend/` にあります。Azure の既存環境を操作する場合はリポジトリのルートで `make -f infra/Makefile.azure help` を実行します。
+`main` の Worker・ワークフロー変更は staging に、GitHub Release の公開時は production にデプロイされます。各環境は専用の Worker・D1・R2 を使用します。Cloudflare と GitHub の設定、保存済みの SQLite・アップロードの取り込み、Worker の切り戻し手順は[デプロイガイド](.github/workflows/README.md)を参照してください。
 
 ## ライセンス
 
