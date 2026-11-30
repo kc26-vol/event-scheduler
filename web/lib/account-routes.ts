@@ -4,12 +4,11 @@ import {
   EventInitializationError,
   cookie,
   currentAccount,
-  currentEnrollment,
   digest,
   emailAddress,
   now,
   completeIdentity,
-  sessionHeaders,
+  redeemEmailLink,
   setCookie,
   staffViewCookie,
   staffViewMarker,
@@ -20,7 +19,7 @@ import {
   LineProviderError,
   type LineCheck,
   oauthError,
-  verifyGoogle,
+  verifyFirebaseIdentity,
   verifyLine,
 } from "./providers";
 import type { LineReason } from "./line-feedback";
@@ -55,10 +54,10 @@ async function body(req: Request) {
   );
   return value as Record<string, unknown>;
 }
-async function sendInvitation(env: Bindings, email: string) {
+async function sendLoginLink(env: Bindings, email: string) {
   check(
     env.MAILER && env.AUTH_EMAIL_FROM,
-    "登録メールが設定されていません",
+    "ログインメールが設定されていません",
     503,
   );
   const raw = token(),
@@ -68,7 +67,6 @@ async function sendInvitation(env: Bindings, email: string) {
   const result = await env.DB.prepare(
     `INSERT INTO login_links(token_hash,account_id,sent_at,expires_at)
     SELECT ?,a.id,?,? FROM login_accounts a WHERE a.email=? AND a.active=1
-    AND NOT EXISTS(SELECT 1 FROM login_identities i WHERE i.account_id=a.id)
     ON CONFLICT(account_id) DO UPDATE SET token_hash=excluded.token_hash,sent_at=excluded.sent_at,expires_at=excluded.expires_at
     WHERE login_links.sent_at<=?`,
   )
@@ -79,11 +77,11 @@ async function sendInvitation(env: Bindings, email: string) {
     await env.MAILER.send({
       from: env.AUTH_EMAIL_FROM,
       to: email,
-      subject: "イベントスタッフの初回登録",
+      subject: "イベントスタッフ用ログインリンク",
       text:
-        "以下のリンクを20分以内に開き、登録を確認してください。\n\n" +
+        "以下のリンクを20分以内に開いてログインしてください。\n\n" +
         base +
-        "/register#token=" +
+        "/login#token=" +
         raw +
         "\n\n心当たりがない場合は、このメールを破棄してください。",
     });
@@ -114,38 +112,32 @@ async function requestLink(
     ).bind(ip, stamp, ip, stamp - 3600),
   ]);
   if (count.meta.changes) {
-    const work = sendInvitation(env, email).catch(() =>
-      console.error("Registration email delivery failed"),
+    const work = sendLoginLink(env, email).catch(() =>
+      console.error("Login email delivery failed"),
     );
     if (ctx) ctx.waitUntil(work);
     else await work;
   }
   return json({ status: "accepted" }, 202);
 }
-async function redeem(env: Bindings, data: Record<string, unknown>) {
+async function linkSession(
+  req: Request,
+  env: Bindings,
+  data: Record<string, unknown>,
+) {
+  const { intent, accountId } = data;
+  if (intent === undefined || intent === "login") return null;
+  check(intent === "link", "ログイン方法を確認してください");
+  const account = await currentAccount(req, env);
+  check(account, "ログインし直してから連携してください", 401);
   check(
-    typeof data.token === "string" && /^[a-f0-9]{64}$/.test(data.token),
-    "登録リンクを確認してください",
-    400,
+    account.id === accountId,
+    "ログイン中のアカウントが変わりました。プロフィール設定を再読み込みして、メールアドレスを確認してください",
+    409,
   );
-  const hash = digest(data.token),
-    raw = token(),
-    stamp = now();
-  const [issued] = await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO login_sessions SELECT ?,a.id,'enroll',? FROM login_links l
-      JOIN login_accounts a ON a.id=l.account_id WHERE l.token_hash=? AND l.expires_at>? AND a.active=1
-      AND NOT EXISTS(SELECT 1 FROM login_identities i WHERE i.account_id=a.id)`,
-    ).bind(digest(raw), stamp + 1200, hash, stamp),
-    env.DB.prepare("DELETE FROM login_links WHERE token_hash=?").bind(hash),
-    env.DB.prepare(
-      `DELETE FROM login_sessions WHERE purpose='enroll' AND token_hash<>? AND account_id IN
-      (SELECT account_id FROM login_sessions WHERE token_hash=?)`,
-    ).bind(digest(raw), digest(raw)),
-  ]);
-  check(issued.meta.changes === 1, "登録リンクは無効か期限切れです", 410);
-  return json({ status: "ok" }, 200, sessionHeaders(raw, "enroll"));
+  return digest(cookie(req, "es_session"));
 }
+
 export async function accountRoute(
   req: Request,
   env: Bindings,
@@ -208,19 +200,18 @@ export async function accountRoute(
       }
       const row = await db
         .prepare(
-          `DELETE FROM login_oauth WHERE state_hash=? AND browser_hash=? AND expires_at>? RETURNING nonce,enrollment_hash`,
+          `DELETE FROM login_oauth WHERE state_hash=? AND browser_hash=? AND expires_at>? RETURNING nonce,link_session_hash`,
         )
         .bind(digest(state), digest(browser), now())
-        .first<{ nonce: string; enrollment_hash: string | null }>();
+        .first<{ nonce: string; link_session_hash: string | null }>();
       if (!row) return failure("line-state");
-      if (row.enrollment_hash) {
-        stage = "enrollment_cookie";
-        if (row.enrollment_hash !== digest(cookie(req, "es_session")))
-          return failure("line-enrollment");
-        stage = "enrollment_session";
-        if (!(await currentEnrollment(req, env)))
-          return failure("line-enrollment");
-        destination = "/link-account";
+      if (row.link_session_hash) {
+        stage = "link_session_cookie";
+        if (row.link_session_hash !== digest(cookie(req, "es_session")))
+          return failure("line-session");
+        stage = "link_session";
+        if (!(await currentAccount(req, env))) return failure("line-session");
+        destination = "/profile";
       }
       stage = "authorization";
       const code = params.get("code"),
@@ -244,26 +235,25 @@ export async function accountRoute(
           db,
           "line",
           subject,
-          row.enrollment_hash,
+          row.link_session_hash,
         );
       } catch (error) {
         if (error instanceof EventInitializationError) {
-          destination = "/login"; // The identity link has already committed.
           return failure("line-initialize");
         }
         if (error instanceof HttpError && error.status === 403)
           return failure("line-account");
-        if (error instanceof HttpError && error.status === 409) {
-          if (await currentEnrollment(req, env))
-            return failure("line-conflict");
+        if (error instanceof HttpError && error.status === 409)
+          return failure("line-conflict");
+        if (error instanceof HttpError && error.status === 401) {
           destination = "/login";
-          return failure("line-enrollment");
+          return failure("line-session");
         }
         throw error;
       }
       for (const value of session.getSetCookie())
         headers.append("Set-Cookie", value);
-      headers.set("Location", "/");
+      headers.set("Location", row.link_session_hash ? "/profile" : "/");
     } catch (error) {
       if (error instanceof LineProviderError)
         return failure(
@@ -292,8 +282,9 @@ export async function accountRoute(
     );
     return new Response(null, { status: 204, headers });
   }
+  const data = action === "line-start" && !req.body ? {} : await body(req);
   if (action === "line-start") {
-    const enroll = await currentEnrollment(req, env);
+    const sessionHash = await linkSession(req, env, data);
     const state = token(),
       browser = token(),
       nonce = token(),
@@ -307,35 +298,41 @@ export async function accountRoute(
     await db.batch([
       db.prepare("DELETE FROM login_oauth WHERE expires_at<=?").bind(stamp),
       db
-        .prepare("INSERT INTO login_oauth VALUES (?,?,?,?,?)")
-        .bind(
-          digest(state),
-          digest(browser),
-          nonce,
-          enroll ? digest(cookie(req, "es_session")) : null,
-          stamp + 600,
-        ),
+        .prepare(
+          "INSERT INTO login_oauth(state_hash,browser_hash,nonce,link_session_hash,expires_at) VALUES (?,?,?,?,?)",
+        )
+        .bind(digest(state), digest(browser), nonce, sessionHash, stamp + 600),
     ]);
     const headers = new Headers();
     setCookie(headers, "es_line", browser, 600);
     return json({ url }, 200, headers);
   }
-  const data = await body(req);
   if (action === "register")
     return requestLink(req, env, emailAddress(data.email), ctx);
-  if (action === "redeem") return redeem(env, data);
-  if (action === "google") {
-    const enroll = await currentEnrollment(req, env);
-    const subject = await verifyGoogle(env, String(data.token || ""));
+  if (action === "redeem") {
+    check(
+      typeof data.token === "string" && /^[a-f0-9]{64}$/.test(data.token),
+      "ログインリンクを確認してください",
+    );
+    return json({ status: "ok" }, 200, await redeemEmailLink(db, data.token));
+  }
+  if (action === "google" || action === "github") {
+    if (action === "github")
+      check(
+        env.FIREBASE_GITHUB_ENABLED === "1",
+        "GitHub ログインの設定が必要です。",
+        503,
+      );
+    const sessionHash = await linkSession(req, env, data);
+    const subject = await verifyFirebaseIdentity(
+      env,
+      String(data.token || ""),
+      action,
+    );
     return json(
       { status: "ok" },
       200,
-      await completeIdentity(
-        db,
-        "google",
-        subject,
-        enroll ? digest(cookie(req, "es_session")) : null,
-      ),
+      await completeIdentity(db, action, subject, sessionHash),
     );
   }
   throw new HttpError(404, "Not found");
@@ -364,12 +361,11 @@ export async function directoryRoute(
   const sessionHash = digest(cookie(req, "es_session"));
   // Check authorization in the same write that grants or revokes access.
   const adminSession = `EXISTS(SELECT 1 FROM login_sessions s JOIN login_accounts acting ON acting.id=s.account_id
-    WHERE s.token_hash=? AND s.purpose='login' AND s.expires_at>unixepoch() AND acting.id=? AND acting.active=1 AND acting.role='admin')`;
+    WHERE s.token_hash=? AND s.expires_at>unixepoch() AND acting.id=? AND acting.active=1 AND acting.role='admin')`;
   if (!parts.length && req.method === "GET") {
     const list = await db
       .prepare(
-        `SELECT a.*, EXISTS(SELECT 1 FROM login_identities i WHERE i.account_id=a.id) AS registered
-      FROM login_accounts a ORDER BY a.email`,
+        "SELECT id,email,role,active,staff_id,registered FROM login_accounts ORDER BY email",
       )
       .all();
     return json(list.results);
@@ -415,7 +411,7 @@ export async function directoryRoute(
       values.push(staffID(data.staff_id));
     }
     check(update.length, "更新項目がありません");
-    // A single UPDATE guards simultaneous demotions. Keep a linked, active admin when one exists.
+    // A single UPDATE guards simultaneous demotions. Keep a registered, active administrator.
     const reducesAdmin = data.active === false || data.role === "staff";
     const [authorized, before, changed] = await db.batch([
       db.prepare(`SELECT 1 WHERE ${adminSession}`).bind(sessionHash, actor.id),
@@ -423,8 +419,8 @@ export async function directoryRoute(
       db
         .prepare(
           `UPDATE login_accounts SET ${update.join(",")} WHERE id=? AND ${adminSession} AND
-       (?=0 OR active=0 OR role<>'admin' OR EXISTS(SELECT 1 FROM login_accounts a JOIN login_identities i ON i.account_id=a.id
-         WHERE a.role='admin' AND a.active=1 AND a.id<>?))`,
+       (?=0 OR active=0 OR role<>'admin' OR EXISTS(SELECT 1 FROM login_accounts a
+         WHERE a.role='admin' AND a.active=1 AND a.registered=1 AND a.id<>?))`,
         )
         .bind(...values, id, sessionHash, actor.id, Number(reducesAdmin), id),
       db

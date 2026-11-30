@@ -3,9 +3,11 @@ APP_ORIGIN=http://localhost:3000
 # Let a signed-in admin preview the local staff experience.
 DEVELOPMENT_ROLE_SWITCH=1
 AUTH_EMAIL_FROM=scheduler@example.test
-# Enable Google, LINE, or both using your development provider configuration.
+# External providers can be linked after email sign-in.
 FIREBASE_PROJECT_ID=
 FIREBASE_API_KEY=
 FIREBASE_AUTH_DOMAIN=
+# Set to 1 after enabling GitHub in Firebase Authentication.
+FIREBASE_GITHUB_ENABLED=
 LINE_CHANNEL_ID=
 LINE_CHANNEL_SECRET=

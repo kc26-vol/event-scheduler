@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lineAuthorize, verifyGoogle, verifyLine } from "../lib/providers";
+import {
+  lineAuthorize,
+  verifyFirebaseIdentity,
+  verifyLine,
+} from "../lib/providers";
 
 const firebase = {
   FIREBASE_PROJECT_ID: "scheduler-test",
@@ -28,9 +32,12 @@ test("provider requests reject redirects without following them with credentials
     ),
     { reason: "line-exchange", providerStatus: 307 },
   );
-  await assert.rejects(verifyGoogle(firebase, "test-id-token"), {
-    status: 401,
-  });
+  await assert.rejects(
+    verifyFirebaseIdentity(firebase, "test-id-token", "google"),
+    {
+      status: 401,
+    },
+  );
   assert.deepEqual(destinations, [
     "https://api.line.me/oauth2/v2.1/token",
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=test-key",
@@ -79,10 +86,16 @@ test("Google exchanges a recent project sign-in for the upstream Google ID", asy
       });
     },
   );
-  assert.equal(await verifyGoogle(firebase, accepted), "google-user");
-  await assert.rejects(verifyGoogle(firebase, "not-recognized"), {
-    status: 401,
-  });
+  assert.equal(
+    await verifyFirebaseIdentity(firebase, accepted, "google"),
+    "google-user",
+  );
+  await assert.rejects(
+    verifyFirebaseIdentity(firebase, "not-recognized", "google"),
+    {
+      status: 401,
+    },
+  );
   for (const mismatch of [
     { aud: "other-project" },
     { iss: "other-issuer" },
@@ -98,7 +111,9 @@ test("Google exchanges a recent project sign-in for the upstream Google ID", asy
     },
   ]) {
     accepted = makeToken({ ...claims, ...mismatch });
-    await assert.rejects(verifyGoogle(firebase, accepted), { status: 401 });
+    await assert.rejects(verifyFirebaseIdentity(firebase, accepted, "google"), {
+      status: 401,
+    });
   }
 });
 

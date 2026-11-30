@@ -10,8 +10,8 @@ export default {
   fetch(request: Request, env: Bindings, context: ExecutionContext) {
     if (request.method === "GET" && env.APP_ORIGIN) {
       const url = new URL(request.url);
-      if (/^\/(?:login|register|link-account)\/?$/.test(url.pathname)) {
-        // OAuth and enrollment cookies must be issued on the callback host.
+      if (/^\/(?:login|register|link-account|profile)\/?$/.test(url.pathname)) {
+        // Start authentication and account linking on the callback host.
         const origin = new URL(env.APP_ORIGIN).origin;
         if (url.origin !== origin) {
           return new Response(null, {

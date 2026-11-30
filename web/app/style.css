@@ -273,19 +273,77 @@ figure img {
 }
 .auth {
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-content: center;
+  grid-template-columns: minmax(0, 28rem);
 }
-.auth form {
-  width: min(420px, 90vw);
+.auth-card {
   background: white;
   box-shadow: 0 4px 24px #203b3210;
   border: 1px solid #d3dfd4;
   border-radius: 10px;
-  padding: 2rem;
+  padding: clamp(1.25rem, 5vw, 2rem);
 }
-.auth h1 {
-  margin-bottom: 1rem;
+.auth-card h1 {
+  margin: 0.2rem 0 0;
+  font-size: clamp(1.5rem, 5vw, 1.85rem);
+  overflow-wrap: anywhere;
+}
+.auth-card p {
+  margin: 0;
+  font-size: 0.93rem;
+}
+.auth-card label input {
+  margin-top: 0.3rem;
+}
+.auth-section {
+  display: grid;
+  gap: 0.7rem;
+  margin-top: 1.3rem;
+}
+.auth-section + .auth-section {
+  margin-top: 1.5rem;
+  border-top: 1px solid #d3dfd4;
+  padding-top: 1.5rem;
+}
+.auth-section h2 {
+  margin: 0;
+}
+.auth-email-start {
+  justify-self: stretch;
+  min-height: 2.9rem;
+  font-weight: 600;
+}
+.auth-email-start:hover {
+  background: #193e34;
+}
+.auth-methods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.auth-methods > * {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.3rem;
+  min-height: 4.25rem;
+  border: 1px solid #bdcbbf;
+  border-radius: 7px;
+  padding: 0.4rem 0.1rem;
+  background: white;
+  color: #203b32;
+  text-decoration: none;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.auth-methods button:enabled:hover {
+  border-color: #245747;
+  background: #f2f6f2;
+}
+.auth-methods button:disabled {
+  filter: grayscale(1);
 }
 [role="alert"] {
   color: #97352b;

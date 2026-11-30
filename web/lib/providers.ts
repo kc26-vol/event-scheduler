@@ -1,6 +1,6 @@
 import { check, HttpError } from "./db";
 
-interface GoogleSettings {
+interface FirebaseSettings {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_API_KEY?: string;
 }
@@ -120,13 +120,15 @@ interface FirebaseAccount {
   providerUserInfo?: { providerId: string; rawId: string }[];
 }
 
-export async function verifyGoogle(
-  env: GoogleSettings,
+export async function verifyFirebaseIdentity(
+  env: FirebaseSettings,
   token: string,
+  provider: "google" | "github",
 ): Promise<string> {
+  const providerId = provider + ".com";
   check(
     env.FIREBASE_PROJECT_ID && env.FIREBASE_API_KEY,
-    "Google ログインの設定が必要です。",
+    "認証サービスの設定が必要です。",
     503,
   );
   check(
@@ -173,16 +175,18 @@ export async function verifyGoogle(
       typeof claims.auth_time === "number" &&
       claims.auth_time >= now - 300 &&
       claims.auth_time <= now + 30 &&
-      claims.firebase?.sign_in_provider === "google.com" &&
+      claims.firebase?.sign_in_provider === providerId &&
       !claims.firebase.tenant,
     denied,
     401,
   );
   const subject = account.providerUserInfo?.find(
-    (p) => p.providerId === "google.com",
+    (p) => p.providerId === providerId,
   )?.rawId;
   check(
-    subject && claims.firebase.identities?.["google.com"]?.includes(subject),
+    typeof subject === "string" &&
+      subject.length > 0 &&
+      claims.firebase.identities?.[providerId]?.includes(subject),
     denied,
     401,
   );

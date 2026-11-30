@@ -6,7 +6,9 @@
 
 ### スタッフ登録とログイン
 
-管理者が `/accounts` にメールアドレスを登録したら、スタッフ本人が `/register` で同じメールアドレスを入力します。届いたリンクを確認し、Google または LINE を連携すると登録完了です。次回以降は `/login` から連携したアカウントでログインします。管理者はスタッフや他の管理者を追加できます。
+管理者が `/accounts` にメールアドレスを登録したら、スタッフ本人が `/login` の「メールアドレスでログイン」にそのアドレスを入力し、「ログインリンクを送る」を押します。届いたリンクを開き、「ログインする」を押すと担当表が開きます。初回も次回以降も同じ手順です。
+
+プロフィール設定で LINE・Google・GitHub を連携すると、次回から「連携したアカウントでログイン」でそのサービスを選んでログインできます。複数のサービスを連携でき、メールでのログインも引き続き使えます。
 
 ### 管理者の基本的な流れ
 
@@ -15,6 +17,16 @@
 3. **スタッフを登録** — 名前・スキル・対応可能時間帯・希望セッションを設定
 4. **スタッフを配置** — 手動配置、または自動配置アルゴリズムで一括割り当て
 5. **確認・エクスポート** — 全体スケジュール・スタッフ別詳細で確認し、Excel出力
+
+### OSS Japan 2026 の企画を取り込む
+
+公式の合同プログラムから、日時（日本時間）・部屋・トラック・登壇者・各企画のリンクを収めた復元用 ZIP を生成できます。前日の受付、Automotive Linux Summit、Embedded Linux Conference Asia の企画も含みます。[Linux Foundation の公式日程](https://events.linuxfoundation.org/open-source-summit-japan/program/schedule/)・[合同プログラム](https://ossjapan2026.sched.com/)
+
+```sh
+python3 scripts/ossj_2026_program.py backups/ossj-2026-program.zip
+```
+
+管理者で「入出力」→「バックアップから復元」を開き、生成した ZIP を選択します。復元すると現在の企画・スタッフ・配置・イベント設定を置き換えるため、空のイベントへの初回投入に使用してください。公式日程に記載のない部屋の定員と必要スタッフ数は 0 で取り込みます。配置を始める前に必要人数を設定してください。日程を再取得する際は新しい出力ファイル名を指定します。
 
 ### 主な機能
 
@@ -78,7 +90,7 @@ cp web/.dev.vars.example web/.dev.vars
 INITIAL_ADMIN_EMAIL=admin@example.test make dev
 ```
 
-利用するプロバイダーの開発用設定を `web/.dev.vars` に記入します。初回の `make dev` が指定メールを管理者として D1 の名簿に追加します。ブラウザで `http://localhost:3000/register` を開き、そのアドレスで初回登録してください。次回以降は `make dev` のみで起動できます。`APP_ORIGIN` にはブラウザで実際に開く URL を設定します。Firebase をローカルで試す場合は `localhost` を承認済みドメインに加えてください。Wrangler のローカルメール送信はシミュレーションで、登録用メールをローカルで確認できます。[メール・Google・LINE の設定](.github/workflows/README.md#スタッフ個別ログインの準備)・[Wrangler のローカルメール確認](https://developers.cloudflare.com/email-service/observability/local-development/sending/)
+利用するプロバイダーの開発用設定を `web/.dev.vars` に記入します。初回の `make dev` が指定メールを管理者として D1 の名簿に追加します。ブラウザで `http://localhost:3000/login` を開き、そのアドレスで初回ログインしてください。次回以降は `make dev` のみで起動できます。`APP_ORIGIN` にはブラウザで実際に開く URL を設定します。Firebase をローカルで試す場合は `localhost` を承認済みドメインに加えてください。Wrangler のローカルメール送信はシミュレーションで、ログイン用メールをローカルで確認できます。[メール・外部ログインの設定](.github/workflows/README.md#スタッフ個別ログインの準備)・[Wrangler のローカルメール確認](https://developers.cloudflare.com/email-service/observability/local-development/sending/)
 
 開発中にスタッフ画面を確認するには、`web/.dev.vars` に `DEVELOPMENT_ROLE_SWITCH=1` を設定して開発サーバーを再起動します。管理者としてログインすると、管理者表示とスタッフ表示を切り替えられます。スタッフ表示では、ログイン中のアカウントに紐付いた担当表が表示され、API にもスタッフ権限が適用されます。staging ではこの切り替えが有効です。
 

@@ -1,86 +1,100 @@
 "use client";
 
-import { useState } from "react";
-import GoogleButton from "./GoogleButton";
-import { accountRequest } from "./AccountRequest";
+import { useEffect, useState } from "react";
+import type { FirebaseWebConfig } from "@/lib/provider-config";
+import AuthMethodIcon from "./AuthMethodIcon";
+import AccountRegistration from "./AccountRegistration";
+import ProviderButton from "./ProviderButton";
 
 interface Props {
   title: string;
-  email?: string;
-  google?: { apiKey: string; authDomain: string; projectId: string };
+  firebase?: FirebaseWebConfig;
   line: boolean;
+  github: boolean;
+  signedIn: boolean;
   initialError?: string;
 }
 
 export default function Login({
   title,
-  email,
-  google,
+  firebase,
   line,
+  github,
+  signedIn,
   initialError,
 }: Props) {
   const [error, setError] = useState(initialError || "");
   const [busy, setBusy] = useState(false);
-
-  async function googleSignIn(token: string) {
-    setBusy(true);
-    setError("");
-    try {
-      await accountRequest("google", { token });
-      location.replace("/");
-    } catch (error) {
-      setError((error as Error).message);
-      setBusy(false);
+  const [token, setToken] = useState<string | null>();
+  useEffect(() => {
+    function readEmailLink() {
+      const value = new URLSearchParams(location.hash.slice(1)).get("token");
+      if (value !== null) {
+        setToken(value);
+        // Keep the credential in memory until the user confirms.
+        history.replaceState(
+          history.state,
+          "",
+          location.pathname + location.search,
+        );
+      } else {
+        setToken((previous) => previous ?? null);
+      }
     }
-  }
+    readEmailLink();
+    window.addEventListener("hashchange", readEmailLink);
+    return () => window.removeEventListener("hashchange", readEmailLink);
+  }, []);
+  useEffect(() => {
+    if (signedIn && token === null) location.replace("/");
+  }, [signedIn, token]);
+  const methods = [
+    { provider: "line", name: "LINE", available: line },
+    { provider: "google", name: "Google", available: Boolean(firebase) },
+    { provider: "github", name: "GitHub", available: github },
+  ] as const;
 
-  async function lineSignIn() {
-    setBusy(true);
-    setError("");
-    try {
-      const { url } = await accountRequest<{ url: string }>("line-start", {});
-      location.assign(url);
-    } catch (error) {
-      setError((error as Error).message);
-      setBusy(false);
-    }
-  }
-
+  if (signedIn && token == null) return null;
   return (
     <main className="auth">
-      <form onSubmit={(event) => event.preventDefault()}>
-        <h1>{email ? "ログイン方法を連携" : title}</h1>
-        {email ? (
-          <p>
-            <strong>{email}</strong>{" "}
-            のメール確認が完了しました。今後ログインに使うアカウントを選んでください。
-          </p>
-        ) : (
-          <p>登録時に連携したアカウントでログインしてください。</p>
+      <div className="auth-card">
+        <p>{title}</p>
+        <h1>ログイン</h1>
+        <section className="auth-section" aria-labelledby="email-login">
+          <h2 id="email-login">
+            {token != null ? "メールアドレスを確認" : "メールアドレスでログイン"}
+          </h2>
+          <AccountRegistration
+            key={token != null ? "confirm" : "email"}
+            token={token ?? null}
+            busy={busy}
+            onBusyChange={setBusy}
+          />
+        </section>
+        {token == null && (
+          <section className="auth-section" aria-labelledby="linked-login">
+            <h2 id="linked-login">連携したアカウントでログイン</h2>
+            <div className="auth-methods">
+              {methods.map(({ provider, name, available }) => (
+                <ProviderButton
+                  key={provider}
+                  provider={provider}
+                  intent="login"
+                  firebase={firebase}
+                  disabled={busy || !available}
+                  onBusyChange={setBusy}
+                  onError={setError}
+                  label={name + " でログイン"}
+                >
+                  <AuthMethodIcon method={provider} />
+                  {name}
+                </ProviderButton>
+              ))}
+            </div>
+            {error && <p role="alert">{error}</p>}
+          </section>
         )}
-        {line && (
-          <button type="button" onClick={lineSignIn} disabled={busy}>
-            {email ? "LINE と連携する" : "LINE でログイン"}
-          </button>
-        )}
-        {google && (
-          <GoogleButton
-            config={google}
-            onToken={googleSignIn}
-            onError={setError}
-            disabled={busy}
-          >
-            {email ? "Google と連携する" : "Google でログイン"}
-          </GoogleButton>
-        )}
-        {!line && !google && (
-          <p role="alert">
-            ログイン方法の設定が必要です。イベントの管理者にご連絡ください。
-          </p>
-        )}
-        {error && <p role="alert">{error}</p>}
-        {!email && <a href="/register">初めての方はメールアドレスで登録</a>}
-      </form>
+      </div>
     </main>
   );
 }

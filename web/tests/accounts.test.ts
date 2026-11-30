@@ -20,7 +20,7 @@ function cookies(previous: string, response: Response) {
   return [...fields].map(([name, value]) => name + "=" + value).join("; ");
 }
 
-test("only an invited email can enroll once and link a provider, then sign in using that identity", async (t) => {
+test("invited users can sign in by email before and after linking LINE", async (t) => {
   const origin = "https://scheduler.test";
   const outbox: { to: string; text: string }[] = [];
   const env = {
@@ -57,6 +57,15 @@ test("only an invited email can enroll once and link a provider, then sign in us
   );
   const register = (email: string) =>
     request(env, "/auth/register", "POST", { email });
+  function redeemMail(index: number) {
+    const link = new URL(outbox[index].text.match(/https:\/\/[^\s<>]+/)![0]);
+    assert.equal(link.origin, origin);
+    assert.equal(link.pathname, "/login");
+    assert.equal(link.search, "");
+    const token = new URLSearchParams(link.hash.slice(1)).get("token");
+    assert.ok(token);
+    return request(env, "/auth/redeem", "POST", { token });
+  }
   const unknown = await register("unlisted@example.test");
   const invited = await register(rootEmail);
   assert.equal(unknown.status, 202);
@@ -65,25 +74,31 @@ test("only an invited email can enroll once and link a provider, then sign in us
   assert.deepEqual(await invited.json(), generic);
   assert.equal(outbox.length, 1);
   assert.equal(outbox[0].to, rootEmail);
-  const link = new URL(outbox[0].text.match(/https:\/\/[^\s<>]+/)![0]);
-  assert.equal(link.origin, origin);
-  assert.equal(link.pathname, "/register");
-  assert.equal(link.search, "");
-  const token = new URLSearchParams(link.hash.slice(1)).get("token");
-  assert.ok(token);
-  const redeem = () => request(env, "/auth/redeem", "POST", { token });
-  const simultaneous = await Promise.all([redeem(), redeem()]);
+  const simultaneous = await Promise.all([redeemMail(0), redeemMail(0)]);
   assert.equal(simultaneous.filter((r) => r.ok).length, 1);
-  const pending = cookies(
+  const emailSession = cookies(
     "",
     simultaneous.find((r) => r.ok)!,
   );
-  assert.equal((await redeem()).ok, false);
-  for (const path of ["/api/workspace", "/api/accounts"])
-    assert.equal(
-      (await request(env, path, "GET", undefined, pending)).status,
-      401,
-    );
+  assert.equal((await redeemMail(0)).status, 410);
+  const get = (path: string, cookie: string) =>
+    request(env, path, "GET", undefined, cookie);
+  assert.equal((await get("/api/workspace", emailSession)).status, 200);
+  const directory = await get("/api/accounts", emailSession);
+  assert.equal(directory.status, 200);
+  const [admin] = (await directory.json()) as {
+    id: number;
+    email: string;
+    registered: number;
+  }[];
+  assert.equal(admin.email, rootEmail);
+  assert.ok(admin.registered);
+  assert.equal(
+    await env.DB.prepare(
+      "SELECT value FROM app_settings WHERE key='setup_completed'",
+    ).first("value"),
+    "1",
+  );
 
   let lineSubject = "first-line-user";
   let nonce = "";
@@ -106,8 +121,14 @@ test("only an invited email can enroll once and link a provider, then sign in us
       return realFetch(input, init);
     },
   );
-  async function line(cookie: string) {
-    const start = await request(env, "/auth/line-start", "POST", {}, cookie);
+  async function line(cookie = "", accountId?: number) {
+    const start = await request(
+      env,
+      "/auth/line-start",
+      "POST",
+      accountId === undefined ? {} : { intent: "link", accountId },
+      cookie,
+    );
     assert.ok(start.ok, await start.clone().text());
     const authorize = new URL(((await start.json()) as { url: string }).url);
     nonce = authorize.searchParams.get("nonce")!;
@@ -130,25 +151,24 @@ test("only an invited email can enroll once and link a provider, then sign in us
       stateCookie,
     };
   }
-  const linked = await line(pending);
-  assert.ok(
-    linked.finish.status >= 200 && linked.finish.status < 400,
-    await linked.finish.clone().text(),
-  );
-  assert.equal(
-    (await request(env, "/api/accounts", "GET", undefined, linked.cookie))
-      .status,
-    200,
-  );
-  assert.equal(
-    (await request(env, "/api/workspace", "GET", undefined, pending)).status,
-    401,
-  );
+  const anonymousLink = await request(env, "/auth/line-start", "POST", {
+    intent: "link",
+  });
+  assert.equal(anonymousLink.status, 401);
+  const linked = await line(emailSession, admin.id);
+  assert.equal(linked.finish.status, 303);
+  assert.equal(linked.finish.headers.get("location"), "/profile");
+  assert.equal((await get("/api/accounts", linked.cookie)).status, 200);
+  await get("/auth/logout", linked.cookie);
+  assert.equal((await get("/api/workspace", linked.cookie)).status, 401);
+
+  // The same mailbox can sign in again even after a provider has been linked.
   const repeat = await register(rootEmail);
   assert.equal(repeat.status, 202);
   assert.deepEqual(await repeat.json(), generic);
-  assert.equal(outbox.length, 1);
-  assert.equal(linked.finish.headers.get("location"), "/");
+  assert.equal(outbox.length, 2);
+  const emailAgain = cookies("", await redeemMail(1));
+  assert.equal((await get("/api/accounts", emailAgain)).status, 200);
   const replay = await request(
     env,
     linked.callback,
@@ -162,55 +182,43 @@ test("only an invited email can enroll once and link a provider, then sign in us
     401,
   );
   assert.equal(replay.headers.get("location"), "/login?error=line-state");
-  await request(env, "/auth/logout", "GET", undefined, linked.cookie);
-  assert.equal(
-    (await request(env, "/api/workspace", "GET", undefined, linked.cookie))
-      .status,
-    401,
-  );
-  const returned = await line("");
-  assert.equal(
-    (await request(env, "/api/accounts", "GET", undefined, returned.cookie))
-      .status,
-    200,
-  );
+  const returned = await line();
+  assert.equal(returned.finish.headers.get("location"), "/");
+  assert.equal((await get("/api/accounts", returned.cookie)).status, 200);
   // A second invited mailbox cannot take the first person's linked LINE identity.
   const secondEmail = "other@example.test";
-  assert.equal(
-    (
-      await request(
-        env,
-        "/api/accounts",
-        "POST",
-        { email: secondEmail, role: "staff" },
-        returned.cookie,
-      )
-    ).status,
-    201,
+  const secondAccount = await request(
+    env,
+    "/api/accounts",
+    "POST",
+    { email: secondEmail, role: "staff" },
+    returned.cookie,
   );
+  assert.equal(secondAccount.status, 201);
+  const { id } = (await secondAccount.json()) as { id: number };
   assert.equal((await register(secondEmail)).status, 202);
-  assert.equal(outbox.length, 2);
-  const secondLink = new URL(outbox[1].text.match(/https:\/\/[^\s<>]+/)![0]);
-  const secondToken = new URLSearchParams(secondLink.hash.slice(1)).get(
-    "token",
+  assert.equal(outbox.length, 3);
+  const secondCookie = cookies("", await redeemMail(2));
+  const staleProfile = await request(
+    env,
+    "/auth/line-start",
+    "POST",
+    { intent: "link", accountId: admin.id },
+    secondCookie,
   );
-  const secondEnroll = await request(env, "/auth/redeem", "POST", {
-    token: secondToken,
-  });
-  assert.ok(secondEnroll.ok);
-  const secondCookie = cookies("", secondEnroll);
-  const duplicateIdentity = await line(secondCookie);
+  assert.equal(staleProfile.status, 409);
+  const duplicateIdentity = await line(secondCookie, id);
   assert.equal(
-    (
-      await request(
-        env,
-        "/api/workspace",
-        "GET",
-        undefined,
-        duplicateIdentity.cookie,
-      )
-    ).status,
-    401,
+    duplicateIdentity.finish.headers.get("location"),
+    "/profile?error=line-conflict",
+  );
+  assert.equal(
+    (await get("/api/workspace", duplicateIdentity.cookie)).status,
+    200,
+  );
+  assert.equal(
+    (await get("/api/accounts", duplicateIdentity.cookie)).status,
+    403,
   );
   assert.equal(
     await env.DB.prepare(
@@ -219,7 +227,7 @@ test("only an invited email can enroll once and link a provider, then sign in us
     1,
   );
   lineSubject = "unlinked-line-user";
-  const unlinked = await line("");
+  const unlinked = await line();
   assert.equal(
     unlinked.finish.headers.get("location"),
     "/login?error=line-account",
@@ -229,12 +237,8 @@ test("only an invited email can enroll once and link a provider, then sign in us
       .status,
     401,
   );
-  assert.equal(
-    duplicateIdentity.finish.headers.get("location"),
-    "/link-account?error=line-conflict",
-  );
-  const retry = await line(duplicateIdentity.cookie);
-  assert.equal(retry.finish.headers.get("location"), "/");
+  const retry = await line(duplicateIdentity.cookie, id);
+  assert.equal(retry.finish.headers.get("location"), "/profile");
   assert.equal(
     (await request(env, "/api/workspace", "GET", undefined, retry.cookie))
       .status,
@@ -245,6 +249,23 @@ test("only an invited email can enroll once and link a provider, then sign in us
       .status,
     403,
   );
+  await register(secondEmail);
+  assert.equal(outbox.length, 4);
+  const disabled = await request(
+    env,
+    "/api/accounts/" + id,
+    "PATCH",
+    { active: false },
+    returned.cookie,
+  );
+  assert.equal(disabled.status, 200);
+  assert.equal((await redeemMail(3)).status, 410);
+  assert.equal(
+    (await line()).finish.headers.get("location"),
+    "/login?error=line-account",
+  );
+  assert.deepEqual(await (await register(secondEmail)).json(), generic);
+  assert.equal(outbox.length, 4);
 });
 
 test("only admins can manage the email directory or access administration routes", async (t) => {
@@ -466,52 +487,50 @@ test("an administrator can preview staff permissions and restore their own sessi
   assert.equal((await createRoom(adminAgain)).status, 201);
 });
 
-test("Google links the verified identity after email redemption and signs it in again", async (t) => {
-  const email = "google-admin@example.test",
-    subject = "google-account-89",
-    uid = "firebase-local-account";
-  const project = "test-project",
-    key = "test-api-key",
-    now = Math.floor(Date.now() / 1000);
-  let mail = "";
+test("a signed-in user can link both Google and GitHub and sign back in with either", async (t) => {
+  const email = "admin@example.test";
+  const project = "test-project";
+  const key = "test-api-key";
+  const uid = "firebase-user";
+  const now = Math.floor(Date.now() / 1000);
   const env = {
     ...(await scheduler(t)),
     FIREBASE_PROJECT_ID: project,
     FIREBASE_API_KEY: key,
-    AUTH_EMAIL_FROM: "register@example.test",
-    MAILER: {
-      async send(message: { text: string }) {
-        mail = message.text;
-      },
-    },
+    FIREBASE_GITHUB_ENABLED: "1",
   };
   await seedLocalAdmin(env.DB, email);
-  assert.equal(
-    (await request(env, "/auth/register", "POST", { email })).status,
-    202,
-  );
-  const url = new URL(mail.match(/https:\/\/[^\s<>]+/)![0]);
-  const code = new URLSearchParams(url.hash.slice(1)).get("token");
-  const redeemed = await request(env, "/auth/redeem", "POST", { token: code });
-  assert.equal(redeemed.status, 200);
-  const enrollment = cookies("", redeemed);
-  const token =
-    "header." +
-    Buffer.from(
-      JSON.stringify({
-        sub: uid,
-        aud: project,
-        iss: "https://securetoken.google.com/" + project,
-        auth_time: now,
-        iat: now,
-        exp: now + 3600,
-        firebase: {
-          sign_in_provider: "google.com",
-          identities: { "google.com": [subject] },
-        },
-      }),
-    ).toString("base64url") +
-    ".fixture";
+  const emailSession = await loginFixture(env.DB, email);
+  const accountId = await env.DB.prepare(
+    "SELECT id FROM login_accounts WHERE email=?",
+  )
+    .bind(email)
+    .first<number>("id");
+  assert.ok(accountId);
+  const providers = ["google", "github"] as const;
+  type Provider = (typeof providers)[number];
+  const subjects = { google: "google-user", github: "98765" };
+  const identities = {
+    "google.com": [subjects.google],
+    "github.com": [subjects.github],
+  };
+  function credential(provider: Provider) {
+    const claims = {
+      sub: uid,
+      aud: project,
+      iss: "https://securetoken.google.com/" + project,
+      auth_time: now,
+      iat: now,
+      exp: now + 3600,
+      firebase: { sign_in_provider: provider + ".com", identities },
+    };
+    return (
+      "header." +
+      Buffer.from(JSON.stringify(claims)).toString("base64url") +
+      ".fixture"
+    );
+  }
+  const tokens = { google: credential("google"), github: credential("github") };
   const realFetch = globalThis.fetch;
   t.mock.method(
     globalThis,
@@ -522,52 +541,95 @@ test("Google links the verified identity after email redemption and signs it in 
         "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + key
       )
         return realFetch(input, init);
-      if (JSON.parse(String(init?.body)).idToken !== token)
+      if (
+        !Object.values(tokens).includes(JSON.parse(String(init?.body)).idToken)
+      )
         return Response.json({}, { status: 400 });
       return Response.json({
         users: [
           {
             localId: uid,
-            providerUserInfo: [{ providerId: "google.com", rawId: subject }],
+            providerUserInfo: providers.map((p) => ({
+              providerId: p + ".com",
+              rawId: subjects[p],
+            })),
           },
         ],
       });
     },
   );
-  const signIn = (credential: string, cookie = "") =>
-    request(env, "/auth/google", "POST", { token: credential }, cookie);
-  const denied = await signIn("invalid-token", enrollment);
-  assert.equal(denied.status, 401);
-  const linked = await signIn(token, enrollment);
-  assert.equal(linked.status, 200);
-  const session = cookies("", linked);
-  assert.equal(
-    (await request(env, "/api/accounts", "GET", undefined, session)).status,
-    200,
+  const authenticate = (
+    provider: Provider,
+    data: { token: string; intent?: "link"; accountId?: number },
+    cookie = "",
+  ) => request(env, "/auth/" + provider, "POST", data, cookie);
+  const invalid = await authenticate(
+    "google",
+    { token: "invalid-token", intent: "link", accountId },
+    emailSession,
   );
+  assert.equal(invalid.status, 401);
+  const wrongProvider = await authenticate(
+    "github",
+    { token: tokens.google, intent: "link", accountId },
+    emailSession,
+  );
+  assert.equal(wrongProvider.status, 401);
+
+  let session = emailSession;
+  for (const provider of providers) {
+    const token = tokens[provider];
+    assert.equal(
+      (await authenticate(provider, { token, intent: "link" })).status,
+      401,
+    );
+    assert.equal(
+      (await authenticate(provider, { token }, session)).status,
+      403,
+    );
+    const staleProfile = await authenticate(
+      provider,
+      { token, intent: "link", accountId: accountId + 1 },
+      session,
+    );
+    assert.equal(staleProfile.status, 409);
+    const linked = await authenticate(
+      provider,
+      { token, intent: "link", accountId },
+      session,
+    );
+    assert.equal(linked.status, 200);
+    session = cookies(session, linked);
+  }
   await request(env, "/auth/logout", "GET", undefined, session);
-  const returning = await signIn(token);
-  assert.equal(returning.status, 200);
-  assert.equal(
-    (
-      await request(
-        env,
-        "/api/accounts",
-        "GET",
-        undefined,
-        cookies("", returning),
-      )
-    ).status,
-    200,
-  );
   assert.deepEqual(
     (
       await env.DB.prepare(
-        "SELECT provider,subject FROM login_identities",
+        "SELECT a.email,i.provider,i.subject FROM login_identities i JOIN login_accounts a ON a.id=i.account_id ORDER BY i.provider",
       ).all()
     ).results,
-    [{ provider: "google", subject }],
+    [
+      { email, provider: "github", subject: subjects.github },
+      { email, provider: "google", subject: subjects.google },
+    ],
   );
+  for (const provider of providers) {
+    const login = await authenticate(provider, { token: tokens[provider] });
+    assert.equal(login.status, 200, provider);
+    assert.equal(
+      (
+        await request(
+          env,
+          "/api/accounts",
+          "GET",
+          undefined,
+          cookies("", login),
+        )
+      ).status,
+      200,
+      provider,
+    );
+  }
 });
 
 test("LINE callback reports the failing step without reflecting identifiers or provider text", async (t) => {
@@ -657,12 +719,12 @@ test("LINE callback reports the failing step without reflecting identifiers or p
     providerStatus: 401,
   });
 
-  // A browser-bound transaction must retain the live enrollment that initiated it.
+  // A browser-bound transaction must retain the signed-in session that initiated it.
   flow = await start();
-  await env.DB.prepare("UPDATE login_oauth SET enrollment_hash=?")
-    .bind("mismatched-enrollment")
+  await env.DB.prepare("UPDATE login_oauth SET link_session_hash=?")
+    .bind("mismatched-session")
     .run();
-  await finish(flow, "line-enrollment");
+  await finish(flow, "line-session");
   flow = await start();
   await env.DB.prepare("DROP TABLE login_oauth").run();
   assert.equal((await finish(flow, "line-internal")).stage, "consume_state");

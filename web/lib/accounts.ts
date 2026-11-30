@@ -37,19 +37,6 @@ export function setCookie(
       (readable ? "" : "; HttpOnly"),
   );
 }
-export function sessionHeaders(raw: string, purpose: "login" | "enroll") {
-  const headers = new Headers({ "Cache-Control": "no-store" });
-  const life = purpose === "login" ? 7 * 86400 : 1200;
-  setCookie(headers, "es_session", raw, life);
-  setCookie(
-    headers,
-    "es_offline",
-    purpose === "login" ? digest("offline:" + raw) : "",
-    purpose === "login" ? life : 0,
-    true,
-  );
-  return headers;
-}
 export function emailAddress(input: unknown) {
   check(typeof input === "string", "メールアドレスを入力してください");
   const email = input.trim().toLowerCase();
@@ -59,27 +46,20 @@ export function emailAddress(input: unknown) {
   );
   return email;
 }
-async function session(
-  req: Request,
-  env: Bindings,
-  purpose: "login" | "enroll",
-) {
-  const raw = cookie(req, "es_session");
-  if (!/^[a-f0-9]{64}$/.test(raw)) return null;
-  return env.DB.prepare(
-    `SELECT a.id,a.email,a.role,a.staff_id FROM login_sessions s
-    JOIN login_accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.purpose=?
-    AND s.expires_at>? AND a.active=1`,
-  )
-    .bind(digest(raw), purpose, now())
-    .first<Account>();
-}
 export const staffViewCookie = "es_staff_view";
 export const staffViewMarker = (req: Request) =>
   digest("staff-view:" + cookie(req, "es_session"));
 
 export async function currentAccount(req: Request, env: Bindings) {
-  const account = await session(req, env, "login");
+  const raw = cookie(req, "es_session");
+  if (!/^[a-f0-9]{64}$/.test(raw)) return null;
+  const account = await env.DB.prepare(
+    `SELECT a.id,a.email,a.role,a.staff_id FROM login_sessions s
+    JOIN login_accounts a ON a.id=s.account_id WHERE s.token_hash=?
+    AND s.expires_at>? AND a.active=1`,
+  )
+    .bind(digest(raw), now())
+    .first<Account>();
   if (!account) return null;
   const canSwitchView =
     env.DEVELOPMENT_ROLE_SWITCH === "1" && account.role === "admin";
@@ -91,86 +71,124 @@ export async function currentAccount(req: Request, env: Bindings) {
     canSwitchView,
   };
 }
-export const currentEnrollment = (req: Request, env: Bindings) =>
-  session(req, env, "enroll");
+
+export async function linkedProviders(db: D1Database, accountId: number) {
+  const { results } = await db
+    .prepare(
+      "SELECT provider FROM login_identities WHERE account_id=? ORDER BY provider",
+    )
+    .bind(accountId)
+    .all<{ provider: string }>();
+  return results.map(({ provider }) => provider);
+}
 
 export class EventInitializationError extends HttpError {
   constructor() {
     super(503, "イベントの準備を完了できませんでした");
   }
 }
-// The enrollment identity insert and the conversion into a normal login commit together.
-// Second submissions cannot claim an already linked account or move an identity to another person.
-export async function completeIdentity(
-  db: D1Database,
-  provider: string,
-  subject: string,
-  enrollment: string | null,
-) {
-  const raw = token(),
-    stamp = now();
-  const writes: D1PreparedStatement[] = [
-    db.prepare("DELETE FROM login_sessions WHERE expires_at<=?").bind(stamp),
-  ];
-  if (enrollment) {
-    writes.push(
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO login_identities(provider,subject,account_id)
-      SELECT ?,?,a.id FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
-      WHERE s.token_hash=? AND s.purpose='enroll' AND s.expires_at>? AND a.active=1`,
-        )
-        .bind(provider, subject, enrollment, stamp),
-    );
-    // Gate the session on the affected insert, including the case in which this provider is owned elsewhere.
-    writes.push(
-      db
-        .prepare(
-          `INSERT INTO login_sessions SELECT ?,account_id,'login',?
-      FROM login_identities WHERE provider=? AND subject=? AND changes()=1`,
-        )
-        .bind(digest(raw), stamp + 7 * 86400, provider, subject),
-    );
-    writes.push(
-      db
-        .prepare(
-          `DELETE FROM login_sessions WHERE purpose='enroll' AND account_id IN
-      (SELECT account_id FROM login_sessions WHERE token_hash=?)`,
-        )
-        .bind(digest(raw)),
-    );
-    writes.push(
-      db
-        .prepare(
-          `DELETE FROM login_links WHERE account_id IN
-      (SELECT account_id FROM login_sessions WHERE token_hash=?)`,
-        )
-        .bind(digest(raw)),
-    );
-  } else {
-    writes.push(
-      db
-        .prepare(
-          `INSERT INTO login_sessions SELECT ?,a.id,'login',? FROM login_identities i
-      JOIN login_accounts a ON a.id=i.account_id WHERE i.provider=? AND i.subject=? AND a.active=1`,
-        )
-        .bind(digest(raw), stamp + 7 * 86400, provider, subject),
-    );
-  }
-  const res = await db.batch(writes);
-  check(
-    res[enrollment ? 2 : 1].meta.changes === 1,
-    enrollment
-      ? "このアカウントは連携できません。登録をやり直してください"
-      : "未登録、または利用できないアカウントです",
-    enrollment ? 409 : 403,
-  );
+
+const sessionLifetime = 7 * 86400;
+async function finishLogin(db: D1Database, raw: string) {
   try {
     await initializeNewEvent(db, digest(raw));
   } catch {
     throw new EventInitializationError();
   }
-  return sessionHeaders(raw, "login");
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  setCookie(headers, "es_session", raw, sessionLifetime);
+  setCookie(
+    headers,
+    "es_offline",
+    digest("offline:" + raw),
+    sessionLifetime,
+    true,
+  );
+  return headers;
+}
+
+export async function redeemEmailLink(db: D1Database, link: string) {
+  const raw = token(),
+    hash = digest(raw),
+    stamp = now();
+  const [, issued] = await db.batch([
+    db.prepare("DELETE FROM login_sessions WHERE expires_at<=?").bind(stamp),
+    db
+      .prepare(
+        `INSERT INTO login_sessions(token_hash,account_id,expires_at) SELECT ?,a.id,? FROM login_links l
+      JOIN login_accounts a ON a.id=l.account_id WHERE l.token_hash=? AND l.expires_at>? AND a.active=1`,
+      )
+      .bind(hash, stamp + sessionLifetime, digest(link), stamp),
+    db.prepare("DELETE FROM login_links WHERE token_hash=?").bind(digest(link)),
+    db
+      .prepare(
+        "UPDATE login_accounts SET registered=1 WHERE registered=0 AND id=(SELECT account_id FROM login_sessions WHERE token_hash=?)",
+      )
+      .bind(hash),
+  ]);
+  check(issued.meta.changes === 1, "ログインリンクは無効か期限切れです", 410);
+  return finishLogin(db, raw);
+}
+
+async function linkIdentity(
+  db: D1Database,
+  provider: string,
+  subject: string,
+  sessionHash: string,
+) {
+  const liveAccount = `SELECT a.id FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
+    WHERE s.token_hash=? AND s.expires_at>unixepoch() AND a.active=1`;
+  // Check the session and both uniqueness constraints in the same transaction.
+  // Repeating a link succeeds only for the same identity on the same account.
+  const [, owned] = await db.batch<{ linked: number }>([
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO login_identities(provider,subject,account_id)
+      SELECT ?,?,id FROM (${liveAccount})`,
+      )
+      .bind(provider, subject, sessionHash),
+    db
+      .prepare(
+        `SELECT EXISTS(SELECT 1 FROM login_identities i WHERE i.account_id=a.id AND i.provider=? AND i.subject=?) AS linked
+      FROM (${liveAccount}) a`,
+      )
+      .bind(provider, subject, sessionHash),
+  ]);
+  check(owned.results.length, "ログインし直してから連携してください", 401);
+  check(
+    owned.results[0].linked,
+    "このアカウントは連携できません。既に連携されているアカウントを確認してください",
+    409,
+  );
+}
+
+export async function completeIdentity(
+  db: D1Database,
+  provider: string,
+  subject: string,
+  linkSessionHash: string | null,
+) {
+  if (linkSessionHash) {
+    await linkIdentity(db, provider, subject, linkSessionHash);
+    return new Headers();
+  }
+  const raw = token(),
+    stamp = now();
+  const [, issued] = await db.batch([
+    db.prepare("DELETE FROM login_sessions WHERE expires_at<=?").bind(stamp),
+    db
+      .prepare(
+        `INSERT INTO login_sessions(token_hash,account_id,expires_at) SELECT ?,a.id,? FROM login_identities i
+      JOIN login_accounts a ON a.id=i.account_id WHERE i.provider=? AND i.subject=? AND a.active=1`,
+      )
+      .bind(digest(raw), stamp + sessionLifetime, provider, subject),
+  ]);
+  check(
+    issued.meta.changes === 1,
+    "このアカウントは未連携か利用できません。メールアドレスでログインしてください",
+    403,
+  );
+  return finishLogin(db, raw);
 }
 
 // Seed only a new event on the first administrator login. Keeping the initial database empty

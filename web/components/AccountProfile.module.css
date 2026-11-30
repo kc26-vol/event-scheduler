@@ -1,0 +1,20 @@
+.profile {
+  max-width: 48rem;
+}
+
+.methods {
+  padding: 0;
+  list-style: none;
+}
+
+.method {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.method svg {
+  flex: none;
+}
