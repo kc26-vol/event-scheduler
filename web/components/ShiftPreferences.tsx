@@ -695,10 +695,20 @@ export function AdminPreferenceEditor({
       canRequestSession(s) &&
       !staff.preferred_sessions.some((p) => p.session_id === s.id),
   );
+  const [selectedId, setSelectedId] = useState<number>();
+  const selected = available.find((s) => s.id === selectedId) ?? available[0];
+  const day = selected?.start_time.slice(0, 10);
+  const usedRanks = new Set(
+    staff.preferred_sessions
+      .filter((p) => p.session?.start_time.slice(0, 10) === day)
+      .map((p) => (p.priority > 0 ? p.priority : 1)),
+  );
+  let nextRank = 1;
+  while (usedRanks.has(nextRank)) nextRank++;
   return (
     <section aria-label="シフト希望">
       <h3>シフト希望</h3>
-      <LoadError message={error} retry={reload}/>
+      <LoadError message={error} retry={reload} />
       {saved && !editable && <p>シフト希望の受付を停止しています。</p>}
       {!staff.preferred_sessions.length && <p>保存済みの希望はありません。</p>}
       {staff.preferred_sessions.map((p) => {
@@ -732,7 +742,11 @@ export function AdminPreferenceEditor({
         >
           <label>
             シフト
-            <select name="session_id">
+            <select
+              name="session_id"
+              value={selected?.id}
+              onChange={(e) => setSelectedId(Number(e.target.value))}
+            >
               {available.map((s) => (
                 <option key={s.id} value={s.id}>
                   {preferenceSessionLabel(s)}
@@ -742,7 +756,13 @@ export function AdminPreferenceEditor({
           </label>
           <label>
             優先順位
-            <input type="number" name="priority" min="1" defaultValue="1"/>
+            <input
+              key={day + "/" + nextRank}
+              type="number"
+              name="priority"
+              min="1"
+              defaultValue={nextRank}
+            />
           </label>
           <button>希望を追加</button>
         </form>

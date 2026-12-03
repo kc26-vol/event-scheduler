@@ -168,6 +168,37 @@ async function adminPreferenceGuard(db: D1Database) {
   check(canEditPreferences, "シフト希望の受付を停止しています", 409);
   return preferenceWindowGuard(db, true);
 }
+function checkAdminPreferenceRanks(
+  data: Schedule,
+  staffId: number,
+  submitted: Row[],
+  append = false,
+) {
+  const previous =
+    data.staffs.find((s) => s.id === staffId)?.preferred_sessions ?? [];
+  const oldRanks = new Map(
+    previous.map((p) => [p.session_id, p.priority ?? 1]),
+  );
+  const dates = new Map(
+    data.sessions.map((s) => [s.id, s.start_time.slice(0, 10)]),
+  );
+  const ranks = new Map<string, boolean>();
+  for (const p of append ? [...previous, ...submitted] : submitted) {
+    const sessionId = Number(p.session_id);
+    const rank = Number(p.priority ?? 1);
+    const unchanged = oldRanks.get(sessionId) === rank;
+    const positive = Number.isSafeInteger(rank) && rank > 0;
+    check(unchanged || positive, "希望順位は1以上の整数で入力してください");
+    // The participant view displays unranked legacy entries as first choices.
+    const key = dates.get(sessionId) + "/" + (positive ? rank : 1);
+    check(
+      !ranks.has(key) || (ranks.get(key) && unchanged),
+      "同じ日には同じ希望順位を指定できません",
+      409,
+    );
+    ranks.set(key, unchanged);
+  }
+}
 export async function resources(
   req: Request,
   env: Bindings,
@@ -408,6 +439,7 @@ export async function resources(
         "このセッションは希望に登録済みです",
         409,
       );
+      checkAdminPreferenceRanks(data, id, [values], true);
     }
     const result = await write(db, version, [
       insert(db, child, { ...values, staff_id: id }),
@@ -712,6 +744,11 @@ export async function resources(
         check(
           new Set(ids).size === ids.length,
           "希望セッションが重複しています",
+        );
+        checkAdminPreferenceRanks(
+          data,
+          target,
+          body[key].map((p: Row) => fields(child, p)),
         );
       }
       changes.push(

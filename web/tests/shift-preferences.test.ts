@@ -546,6 +546,57 @@ test("staff can save priorities and time ranges together while preserving legacy
   assert.deepEqual((await read(alice)).availabilities, []);
 });
 
+test("admin additions and replacements share daily rank rules and retain legacy ties", async (t) => {
+  const { env, db, admin, alice, read } = await fixture(t);
+  await db.batch([
+    db.prepare(
+      "UPDATE sessions SET start_time='2030-05-10T'||start_time WHERE id IN (1,2,3)",
+    ),
+    db.prepare(
+      "UPDATE sessions SET start_time='2030-05-11T'||start_time WHERE id=4",
+    ),
+    db.prepare(
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1),(1,2,1)",
+    ),
+  ]);
+  const edit = (preferences: { session_id: number; priority: number }[]) =>
+    request(
+      env,
+      "/api/staffs/1",
+      "PUT",
+      { preferred_sessions: preferences },
+      admin,
+    );
+  const add = (session_id: number, priority: number) =>
+    request(
+      env,
+      "/api/staffs/1/preferred-sessions",
+      "POST",
+      { session_id, priority },
+      admin,
+    );
+  assert.equal((await add(3, 1)).status, 409);
+  assert.equal((await add(3, 0)).status, 400);
+  assert.equal((await add(4, 1)).status, 201);
+  const original = (await read(alice)).preferences;
+  assert.deepEqual(original, [
+    { session_id: 1, priority: 1 },
+    { session_id: 2, priority: 1 },
+    { session_id: 4, priority: 1 },
+  ]);
+  assert.equal((await edit(original)).status, 200);
+  assert.equal(
+    (await edit([{ session_id: 3, priority: 1 }, ...original])).status,
+    409,
+  );
+  assert.equal(
+    (await edit([...original, { session_id: 3, priority: -1 }])).status,
+    400,
+  );
+  assert.deepEqual((await read(alice)).preferences, original);
+  assert.equal((await add(3, 2)).status, 201);
+});
+
 test("staff ranks are unique within each day and can be reused on other days", async (t) => {
   const { db, alice, setWindow, read, save } = await fixture(t);
   await db.batch([
