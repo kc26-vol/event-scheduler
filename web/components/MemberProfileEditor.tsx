@@ -7,6 +7,7 @@ import {
   memberPhotoMaxBytes,
   type MemberProfile,
   type MemberProfileState,
+  type MemberSocialSettings,
 } from "@/lib/types";
 import { api, ApiError } from "./client";
 import { MemberAvatar } from "./MemberDirectory";
@@ -14,6 +15,18 @@ import styles from "./MemberProfileEditor.module.css";
 
 const endpoint = "/api/member-profile";
 const imageTypes = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+const profileServices = [
+  { label: "GitHub", url: "github_url", visible: "github_visible" },
+  { label: "LinkedIn", url: "linkedin_url", visible: "linkedin_visible" },
+] as const;
+const emptySocial: MemberSocialSettings = {
+  github_url: "",
+  linkedin_url: "",
+  slack_url: "",
+  github_visible: false,
+  linkedin_visible: false,
+  slack_visible: false,
+};
 type PhotoChange = { file: File; url: string } | "remove" | null;
 
 function Editor({
@@ -31,6 +44,8 @@ function Editor({
 }) {
   const [bio, setBio] = useState(member.bio);
   const [headline, setHeadline] = useState(member.headline ?? "");
+  const initialSocial = member.social ?? emptySocial;
+  const [social, setSocial] = useState(initialSocial);
   const [photo, setPhoto] = useState<PhotoChange>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -41,7 +56,18 @@ function Editor({
   const changed =
     bio !== member.bio ||
     headline !== (member.headline ?? "") ||
+    profileServices.some(
+      ({ url, visible }) =>
+        social[url] !== initialSocial[url] ||
+        social[visible] !== initialSocial[visible],
+    ) ||
+    social.slack_visible !== initialSocial.slack_visible ||
     photo !== null;
+
+  function changeSocial(fields: Partial<MemberSocialSettings>) {
+    setSocial((current) => ({ ...current, ...fields }));
+    setError("");
+  }
 
   useEffect(() => {
     return () => {
@@ -77,6 +103,14 @@ function Editor({
     body.set("version", version);
     body.set("headline", headline);
     body.set("bio", bio);
+    for (const { url, visible } of profileServices) {
+      body.set(url, social[url].trim());
+      body.set(visible, social[visible] && social[url].trim() ? "1" : "0");
+    }
+    body.set(
+      "slack_visible",
+      social.slack_url && social.slack_visible ? "1" : "0",
+    );
     if (selected) body.set("photo", selected.file);
     if (photo === "remove") body.set("removePhoto", "1");
     try {
@@ -84,6 +118,7 @@ function Editor({
       onSaved(saved);
       setHeadline(saved.member?.headline ?? "");
       setBio(saved.member?.bio ?? "");
+      setSocial(saved.member?.social ?? emptySocial);
       setPhoto(null);
     } catch (e) {
       setConflict(e instanceof ApiError && e.status === 409);
@@ -177,6 +212,61 @@ function Editor({
             }}
           />
         </div>
+        <fieldset className={styles.contacts}>
+          <legend>プロフィールリンク・連絡先</legend>
+          {profileServices.map(({ label, url, visible }) => (
+            <div className={styles.contactRow} key={url}>
+              <label className={styles.contactField}>
+                {label}
+                <input
+                  type="text"
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={social[url]}
+                  placeholder="ユーザー名またはプロフィールURL"
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    changeSocial({
+                      [url]: value,
+                      [visible]: !!value.trim() && social[visible],
+                    });
+                  }}
+                />
+              </label>
+              <label className={styles.visibility}>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={label + "をメンバーに表示"}
+                  checked={social[visible]}
+                  disabled={!social[url].trim()}
+                  onChange={(event) =>
+                    changeSocial({ [visible]: event.currentTarget.checked })
+                  }
+                />
+                メンバーに表示
+              </label>
+            </div>
+          ))}
+          {initialSocial.slack_url && (
+            <div className={styles.contactRow}>
+              <span className={styles.contactField}>SlackのDM</span>
+              <label className={styles.visibility}>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="SlackのDMをメンバーに表示"
+                  checked={social.slack_visible}
+                  onChange={(event) =>
+                    changeSocial({ slack_visible: event.currentTarget.checked })
+                  }
+                />
+                メンバーに表示
+              </label>
+            </div>
+          )}
+        </fieldset>
       </fieldset>
       {error && <p role="alert">{error}</p>}
       {conflict ? (
@@ -267,7 +357,7 @@ export default function MemberProfileEditor({
       ) : profile.editable && profile.version ? (
         <>
           <p className={styles.hint}>
-            写真とひとことはメンバー一覧に、自己紹介は個別プロフィールに表示されます。
+            写真とひとことはメンバー一覧に表示されます。ひとことが空欄なら、自己紹介の冒頭を表示します。
           </p>
           <Editor
             key={profile.version}

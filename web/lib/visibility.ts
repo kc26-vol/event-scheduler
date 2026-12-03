@@ -26,7 +26,9 @@ export function participantRows(
 ): Rows {
   return {
     ...rows,
-    app_settings: [],
+    app_settings: includeProfileText
+      ? rows.app_settings.filter((r) => r.key === "slack_team_id")
+      : [],
     staff_blocked_sessions: [],
     staff_preference_completions: [],
     sessions: rows.sessions.map(({ notes, ...session }) => session),
@@ -39,6 +41,14 @@ export function participantRows(
             photo: staff.photo,
             bio: includeProfileText ? (staff.bio ?? "") : "",
             headline: includeProfileText ? (staff.headline ?? "") : "",
+            ...(includeProfileText && {
+              github_url: staff.github_visible ? staff.github_url : "",
+              linkedin_url: staff.linkedin_visible ? staff.linkedin_url : "",
+              slack_user_id: staff.slack_visible ? staff.slack_user_id : "",
+              github_visible: staff.github_visible,
+              linkedin_visible: staff.linkedin_visible,
+              slack_visible: staff.slack_visible,
+            }),
             role: staff.role,
           },
     ),

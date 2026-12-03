@@ -18,6 +18,7 @@ import { overlapsAllHands } from "./assign";
 import type { Session } from "./types";
 import { sessionSpeakers } from "./session-speakers";
 import { memberHeadline } from "./member-profile";
+import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
 
 const safeImage = /^uploads\/[\w.-]+\.(jpg|jpeg|gif|webp|png)$/i;
 const maxBytes = 32 * 1024 * 1024;
@@ -33,6 +34,7 @@ export function binary(data: Uint8Array, type: string, name: string) {
 }
 export async function backup(env: Bindings, rows: Rows) {
   const d = view(rows);
+  const originalStaff = new Map(rows.staffs.map((row) => [row.id, row]));
   const data = {
     version: 4,
     exported_at: new Date().toISOString(),
@@ -45,8 +47,11 @@ export async function backup(env: Bindings, rows: Rows) {
     blocked_sessions: rows.staff_blocked_sessions,
     preference_completions: rows.staff_preference_completions,
     settings: rows.app_settings,
-    staffs: d.staffs.map((s) => ({
+    staffs: d.staffs.map(({ social_links, ...s }) => ({
       ...s,
+      ...Object.fromEntries(
+        socialColumns.map((k) => [k, originalStaff.get(s.id)?.[k]]),
+      ),
       role: s.role.join(","),
       skills: s.skills.map((v) => v.skill),
       preferred_sessions: s.preferred_sessions.map(({ session, ...p }) => p),
@@ -153,7 +158,33 @@ export async function restore(env: Bindings, file: File, revision: number) {
     for (const t of s.lt_talks ?? []) add("lt_talks", t, { session_id: s.id });
   }
   for (const s of data.staffs) {
-    add("staffs", s, { headline: memberHeadline(s.headline ?? "") });
+    const github = profileUrl("github", s.github_url ?? ""),
+      linkedin = profileUrl("linkedin", s.linkedin_url ?? "");
+    check(
+      github !== null && linkedin !== null,
+      "プロフィールリンクを確認してください。",
+    );
+    const slackId = s.slack_user_id ?? "";
+    check(
+      slackId === "" || validSlackUserId(slackId),
+      "Slack IDを確認してください。",
+    );
+    const flags: Row = {};
+    for (const key of ["github_visible", "linkedin_visible", "slack_visible"]) {
+      const value = s[key] ?? 0;
+      check(
+        value === 0 || value === 1 || typeof value === "boolean",
+        "リンクの表示設定を確認してください。",
+      );
+      flags[key] = Number(value);
+    }
+    add("staffs", s, {
+      headline: memberHeadline(s.headline ?? ""),
+      github_url: github,
+      linkedin_url: linkedin,
+      slack_user_id: slackId,
+      ...flags,
+    });
     for (const skill of s.skills ?? [])
       add(
         "staff_skills_v2",

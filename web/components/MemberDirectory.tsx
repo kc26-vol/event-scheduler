@@ -1,8 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import type { MemberProfile as Member } from "@/lib/types";
+import type { Staff } from "@/lib/types";
 import styles from "./MemberDirectory.module.css";
+
+type Member = Pick<
+  Staff,
+  "id" | "name" | "photo" | "bio" | "headline" | "social_links"
+>;
 
 export function MemberAvatar({
   member,
@@ -67,20 +72,25 @@ export function MemberDirectory({
       </div>
       {matching.length ? (
         <ul className={styles.list} aria-label="メンバー一覧">
-          {matching.map((member) => (
-            <li key={member.id}>
-              <a
-                className={styles.member}
-                href={`/members/${member.id}`}
-                aria-labelledby={`member-name-${member.id}`}
-                aria-describedby={
-                  member.headline?.trim()
-                    ? `member-headline-${member.id}`
-                    : undefined
-                }
-              >
-                <MemberAvatar member={member} />
-                <span className={styles.summary}>
+          {matching.map((member) => {
+            const shortProfile =
+              member.headline?.trim() || member.bio?.trim() || "";
+            const letters = Array.from(shortProfile);
+            const excerpt =
+              letters.length > 80
+                ? letters.slice(0, 80).join("") + "…"
+                : shortProfile;
+            return (
+              <li key={member.id}>
+                <a
+                  className={styles.member}
+                  href={`/members/${member.id}`}
+                  aria-labelledby={`member-name-${member.id}`}
+                  aria-describedby={
+                    excerpt ? `member-excerpt-${member.id}` : undefined
+                  }
+                >
+                  <MemberAvatar member={member} />
                   <strong
                     className={styles.name}
                     id={`member-name-${member.id}`}
@@ -88,20 +98,19 @@ export function MemberDirectory({
                     {member.name.trim() || "名前未登録"}
                     {member.id === ownStaffId && <small>自分</small>}
                   </strong>
-                  {member.headline?.trim() && (
+                  <span className={styles.chevron} aria-hidden="true" />
+                  {excerpt && (
                     <span
-                      id={`member-headline-${member.id}`}
+                      id={`member-excerpt-${member.id}`}
                       className={styles.excerpt}
-                      title={member.headline}
                     >
-                      {member.headline}
+                      {excerpt}
                     </span>
                   )}
-                </span>
-                <span className={styles.chevron} aria-hidden="true" />
-              </a>
-            </li>
-          ))}
+                </a>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <div className={styles.empty}>
@@ -132,6 +141,7 @@ export function MemberProfile({
   member?: Member;
   ownStaffId: number | null;
 }) {
+  const links = member?.social_links;
   return (
     <div className={styles.detail}>
       <a className={styles.back} href="/members">
@@ -161,6 +171,28 @@ export function MemberProfile({
               <p className={styles.placeholder}>自己紹介はまだありません。</p>
             )}
           </div>
+          {links && (links.github || links.linkedin || links.slack) && (
+            <section
+              className={styles.contacts}
+              aria-label="プロフィールリンク・連絡先"
+            >
+              {links.github && (
+                <a href={links.github} referrerPolicy="no-referrer">
+                  GitHubプロフィール
+                </a>
+              )}
+              {links.linkedin && (
+                <a href={links.linkedin} referrerPolicy="no-referrer">
+                  LinkedInプロフィール
+                </a>
+              )}
+              {links.slack && (
+                <a href={links.slack} referrerPolicy="no-referrer">
+                  SlackでDMを開く
+                </a>
+              )}
+            </section>
+          )}
         </article>
       ) : (
         <p>このメンバーは見つかりませんでした。</p>

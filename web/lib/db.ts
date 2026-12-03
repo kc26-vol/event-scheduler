@@ -8,6 +8,7 @@ import type {
   VenueMap,
   LTTalk,
 } from "./types";
+import { sharedMemberLinks } from "./member-social";
 
 export type SchedulerMail = { from: string; subject: string; text: string } & (
   { to: string } | { bcc: string[] }
@@ -110,12 +111,19 @@ export function view(rows: Rows) {
     )
     .sort((a, b) => a.start_time.localeCompare(b.start_time));
   const bySession = new Map(sessions.map((s) => [s.id, s]));
+  const slackTeam = settings(rows.app_settings).slack_team_id;
   const staffs: Staff[] = rows.staffs.map(
     (r) =>
       ({
-        ...r,
+        id: r.id,
+        name: r.name,
+        photo: r.photo,
+        slack_name: r.slack_name,
+        max_hours: r.max_hours,
+        experience_count: r.experience_count,
         bio: r.bio ?? "",
         headline: r.headline ?? "",
+        social_links: sharedMemberLinks(r, slackTeam),
         emergency_contact: r.emergency_contact ?? "",
         role: String(r.role ?? "")
           .split(",")

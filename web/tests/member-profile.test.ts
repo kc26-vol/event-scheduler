@@ -8,6 +8,15 @@ import type { MemberProfileState } from "../lib/types";
 import { loginFixture, origin, request, scheduler } from "./scheduler-fixture";
 
 const endpoint = "/api/member-profile";
+const privateSocial = {
+  github_url: "",
+  linkedin_url: "",
+  slack_url: "",
+  github_visible: false,
+  linkedin_visible: false,
+  slack_visible: false,
+};
+
 const png = Uint8Array.from(
   Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwcCAO+b9S8AAAAASUVORK5CYII=",
@@ -67,6 +76,7 @@ test("members edit their own profile and share only member-facing details", asyn
   });
   const initial = await read(env, alice);
   assert.deepEqual(initial.member, {
+    social: privateSocial,
     id: 1,
     name: "Alice",
     bio: "",
@@ -282,6 +292,7 @@ test("portraits and profile text survive invalid input, competing saves and even
   });
   assert.equal(removed.status, 200);
   assert.deepEqual((await read(env, alice)).member, {
+    social: privateSocial,
     id: 1,
     name: "Alice",
     photo: "",
@@ -310,4 +321,113 @@ test("portraits and profile text survive invalid input, competing saves and even
   );
   assert.equal(restoredPhoto.status, 200);
   assert.deepEqual(new Uint8Array(await restoredPhoto.arrayBuffer()), png);
+});
+
+test("each member chooses which links others can see; roster IDs cannot be changed by members", async (t) => {
+  const { env, alice, bob, admin } = await setup(t);
+  const slackID = "UTEST0001",
+    team = "TTEST0001";
+  await env.DB.batch([
+    env.DB.prepare("UPDATE staffs SET slack_user_id=? WHERE id=1").bind(
+      slackID,
+    ),
+    env.DB.prepare(
+      "INSERT INTO app_settings(key,value) VALUES('slack_team_id',?)",
+    ).bind(team),
+  ]);
+  const state = await read(env, alice);
+  assert.ok(state.version);
+  const slack = "slack://user?team=" + team + "&id=" + slackID;
+  assert.equal(state.member?.social.slack_url, slack);
+  const changes = { version: state.version, bio: "" };
+  const badForms: Record<string, string>[] = [
+    { github_url: "https://evil.example/user" },
+    { github_url: "https://github.com/example/repo" },
+    { github_url: "https://example@github.com/user" },
+    { linkedin_url: "https://www.linkedin.com/company/test" },
+    { slack_user_id: "UOTHER001" },
+    { slack_visible: "true" },
+  ];
+  for (const bad of badForms) {
+    assert.equal((await put(env, alice, { ...changes, ...bad })).status, 400);
+  }
+  const fields = {
+    ...changes,
+    github_url: "@sample-member",
+    linkedin_url: "linkedin.com/in/demo-profile/?trk=test",
+    github_visible: "1",
+    slack_visible: "1",
+  };
+  assert.equal((await put(env, bob, fields)).status, 409);
+  const updated = await put(env, alice, fields);
+  assert.equal(updated.status, 200, await updated.clone().text());
+  const saved = await updated.json<MemberProfileState>();
+  assert.ok(saved.version && saved.member);
+  assert.deepEqual(saved.member.social, {
+    github_url: "https://github.com/sample-member",
+    linkedin_url: "https://www.linkedin.com/in/demo-profile/",
+    slack_url: slack,
+    github_visible: true,
+    linkedin_visible: false,
+    slack_visible: true,
+  });
+  for (const viewer of [bob, admin]) {
+    const result = await request(
+      env,
+      "/api/workspace",
+      "GET",
+      undefined,
+      viewer,
+    );
+    const payload = await result.text();
+    const staff = JSON.parse(payload).staffs.find(
+      (s: { id: number }) => s.id === 1,
+    );
+    assert.deepEqual(staff.social_links, {
+      github: saved.member.social.github_url,
+      linkedin: "",
+      slack,
+    });
+    assert.doesNotMatch(payload, /demo-profile|slack_user_id|linkedin_url/);
+  }
+  const offline = await request(env, "/api/offline", "GET", undefined, bob);
+  assert.doesNotMatch(
+    await offline.text(),
+    /UTEST0001|sample-member|demo-profile/,
+  );
+  const disabled = await put(env, alice, {
+    version: saved.version,
+    bio: "",
+    github_visible: "0",
+    slack_visible: "0",
+    linkedin_visible: "1",
+  });
+  assert.equal(disabled.status, 200);
+  const fresh = await read(env, alice);
+  assert.equal(fresh.member?.social.github_url, saved.member.social.github_url);
+  const result = await request(env, "/api/staffs/1", "GET", undefined, bob);
+  const publicFields = await result.text();
+  assert.doesNotMatch(publicFields, /UTEST0001|sample-member/);
+  assert.match(publicFields, /demo-profile/);
+  const before = await snapshot(env.DB);
+  const archive = await backup(env, before.rows);
+  await env.DB.prepare(
+    "UPDATE staffs SET github_url='',linkedin_url='',slack_user_id='',linkedin_visible=0 WHERE id=1",
+  ).run();
+  await restore(
+    env,
+    new File([new Uint8Array(archive).buffer], "schedule.zip"),
+    before.version,
+  );
+  const restored = await env.DB.prepare(
+    "SELECT github_url,linkedin_url,slack_user_id,github_visible,linkedin_visible,slack_visible FROM staffs WHERE id=1",
+  ).first();
+  assert.deepEqual(restored, {
+    github_url: saved.member.social.github_url,
+    linkedin_url: saved.member.social.linkedin_url,
+    slack_user_id: slackID,
+    github_visible: 0,
+    linkedin_visible: 1,
+    slack_visible: 0,
+  });
 });

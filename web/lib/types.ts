@@ -112,6 +112,7 @@ export interface Staff {
   photo: string;
   bio: string;
   headline: string;
+  social_links: MemberLinks;
   english_ok: boolean;
   role: string[];
   max_hours: number;
@@ -122,10 +123,19 @@ export interface Staff {
   availabilities: StaffAvailability[];
 }
 
+export type MemberLinks = { github: string; linkedin: string; slack: string };
+export type MemberSocialSettings = {
+  github_url: string;
+  linkedin_url: string;
+  slack_url: string;
+  github_visible: boolean;
+  linkedin_visible: boolean;
+  slack_visible: boolean;
+};
 export type MemberProfile = Pick<
   Staff,
   "id" | "name" | "photo" | "bio" | "headline"
->;
+> & { social: MemberSocialSettings };
 export interface MemberProfileState {
   member: MemberProfile | null;
   version: string | null;

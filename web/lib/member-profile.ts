@@ -2,6 +2,11 @@ import { cookie, digest, type Account } from "./accounts";
 import { check, HttpError, type Bindings } from "./db";
 import { upload } from "./resources";
 import {
+  memberSocialSettings,
+  profileUrl,
+  socialColumns,
+} from "./member-social";
+import {
   memberBioMaxLength,
   memberHeadlineMaxLength,
   memberPhotoMaxBytes,
@@ -10,14 +15,30 @@ import {
 } from "./types";
 
 type Viewer = Account & { previewMode: "shift" | "staff" | null };
-const profileFields = "id,name,bio,headline,COALESCE(photo,'') AS photo";
+type ProfileRow = Omit<MemberProfile, "social"> &
+  Record<(typeof socialColumns)[number], string | number>;
+const profileFields =
+  "id,name,bio,headline,COALESCE(photo,'') AS photo," + socialColumns.join(",");
 const conflict =
   "プロフィールが更新されました。再読み込みしてから保存してください。";
 
 function state(
-  member: MemberProfile | null,
+  row: ProfileRow | null,
   viewer: Viewer,
+  team: string | null,
 ): MemberProfileState {
+  const member = row && {
+    id: row.id,
+    name: row.name,
+    bio: row.bio,
+    headline: row.headline,
+    photo: row.photo,
+    social: memberSocialSettings(row, team),
+  };
+  const socialVersion =
+    row && socialColumns.some((k) => !!row[k])
+      ? socialColumns.map((k) => row[k])
+      : [];
   return {
     member,
     editable: !!member && !viewer.previewMode,
@@ -29,6 +50,7 @@ function state(
             member.bio,
             member.photo,
             ...(member.headline ? [member.headline] : []),
+            ...socialVersion,
           ]),
         )
       : null,
@@ -96,8 +118,13 @@ export async function memberProfileRoute(
       : await db
           .prepare("SELECT " + profileFields + " FROM staffs WHERE id=?")
           .bind(viewer.staff_id)
-          .first<MemberProfile>();
-  const initial = state(member, viewer);
+          .first<ProfileRow>();
+  const team = member
+    ? await db
+        .prepare("SELECT value FROM app_settings WHERE key='slack_team_id'")
+        .first<string>("value")
+    : null;
+  const initial = state(member, viewer, team);
   if (req.method === "GET") return Response.json(initial);
   check(
     !viewer.previewMode,
@@ -126,7 +153,18 @@ export async function memberProfileRoute(
   const keys = [...form.keys()];
   check(
     keys.every((key) =>
-      ["version", "bio", "headline", "photo", "removePhoto"].includes(key),
+      [
+        "version",
+        "bio",
+        "headline",
+        "photo",
+        "removePhoto",
+        "github_url",
+        "linkedin_url",
+        "github_visible",
+        "linkedin_visible",
+        "slack_visible",
+      ].includes(key),
     ) && new Set(keys).size === keys.length,
     "プロフィールの入力項目を確認してください。",
   );
@@ -146,6 +184,40 @@ export async function memberProfileRoute(
     "自己紹介は800文字以内で入力してください。",
   );
   const file = form.get("photo");
+  const readUrl = (provider: "github" | "linkedin") => {
+    const key = provider === "github" ? "github_url" : "linkedin_url";
+    const url = profileUrl(
+      provider,
+      form.has(key) ? form.get(key) : member[key],
+    );
+    check(
+      url !== null,
+      provider === "github"
+        ? "GitHubのプロフィールURLを確認してください。"
+        : "LinkedInのプロフィールURLを確認してください。",
+    );
+    return url;
+  };
+  function visible(
+    key: "github_visible" | "linkedin_visible" | "slack_visible",
+  ) {
+    const value = form.get(key);
+    if (value === null) return Number(member![key]);
+    check(
+      value === "1" || value === "0",
+      "リンクの表示設定を確認してください。",
+    );
+    return Number(value);
+  }
+  const github = readUrl("github"),
+    linkedin = readUrl("linkedin");
+  const githubVisible = visible("github_visible"),
+    linkedinVisible = visible("linkedin_visible"),
+    slackVisible = visible("slack_visible");
+  check(
+    !slackVisible || member.slack_visible || initial.member?.social.slack_url,
+    "Slack名簿との紐付けを確認してください。",
+  );
   const remove = form.get("removePhoto");
   check(
     (remove === null || remove === "1") &&
@@ -160,10 +232,11 @@ export async function memberProfileRoute(
 
   // Only the original viewer can change the current version of this roster entry.
   // Check the session inside the write in case an admin relinked/revoked it during upload.
-  const [updated] = await db.batch<MemberProfile>([
+  const [updated] = await db.batch<ProfileRow>([
     db
       .prepare(
-        `UPDATE staffs SET bio=?,photo=?,headline=? WHERE id=? AND bio=? AND COALESCE(photo,'')=? AND headline=?
+        `UPDATE staffs SET bio=?,photo=?,headline=?,github_url=?,linkedin_url=?,github_visible=?,linkedin_visible=?,slack_visible=?
+      WHERE id=? AND bio=? AND COALESCE(photo,'')=? AND headline=? AND ${socialColumns.map((k) => k + "=?").join(" AND ")}
       AND EXISTS (SELECT 1 FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
         WHERE s.token_hash=? AND s.expires_at>unixepoch() AND a.active=1 AND a.id=? AND a.staff_id=staffs.id)
       RETURNING ${profileFields}`,
@@ -172,10 +245,16 @@ export async function memberProfileRoute(
         bio,
         photo,
         headline,
+        github,
+        linkedin,
+        github ? githubVisible : 0,
+        linkedin ? linkedinVisible : 0,
+        slackVisible,
         member.id,
         member.bio,
         member.photo,
         member.headline,
+        ...socialColumns.map((k) => member[k]),
         digest(cookie(req, "es_session")),
         viewer.id,
       ),
@@ -189,5 +268,5 @@ export async function memberProfileRoute(
     if (uploaded) await env.STORAGE.delete(uploaded.slice(1));
     throw new HttpError(409, conflict);
   }
-  return Response.json(state(latest, viewer));
+  return Response.json(state(latest, viewer, team));
 }
