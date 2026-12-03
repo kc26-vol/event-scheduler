@@ -58,13 +58,20 @@ jobs:
         env:
           LINE_CHANNEL_ID: ${{ vars.LINE_CHANNEL_ID }}
           LINE_CHANNEL_SECRET: ${{ secrets.LINE_CHANNEL_SECRET }}
+          OAUTH_GITHUB_CLIENT_ID: ${{ vars.OAUTH_GITHUB_CLIENT_ID }}
+          OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.OAUTH_GITHUB_CLIENT_SECRET }}
         run: |
           node --input-type=module <<'JS'
           import { writeFileSync } from "node:fs";
           const secrets = {};
-          if (Boolean(process.env.LINE_CHANNEL_ID) !== Boolean(process.env.LINE_CHANNEL_SECRET))
-            throw Error("Set LINE_CHANNEL_ID and LINE_CHANNEL_SECRET together to enable LINE.");
-          if (process.env.LINE_CHANNEL_SECRET) secrets.LINE_CHANNEL_SECRET = process.env.LINE_CHANNEL_SECRET;
+          for (const [id, secret] of [
+            ["LINE_CHANNEL_ID", "LINE_CHANNEL_SECRET"],
+            ["OAUTH_GITHUB_CLIENT_ID", "OAUTH_GITHUB_CLIENT_SECRET"],
+          ]) {
+            if (Boolean(process.env[id]) !== Boolean(process.env[secret]))
+              throw Error("Set " + id + " and " + secret + " together.");
+            if (process.env[secret]) secrets[secret] = process.env[secret];
+          }
           writeFileSync(process.env.RUNNER_TEMP + "/worker-secrets.json", JSON.stringify(secrets), {mode:0o600});
           JS
       - name: Resolve D1 and R2 on the target account
@@ -78,7 +85,7 @@ jobs:
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
           FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
           FIREBASE_AUTH_DOMAIN: ${{ vars.FIREBASE_AUTH_DOMAIN }}
-          FIREBASE_GITHUB_ENABLED: ${{ vars.FIREBASE_GITHUB_ENABLED }}
+          OAUTH_GITHUB_CLIENT_ID: ${{ vars.OAUTH_GITHUB_CLIENT_ID }}
           LINE_CHANNEL_ID: ${{ vars.LINE_CHANNEL_ID }}
         run: node scripts/prepare-cloudflare.mjs "$TARGET"
       - name: Apply migrations

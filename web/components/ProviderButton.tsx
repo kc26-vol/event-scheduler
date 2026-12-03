@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { getApps, initializeApp } from "firebase/app";
 import {
   browserPopupRedirectResolver,
-  GithubAuthProvider,
   GoogleAuthProvider,
   initializeAuth,
   inMemoryPersistence,
@@ -26,10 +25,7 @@ type Props = (
   onError: (message: string) => void;
 };
 
-async function firebaseToken(
-  config: FirebaseWebConfig,
-  provider: "google" | "github",
-) {
+async function googleToken(config: FirebaseWebConfig) {
   const appName = "scheduler-" + config.projectId;
   const app =
     getApps().find((app) => app.name === appName) ??
@@ -38,10 +34,8 @@ async function firebaseToken(
     persistence: inMemoryPersistence,
     popupRedirectResolver: browserPopupRedirectResolver,
   });
-  const external =
-    provider === "google" ? new GoogleAuthProvider() : new GithubAuthProvider();
-  if (provider === "google")
-    external.setCustomParameters({ prompt: "select_account" });
+  const external = new GoogleAuthProvider();
+  external.setCustomParameters({ prompt: "select_account" });
   const { user } = await signInWithPopup(auth, external);
   try {
     return await user.getIdToken();
@@ -65,15 +59,15 @@ export default function ProviderButton({
     onError("");
     onBusyChange(true);
     try {
-      if (provider === "line") {
-        const { url } = await accountRequest<{ url: string }>("line-start", {
-          intent,
-          accountId,
-        });
+      if (provider === "line" || provider === "github") {
+        const { url } = await accountRequest<{ url: string }>(
+          provider + "-start",
+          { intent, accountId },
+        );
         location.assign(url);
       } else if (firebase) {
-        const token = await firebaseToken(firebase, provider);
-        await accountRequest(provider, { token, intent, accountId });
+        const token = await googleToken(firebase);
+        await accountRequest("google", { token, intent, accountId });
         location.replace(intent === "link" ? "/profile" : "/");
       }
     } catch (error) {
@@ -97,7 +91,7 @@ export default function ProviderButton({
   return (
     <button
       type="button"
-      disabled={disabled || (provider !== "line" && !firebase)}
+      disabled={disabled || (provider === "google" && !firebase)}
       aria-label={label}
       onClick={authenticate}
     >

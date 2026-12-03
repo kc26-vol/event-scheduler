@@ -49,6 +49,27 @@ async function signInWithEmailLink(page, path, email) {
   return link;
 }
 
+async function verifyGithubButton(page, intent) {
+  const returnTo = page.url();
+  const authorize = "https://github.com/login/oauth/authorize?**";
+  await page.route(authorize, (route) => route.fulfill({ body: "GitHub" }), {
+    times: 1,
+  });
+  const label = intent === "login" ? "GitHub でログイン" : "GitHub と連携する";
+  const [response] = await Promise.all([
+    page.waitForResponse(url + "/auth/github-start"),
+    page.getByRole("button", { name: label, exact: true }).click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.equal(response.request().postDataJSON().intent, intent);
+  await page.waitForURL(authorize);
+  assert.equal(
+    new URL(page.url()).searchParams.get("redirect_uri"),
+    url + "/auth/github-callback",
+  );
+  await page.goto(returnTo);
+}
+
 async function verifyMobileNavigation(page) {
   const desktop = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -257,7 +278,9 @@ try {
       "--var",
       "FIREBASE_API_KEY:local-only",
       "--var",
-      "FIREBASE_GITHUB_ENABLED:1",
+      "OAUTH_GITHUB_CLIENT_ID:smoke",
+      "--var",
+      "OAUTH_GITHUB_CLIENT_SECRET:local-only",
       "--var",
       "DEVELOPMENT_ROLE_SWITCH:1",
     ],
@@ -436,6 +459,7 @@ try {
           .getByRole("button", { name: name + " でログイン", exact: true })
           .waitFor();
       }
+      await verifyGithubButton(page, "login");
       assert.equal(
         await linkedAccounts
           .getByText(/このイベントでは.*利用できません/)
@@ -543,6 +567,7 @@ try {
             .getByRole("button", { name: provider + " と連携する" })
             .isEnabled(),
         );
+      await verifyGithubButton(page, "link");
       const guarded = await context.request.get(url + "/api/accounts");
       assert.equal(guarded.status(), 403);
       await verifyShiftPreferences(adminPage, page, who.id, session.id);

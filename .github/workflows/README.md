@@ -20,9 +20,10 @@ GitHub の **Settings → Environments** で `staging` と `production` のそ�
 | Secret | `INITIAL_ADMIN_EMAIL` | 最初の管理者のメールアドレス。名簿が空の環境を初めてデプロイする時に使用 |
 | Variable | `AUTH_EMAIL_FROM` | 登録リンクの送信元 `noreply@lfstaff.shion.dev` |
 | Variable | `APP_ORIGIN` | 任意。登録リンク・LINE コールバックに使う公開 URL。既定値はこの Worker の HTTPS workers.dev URL。カスタムドメインを使う場合は先に Worker へ割り当てる |
-| Variable | `FIREBASE_PROJECT_ID` / `FIREBASE_API_KEY` | Google・GitHub 用の Firebase ウェブアプリ設定の `projectId` と `apiKey` |
+| Variable | `FIREBASE_PROJECT_ID` / `FIREBASE_API_KEY` | Google 用の Firebase ウェブアプリ設定の `projectId` と `apiKey` |
 | Variable | `FIREBASE_AUTH_DOMAIN` | 任意。既定値は `<projectId>.firebaseapp.com` |
-| Variable | `FIREBASE_GITHUB_ENABLED` | GitHub を Firebase で有効にした環境では `1` |
+| Variable | `OAUTH_GITHUB_CLIENT_ID` | GitHub OAuth App の Client ID |
+| Secret | `OAUTH_GITHUB_CLIENT_SECRET` | 同じ GitHub OAuth App の Client secret |
 | Variable | `LINE_CHANNEL_ID` | LINE を使う場合。LINE Login チャネルの Channel ID |
 | Secret | `LINE_CHANNEL_SECRET` | LINE を使う場合。同じチャネルの Channel secret |
 
@@ -41,7 +42,7 @@ GitHub の **Settings → Environments** で `staging` と `production` のそ�
 2. **メールの送信元を有効にする。** Cloudflare の **Compute → Email Service → Email Sending → Onboard Domain** で Cloudflare DNS のドメインを選び、指定された DNS レコードの検証を完了します。送信ドメインは `lfstaff.shion.dev`、両環境の `AUTH_EMAIL_FROM` は `noreply@lfstaff.shion.dev` です。Workers Free では Cloudflare 上で確認済みの宛先へ送れます。管理者が名簿に追加した任意の宛先にメールを送るには Workers Paid が必要です。[Cloudflare の送信設定](https://developers.cloudflare.com/email-service/get-started/send-emails/)・[プランごとの宛先制限](https://developers.cloudflare.com/email-service/)
 3. **外部ログインを設定する（任意）。** メールだけでも運用できます。スタッフがプロフィール設定で連携できるように、利用するサービスを設定します。
    - **Google** — Firebase プロジェクトにウェブアプリを追加し、コンソールの **Authentication → Sign-in method** で Google を有効にします。**Authentication → Settings → Authorized domains** に対象環境のホスト名 (`stg.lfstaff.shion.dev` または `lfstaff.shion.dev`) を追加し、ウェブアプリ設定の `projectId`、`apiKey` を GitHub 環境変数に転記します。Google ログインには Firebase のウェブ SDK を使用します。[Firebase の Google ログイン](https://firebase.google.com/docs/auth/web/google-signin)
-   - **GitHub** — 同じ Firebase プロジェクトの **Authentication → Sign-in method** で GitHub を有効にします。GitHub OAuth App の認証コールバック URL に Firebase が表示する URL を登録し、その App の Client ID と Client secret を Firebase に入力します。Google と GitHub で同じメールアドレスを使えるよう、プロジェクトのアカウント連携設定ではプロバイダーごとにアカウントを作成する設定を選びます。スタッフの名簿との紐付けはプロフィール設定で行います。最後にデプロイ先の `FIREBASE_GITHUB_ENABLED` を `1` にします。[Firebase の GitHub ログイン](https://firebase.google.com/docs/auth/web/github-auth)・[プロバイダー間のアカウント設定](https://docs.cloud.google.com/identity-platform/docs/link-accounts)
+   - **GitHub** — GitHub OAuth App の **Authorization callback URL** に `http://localhost:3000/auth/github-callback`、`https://stg.lfstaff.shion.dev/auth/github-callback`、`https://lfstaff.shion.dev/auth/github-callback` を登録します。個人情報の読み取り権限やリポジトリの権限を追加する必要はありません。同じ Client ID と Client secret を local では `web/.dev.vars` に、staging・production では上表の GitHub Actions の環境変数と環境シークレットに設定します。Worker が GitHub の認証コードを交換し、GitHub のユーザー ID で本人を照合します。既存のスタッフはプロフィール設定から連携できます。[GitHub OAuth App の登録](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
    - **LINE** — LINE Developers コンソールでプロバイダーと **LINE Login** チャネルを作成し、アプリタイプに **Web app** を設定します。**LINE Login** タブの Callback URL に表の対象環境の Callback URL を登録します。権限は `openid` を使い、スタッフのメール確認は登録リンクで行います。開発中はチャネルの Admin と Tester が利用でき、全スタッフが利用する際にはチャネルを公開します。[LINE Login の設定](https://developers.line.biz/en/docs/line-login/getting-started/)・[コールバック URL の登録](https://developers.line.biz/en/docs/line-login/integrate-line-login/)
 4. **最初の管理者を登録する。** GitHub の Environment Secret `INITIAL_ADMIN_EMAIL` に管理者のメールアドレスを登録してデプロイします。完了後は本人が `/login` の「メールアドレスでログイン」にそのアドレスを入力し、届いたリンクでログインします。`/profile` で外部アカウントを連携すると、次回から「連携したアカウントでログイン」でも利用できます。
 5. **名簿を登録する。** 管理者が `/accounts` でスタッフまたは他の管理者のメールアドレスと権限を追加します。各自に `/login` を案内します。参加可否・権限・外部アカウントとの関連は D1 が管理します。

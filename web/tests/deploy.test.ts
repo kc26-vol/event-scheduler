@@ -42,13 +42,14 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       ? {
           AUTH_EMAIL_FROM: "staff@example.org",
           LINE_CHANNEL_ID: "1234",
+          OAUTH_GITHUB_CLIENT_ID: "test-client",
+          OAUTH_GITHUB_CLIENT_SECRET: "test-secret",
           APP_ORIGIN: "https://event.example.org/",
         }
       : {
           AUTH_EMAIL_FROM: "staff@example.org",
           FIREBASE_PROJECT_ID: "my-staging",
           FIREBASE_API_KEY: "web-key",
-          FIREBASE_GITHUB_ENABLED: "1",
         };
     const result = await prepare(
       "staging",
@@ -76,9 +77,10 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       attempt ? undefined : "my-staging.firebaseapp.com",
     );
     assert.equal(
-      result.config.vars.FIREBASE_GITHUB_ENABLED,
-      attempt ? undefined : "1",
+      result.config.vars.OAUTH_GITHUB_CLIENT_ID,
+      attempt ? "test-client" : undefined,
     );
+    assert.equal(result.config.vars.OAUTH_GITHUB_CLIENT_SECRET, undefined);
     assert.equal(
       result.config.vars.LINE_CHANNEL_ID,
       attempt ? "1234" : undefined,
@@ -124,7 +126,7 @@ test("reject incomplete login settings before provisioning storage", async () =>
   await assert.rejects(run({}), /AUTH_EMAIL_FROM/);
   const sender = { AUTH_EMAIL_FROM: "from@example.org" };
   await assert.rejects(
-    run({ ...sender, FIREBASE_GITHUB_ENABLED: "1" }),
+    run({ ...sender, FIREBASE_AUTH_DOMAIN: "example.firebaseapp.com" }),
     /FIREBASE_PROJECT_ID/,
   );
   await assert.rejects(

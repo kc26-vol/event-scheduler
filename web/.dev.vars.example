@@ -7,7 +7,8 @@ AUTH_EMAIL_FROM=scheduler@example.test
 FIREBASE_PROJECT_ID=
 FIREBASE_API_KEY=
 FIREBASE_AUTH_DOMAIN=
-# Set to 1 after enabling GitHub in Firebase Authentication.
-FIREBASE_GITHUB_ENABLED=
+# Register <APP_ORIGIN>/auth/github-callback in the shared GitHub OAuth App.
+OAUTH_GITHUB_CLIENT_ID=
+OAUTH_GITHUB_CLIENT_SECRET=
 LINE_CHANNEL_ID=
 LINE_CHANNEL_SECRET=

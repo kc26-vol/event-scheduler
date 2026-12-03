@@ -54,7 +54,7 @@ export class LineProviderError extends HttpError {
   }
 }
 
-async function providerResponse<T>(
+export async function providerResponse<T>(
   url: string,
   request: RequestInit,
   step?: LineStep,
@@ -123,9 +123,8 @@ interface FirebaseAccount {
 export async function verifyFirebaseIdentity(
   env: FirebaseSettings,
   token: string,
-  provider: "google" | "github",
 ): Promise<string> {
-  const providerId = provider + ".com";
+  const providerId = "google.com";
   check(
     env.FIREBASE_PROJECT_ID && env.FIREBASE_API_KEY,
     "認証サービスの設定が必要です。",
