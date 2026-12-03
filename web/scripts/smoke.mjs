@@ -1244,9 +1244,27 @@ try {
           activeDays: await page
             .getByRole("button", { expanded: true })
             .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))),
-          controls: await page
-            .getByRole("combobox")
-            .evaluateAll((fields) => fields.map((field) => field.getAttribute("aria-label"))),
+          controls: await page.locator("main select").evaluateAll((fields) =>
+            fields.map((field) => {
+              const ancestors = [];
+              for (let el = field; el && el.tagName !== "MAIN"; el = el.parentElement) {
+                const css = getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                ancestors.push([
+                  el.tagName,
+                  el.getAttribute("class"),
+                  el.getAttribute("aria-hidden"),
+                  el.hasAttribute("hidden"),
+                  el.hasAttribute("inert"),
+                  css.display,
+                  css.visibility,
+                  Math.round(rect.width) + "x" + Math.round(rect.height),
+                ].join("/"));
+              }
+              return { label: field.getAttribute("aria-label"), ancestors: ancestors.join(" > ") };
+            }),
+          ),
+          editor: await page.locator("main").ariaSnapshot(),
           browserErrors,
         });
         throw error;
