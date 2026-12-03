@@ -304,7 +304,11 @@ async function verifyExpiredEdit(page, baseline) {
   );
   assert.ok(cookie);
   const hash = createHash("sha256").update(cookie.value).digest("hex");
+  // Start on a freshly loaded editor so the normal 30-second reception poll
+  // cannot overlap the submit reconciliation we are measuring.
+  await page.reload({ waitUntil: "domcontentloaded" });
   const opening = page.getByRole("checkbox", { name: /Opening/ });
+  await opening.waitFor();
   assert.equal(await opening.isChecked(), false);
   await opening.check();
   const update = page.getByRole("button", { name: /希望を更新/ });
@@ -333,6 +337,23 @@ async function verifyExpiredEdit(page, baseline) {
     }
     await route.continue();
   };
+  let unauthorizedRefreshes = 0;
+  let loginNavigations = 0;
+  const observeRefresh = (res) => {
+    if (
+      expired &&
+      res.url() === livePreferencesUrl &&
+      res.request().method() === "GET" &&
+      res.status() === 401
+    ) {
+      unauthorizedRefreshes++;
+    }
+  };
+  const observeNavigation = (req) => {
+    if (expired && req.isNavigationRequest() && req.url() === url + "/login") {
+      loginNavigations++;
+    }
+  };
   const dialogs = [];
   const leaveUnsavedForm = async (dialog) => {
     dialogs.push(dialog.type());
@@ -340,6 +361,8 @@ async function verifyExpiredEdit(page, baseline) {
   };
   await page.route(livePreferencesUrl, expireBeforeWrite);
   page.on("dialog", leaveUnsavedForm);
+  page.on("response", observeRefresh);
+  page.on("request", observeNavigation);
   try {
     const [response] = await Promise.all([
       page.waitForResponse(
@@ -355,8 +378,12 @@ async function verifyExpiredEdit(page, baseline) {
       .waitFor();
     assert.equal(page.url(), url + "/login");
     assert.ok(dialogs.every((type) => type === "beforeunload"));
-    console.log("Session expiry beforeunload dialogs:", dialogs.length);
+    assert.ok(dialogs.length <= 1, "Leaving the draft should prompt at most once");
+    assert.equal(unauthorizedRefreshes, 0, "An expired submit must not re-fetch the editor");
+    assert.equal(loginNavigations, 1, "An expired submit must open sign-in once");
   } finally {
+    page.off("response", observeRefresh);
+    page.off("request", observeNavigation);
     page.off("dialog", leaveUnsavedForm);
     await page.unroute(livePreferencesUrl, expireBeforeWrite);
   }
