@@ -238,11 +238,12 @@ test("event backups restore per-person exclusions and still accept legacy archiv
       }),
     ),
   });
-  await restore(
-    env,
-    new File([new Uint8Array(legacy).buffer], "legacy.zip"),
-    (await snapshot(env.DB)).version,
-  );
+  const legacyFile = new File([new Uint8Array(legacy).buffer], "legacy.zip");
+  await assert.rejects(() => restore(env, legacyFile, before.version), {
+    status: 409,
+  });
+  await env.DB.prepare("UPDATE login_accounts SET staff_id=NULL").run();
+  await restore(env, legacyFile, before.version);
   assert.deepEqual(await (await admin(restrictions)).json(), {
     sessionIds: [],
   });

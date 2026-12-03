@@ -36,7 +36,7 @@ export async function backup(env: Bindings, rows: Rows) {
   const d = view(rows);
   const originalStaff = new Map(rows.staffs.map((row) => [row.id, row]));
   const data = {
-    version: 4,
+    version: 5,
     exported_at: new Date().toISOString(),
     rooms: d.rooms,
     venue_maps: d.maps,
@@ -49,6 +49,7 @@ export async function backup(env: Bindings, rows: Rows) {
     settings: rows.app_settings,
     staffs: d.staffs.map(({ social_links, ...s }) => ({
       ...s,
+      restore_key: originalStaff.get(s.id)!.restore_key,
       ...Object.fromEntries(
         socialColumns.map((k) => [k, originalStaff.get(s.id)?.[k]]),
       ),
@@ -118,10 +119,25 @@ export async function restore(env: Bindings, file: File, revision: number) {
       ]),
   );
   const db = env.DB;
+  // Account links can change without a scheduler revision. Keep this snapshot
+  // private to the restore, and check it again within the replacement batch.
+  const linkedAccountsQuery = `SELECT json_group_array(json_array(a.id,s.restore_key) ORDER BY a.id) AS links
+    FROM login_accounts a JOIN staffs s ON s.id=a.staff_id`;
+  const linkedAccounts = (await db
+    .prepare(linkedAccountsQuery)
+    .first<string>("links"))!;
+  const restoreKeys = new Set<string>();
   const changes = tables
     .filter((t) => t !== "app_settings")
     .reverse()
     .map((t) => db.prepare("DELETE FROM " + t));
+  changes.unshift(
+    db
+      .prepare(
+        `UPDATE scheduler_revision SET version=-1 WHERE id=1 AND (${linkedAccountsQuery}) <> ?`,
+      )
+      .bind(linkedAccounts),
+  );
   const retained = ["reset_password", "login_password", "setup_completed"];
   changes.push(
     db.prepare(
@@ -158,6 +174,17 @@ export async function restore(env: Bindings, file: File, revision: number) {
     for (const t of s.lt_talks ?? []) add("lt_talks", t, { session_id: s.id });
   }
   for (const s of data.staffs) {
+    check(s && typeof s === "object", "バックアップのスタッフ情報が不正です");
+    const key = s.restore_key;
+    if (key !== undefined || data.version >= 5) {
+      check(
+        typeof key === "string" &&
+          /^[0-9a-f]{32}$/.test(key) &&
+          !restoreKeys.has(key),
+        "バックアップのスタッフ識別子が不正または重複しています。",
+      );
+      restoreKeys.add(key);
+    }
     const github = profileUrl("github", s.github_url ?? ""),
       linkedin = profileUrl("linkedin", s.linkedin_url ?? "");
     check(
@@ -179,6 +206,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
       flags[key] = Number(value);
     }
     add("staffs", s, {
+      restore_key: key ?? null,
       headline: memberHeadline(s.headline ?? ""),
       github_url: github,
       linkedin_url: linkedin,
@@ -195,6 +223,25 @@ export async function restore(env: Bindings, file: File, revision: number) {
       add("staff_availabilities", a, { staff_id: s.id });
     for (const p of s.preferred_sessions ?? [])
       add("staff_preferred_sessions", p, { staff_id: s.id });
+  }
+  // Account authority comes exclusively from this database. Archives supply
+  // staff identities, never account IDs, roles or account-to-staff assignments.
+  const links: [number, string][] = JSON.parse(linkedAccounts);
+  check(
+    links.every(([, key]) => restoreKeys.has(key)),
+    "このZIPではアカウントに紐付くスタッフ全員を確認できません。現在のイベントを維持しました。",
+    409,
+  );
+  if (links.length) {
+    changes.push(
+      db
+        .prepare(
+          `UPDATE login_accounts SET staff_id=s.id
+       FROM json_each(?) link JOIN staffs s ON s.restore_key=json_extract(link.value,'$[1]')
+       WHERE login_accounts.id=json_extract(link.value,'$[0]')`,
+        )
+        .bind(linkedAccounts),
+    );
   }
   if (data.blocked_sessions !== undefined) {
     check(
