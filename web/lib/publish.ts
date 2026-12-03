@@ -201,7 +201,13 @@ export async function publishing(
     const data = JSON.stringify({
       ...payload,
       event_title: cfg.app_title?.trim() || DEFAULT_SITE_TITLE,
-      groups: d.groups,
+      groups: d.groups.map(({ id, label, date, order, color }) => ({
+        id,
+        label,
+        date,
+        order,
+        color,
+      })),
       rooms: d.rooms.filter((r) => r.name !== "全体"),
       categories: d.categories,
       sessions,

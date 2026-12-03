@@ -22,13 +22,16 @@ import {
   getPreferenceWindow,
   preferenceWindowGuard,
 } from "./shift-preferences";
+import { canRequestSession } from "./preference-days";
+import { activityTimestamp } from "./activity-timeline";
 import { participantRows } from "./visibility";
 import type { Session } from "./types";
 import { DEFAULT_SITE_TITLE } from "./site-title";
 export const columns = {
   rooms: "name capacity floor",
   categories: "key label color order",
-  session_groups: "label date order color",
+  session_groups:
+    "label date order color activity_label activity_start activity_end meeting_place activity_notes activity_milestones",
   venue_maps: "title image order",
   sessions:
     "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff category english_required group_id",
@@ -39,7 +42,8 @@ export const columns = {
   staff_skills_v2: "skill",
   staff_preferred_sessions: "session_id priority",
   staff_blocked_sessions: "staff_id session_id",
-  staff_availabilities: "start_time end_time",
+  staff_availabilities: "start_time end_time kind",
+  staff_preference_completions: "staff_id task",
   assignments: "session_id staff_id role",
   app_settings: "key value",
 } as const;
@@ -139,7 +143,7 @@ export function durationRange(r: Row) {
   check(
     typeof r.start_time === "string" &&
       typeof r.end_time === "string" &&
-      Date.parse(r.start_time) < Date.parse(r.end_time),
+      activityTimestamp(r.start_time) < activityTimestamp(r.end_time),
     "開始時刻と終了時刻を確認してください",
   );
 }
@@ -159,12 +163,8 @@ function summaries(data: Schedule) {
 }
 const noContent = () => new Response(null, { status: 204 });
 async function adminPreferenceGuard(db: D1Database) {
-  const { status } = await getPreferenceWindow(db);
-  check(
-    status === "unconfigured" || status === "open",
-    "希望の受付期間外です",
-    409,
-  );
+  const { canEditPreferences } = await getPreferenceWindow(db);
+  check(canEditPreferences, "シフト希望の受付を停止しています", 409);
   return preferenceWindowGuard(db, true);
 }
 export async function resources(
@@ -394,7 +394,12 @@ export async function resources(
     check(method === "POST" && !last, "Method not allowed", 405);
     const values = fields(child, body);
     if (child === "staff_availabilities") durationRange(values);
-    if (child === "staff_preferred_sessions")
+    if (child === "staff_preferred_sessions") {
+      const session = data.sessions.find((s) => s.id === values.session_id);
+      check(
+        session && canRequestSession(session),
+        "選択できないセッションです",
+      );
       check(
         !rows[child].some(
           (p) => p.staff_id === id && p.session_id === values.session_id,
@@ -402,6 +407,7 @@ export async function resources(
         "このセッションは希望に登録済みです",
         409,
       );
+    }
     const result = await write(db, version, [
       insert(db, child, { ...values, staff_id: id }),
       ...guards,
@@ -667,6 +673,19 @@ export async function resources(
   else if (Object.keys(values).length)
     changes.push(update(db, table, id, values));
   if (table === "staffs") {
+    if (body.expected_availability_ids !== undefined) {
+      const current = rows.staff_availabilities
+        .filter((r) => r.staff_id === target)
+        .map((r) => r.id);
+      const expected = body.expected_availability_ids;
+      check(
+        Array.isArray(expected) &&
+          current.length === expected.length &&
+          current.every((rangeId) => expected.includes(rangeId)),
+        "活動時間が更新されました。再読み込みしてください",
+        409,
+      );
+    }
     for (const [key, child] of [
       ["skills", "staff_skills_v2"],
       ["availabilities", "staff_availabilities"],
@@ -674,7 +693,21 @@ export async function resources(
     ] as const) {
       if (!Array.isArray(body[key])) continue;
       if (key === "preferred_sessions") {
-        const ids = body[key].map((p: Row) => Number(p.session_id));
+        const ids: number[] = body[key].map((p: Row) => Number(p.session_id));
+        const savedIds = new Set(
+          rows.staff_preferred_sessions
+            .filter((p) => p.staff_id === target)
+            .map((p) => p.session_id),
+        );
+        const eligible = new Set(
+          data.sessions
+            .filter((s) => canRequestSession(s, savedIds.has(s.id)))
+            .map((s) => s.id),
+        );
+        check(
+          ids.every((sessionId) => eligible.has(sessionId)),
+          "選択できないセッションがあります",
+        );
         check(
           new Set(ids).size === ids.length,
           "希望セッションが重複しています",

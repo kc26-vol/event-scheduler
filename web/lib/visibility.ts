@@ -2,7 +2,7 @@ import type { Rows } from "./db";
 
 // Every other application screen requires an administrator.
 export function participantPage(path: string) {
-  return /^\/(?:|profile|schedule|staff-detail|venue|help|staffs\/\d+|rooms\/\d+\/roster)$/.test(
+  return /^\/(?:|profile|shift-preferences|schedule|staff-detail|members(?:\/[1-9]\d*)?|sessions\/[1-9]\d*|venue|help|staffs\/\d+|rooms\/\d+\/roster)$/.test(
     path,
   );
 }
@@ -28,6 +28,7 @@ export function participantRows(
     ...rows,
     app_settings: [],
     staff_blocked_sessions: [],
+    staff_preference_completions: [],
     sessions: rows.sessions.map(({ notes, ...session }) => session),
     staffs: rows.staffs.map((staff) =>
       staff.id === staffId

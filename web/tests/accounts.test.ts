@@ -861,9 +861,7 @@ test("multiple mailboxes sign in to one staff account and removal revokes only t
     await preferences(primarySession)
   ).json<{ staffId: number; version: string }>();
   assert.equal(main.staffId, 1);
-  const aliasState = await (await preferences(aliasSession)).json<typeof main>();
-  assert.equal(aliasState.staffId, main.staffId);
-  assert.equal(aliasState.version, main.version);
+  assert.deepEqual(await (await preferences(aliasSession)).json(), main);
   assert.equal(
     (await patch("POST", "someone@example.test", aliasSession)).status,
     403,

@@ -136,6 +136,28 @@ test("members edit their own profile and share only member-facing details", asyn
   assert.equal(published.status, 200);
   assert.ok(!(await published.text()).includes(changes.bio));
 
+  const entered = await request(
+    env,
+    "/auth/shift-preview",
+    "POST",
+    { role: "staff" },
+    admin,
+  );
+  assert.equal(entered.status, 204);
+  const marker = entered.headers
+    .getSetCookie()
+    .find((s) => s.startsWith("es_staff_view="));
+  assert.ok(marker);
+  const preview = admin + "; " + marker.split(";")[0];
+  assert.equal((await read(env, preview)).editable, false);
+  const linkedAdmin = await read(env, admin);
+  assert.ok(linkedAdmin.editable && linkedAdmin.version);
+  assert.equal(
+    (await put(env, preview, { ...changes, version: linkedAdmin.version }))
+      .status,
+    403,
+  );
+  assert.deepEqual(await read(env, admin), linkedAdmin);
 });
 
 test("portraits and bios survive invalid input, competing saves and event backup", async (t) => {

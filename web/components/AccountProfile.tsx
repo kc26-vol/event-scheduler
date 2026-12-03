@@ -5,6 +5,9 @@ import type { FirebaseWebConfig } from "@/lib/provider-config";
 import AuthMethodIcon from "./AuthMethodIcon";
 import ProviderButton from "./ProviderButton";
 import styles from "./AccountProfile.module.css";
+import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
+import MemberProfileEditor from "./MemberProfileEditor";
+import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 
 const providers = [
   ["line", "LINE"],
@@ -12,21 +15,25 @@ const providers = [
   ["github", "GitHub"],
 ] as const;
 
-import MemberProfileEditor from "./MemberProfileEditor";
-
 export default function AccountProfile({
+  title,
   admin,
+  canSwitchView,
+  previewMode,
   accountId,
-  email,
+  emails,
   linked,
   firebase,
   line,
   github,
   initialError,
 }: {
+  title: string;
   admin: boolean;
+  canSwitchView: boolean;
+  previewMode: "staff" | "shift" | null;
   accountId: number;
-  email: string;
+  emails: string[];
   linked: string[];
   firebase?: FirebaseWebConfig;
   line: boolean;
@@ -36,15 +43,25 @@ export default function AccountProfile({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(initialError);
   const enabled = { line, google: Boolean(firebase), github };
+  const online = useWorkspaceConnection();
 
   return (
-    <main className={styles.profile}>
-      <div className="pageheading">
-        <h1>プロフィール設定</h1>
-        <a href="/">マイページに戻る</a>
-      </div>
+    <WorkspaceShell
+      path="/profile"
+      title={title}
+      heading="プロフィール設定"
+      admin={admin}
+      online={online}
+    >
+      {(admin || previewMode) && (
+        <DevelopmentViewSwitch
+          admin={admin}
+          canSwitchView={canSwitchView}
+          previewMode={previewMode}
+        />
+      )}
       <MemberProfileEditor isAdmin={admin} />
-      <section aria-labelledby="login-methods">
+      <section className={styles.profile} aria-labelledby="login-methods">
         <h2 id="login-methods">ログイン方法</h2>
         <p>
           登録したメールアドレスでいつでもログインできます。外部アカウントを連携すると、次回からそのアカウントでもログインできます。
@@ -56,7 +73,12 @@ export default function AccountProfile({
               <AuthMethodIcon method="email" />
               <div>
                 <strong>メールアドレス</strong>
-                <small>{email}</small>
+                {emails.map((email) => (
+                  <small key={email}>{email}</small>
+                ))}
+                {emails.length > 1 && (
+                  <small>お知らせは上記のすべてのアドレスに届きます。</small>
+                )}
               </div>
             </div>
           </li>
@@ -92,6 +114,6 @@ export default function AccountProfile({
           })}
         </ul>
       </section>
-    </main>
+    </WorkspaceShell>
   );
 }

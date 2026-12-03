@@ -11,15 +11,15 @@ test(
   () => {
     const sql = new DatabaseSync("../scheduler.db", { readOnly: true });
     try {
-      const hasBlocks = sql
-        .prepare(
-          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='staff_blocked_sessions'",
-        )
-        .get();
+      const hasTable = sql.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+      );
       const rows = Object.fromEntries(
         tables.map((t) => [
           t,
-          t === "staff_blocked_sessions" && !hasBlocks
+          (t === "staff_blocked_sessions" ||
+            t === "staff_preference_completions") &&
+          !hasTable.get(t)
             ? []
             : sql.prepare("SELECT * FROM " + t + " ORDER BY rowid").all(),
         ]),

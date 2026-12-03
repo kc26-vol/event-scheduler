@@ -10,6 +10,7 @@ import {
   completeIdentity,
   redeemEmailLink,
   setCookie,
+  shiftPreviewMarker,
   staffViewCookie,
   staffViewMarker,
   token,
@@ -23,6 +24,7 @@ import {
   verifyLine,
 } from "./providers";
 import type { LineReason } from "./line-feedback";
+import { newShiftPreview } from "./shift-preview";
 import { sendAccountNotice } from "./account-notice";
 
 const json = (value: unknown, status = 200, headers = new Headers()) => {
@@ -280,17 +282,43 @@ export async function accountRoute(
     return new Response(null, { status: 303, headers });
   }
   check(req.method === "POST", "Method not allowed", 405);
-  if (action === "development-view") {
-    check(env.DEVELOPMENT_ROLE_SWITCH === "1", "Not found", 404);
+  if (action === "development-view" || action === "shift-preview") {
+    const shiftPreview = action === "shift-preview";
+    if (!shiftPreview)
+      check(env.DEVELOPMENT_ROLE_SWITCH === "1", "Not found", 404);
     const account = await currentAccount(req, env);
     check(account, "ログインが必要です", 401);
-    check(account.canSwitchView, "管理者権限が必要です", 403);
+    check(
+      account.role === "admin" || account.previewMode,
+      "管理者権限が必要です",
+      403,
+    );
     const staff = role((await body(req)).role) === "staff";
+    if (staff) {
+      const next = account.previewMode ? "COALESCE(shift_preview,?)" : "?";
+      await db
+        .prepare(
+          `UPDATE login_sessions SET shift_preview=${next} WHERE token_hash=?`,
+        )
+        .bind(newShiftPreview(), digest(cookie(req, "es_session")))
+        .run();
+    } else if (!staff && account.previewMode) {
+      await db
+        .prepare(
+          "UPDATE login_sessions SET shift_preview=NULL WHERE token_hash=?",
+        )
+        .bind(digest(cookie(req, "es_session")))
+        .run();
+    }
     const headers = new Headers();
     setCookie(
       headers,
       staffViewCookie,
-      staff ? staffViewMarker(req) : "",
+      staff
+        ? shiftPreview
+          ? shiftPreviewMarker(req)
+          : staffViewMarker(req)
+        : "",
       staff ? 7 * 86400 : 0,
     );
     return new Response(null, { status: 204, headers });

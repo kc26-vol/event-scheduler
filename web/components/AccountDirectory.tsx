@@ -140,7 +140,7 @@ export default function AccountDirectory({
 
   return (
     <main>
-      {canSwitchView && <DevelopmentViewSwitch admin />}
+      <DevelopmentViewSwitch admin canSwitchView={canSwitchView} />
       <div className="pageheading">
         <h1>アカウント管理</h1>
         <a href="/">担当表に戻る</a>

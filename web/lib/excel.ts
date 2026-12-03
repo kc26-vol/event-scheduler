@@ -70,7 +70,7 @@ export async function excel(env: Bindings, data: Schedule) {
     "経験回数",
     "英語",
     "最大稼働時間",
-    "活動可能時間",
+    "活動可能・活動不可時間",
     "担当数",
   ]);
   for (const s of data.staffs) {
@@ -83,7 +83,12 @@ export async function excel(env: Bindings, data: Schedule) {
       s.experience_count,
       s.english_ok ? "可" : "",
       s.max_hours,
-      s.availabilities.map((a) => a.start_time + " – " + a.end_time).join("\n"),
+      s.availabilities
+        .map(
+          (a) =>
+            `${a.kind === "unavailable" ? "活動不可" : "活動可能"} ${a.start_time} – ${a.end_time}`,
+        )
+        .join("\n"),
       data.assignments.filter((a) => a.staff_id === s.id).length,
     ]);
     if (s.photo) await picture(staff, row.number, s.photo);

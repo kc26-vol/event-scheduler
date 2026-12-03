@@ -1,57 +1,48 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import type {
+  PreferenceSettings,
   PreferenceWindow,
   ShiftPreferences,
 } from "@/lib/shift-preferences";
-import type { Session, Staff } from "@/lib/types";
-import { api, shortTime, type Task } from "./client";
+import type {ActivityDay} from "@/lib/activity-days";
+import type {Session, Staff} from "@/lib/types";
+import {
+  canRequestSession,
+  preferenceDays,
+  preferenceHref,
+} from "@/lib/preference-days";
+import {api, ApiError, shortTime, type Task} from "./client";
+import {eventDayLabel} from "./Availability";
+import {PreferenceEntry} from "./PreferenceEntry";
+import {ShiftPreviewButton} from "./DevelopmentViewSwitch";
 
 const windowEndpoint = "/api/preference-window";
-const ownEndpoint = "/api/shift-preferences";
-const statusLabels = {
-  unconfigured: "受付期間はまだ設定されていません。",
-  upcoming: "受付開始前です。",
-  open: "受付中です。締切まで希望を変更できます。",
-  closed: "受付を終了しました。保存済みの希望が確定しています。",
-};
 const japanTime = new Intl.DateTimeFormat("ja-JP", {
   timeZone: "Asia/Tokyo",
   dateStyle: "medium",
   timeStyle: "short",
 });
 
-function useWindowStatus(
-  saved: PreferenceWindow | null,
-  reload: () => Promise<boolean>,
-  online = true,
-) {
-  const { opensAt, closesAt, status, serverNow } = saved ?? {};
+function useWindowStatus(reload: () => Promise<boolean>, online = true) {
   useEffect(() => {
     if (!online) return;
     const onVisible = () => {
       if (!document.hidden) void reload();
     };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void reload();
+    };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onPageShow);
     const interval = window.setInterval(onVisible, 30000);
-    const boundary =
-      status === "upcoming" ? opensAt : status === "open" ? closesAt : null;
-    const delay =
-      boundary && serverNow
-        ? Date.parse(boundary) - Date.parse(serverNow)
-        : null;
-    const timer =
-      delay !== null && delay >= 0 && delay < 30000
-        ? window.setTimeout(onVisible, delay + 1)
-        : undefined;
     return () => {
-      window.clearTimeout(timer);
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
     };
-  }, [opensAt, closesAt, status, serverNow, reload, online]);
-  return status;
+  }, [reload, online]);
 }
 
 function sameSelections(a: number[], b: number[]) {
@@ -59,11 +50,11 @@ function sameSelections(a: number[], b: number[]) {
 }
 
 function SessionChoices({
-  sessions,
-  selected,
-  onChange,
-  disabled,
-}: {
+                          sessions,
+                          selected,
+                          onChange,
+                          disabled,
+                        }: {
   sessions: Session[];
   selected: number[];
   onChange: (ids: number[]) => void;
@@ -108,7 +99,7 @@ function SessionChoices({
               {s.title}
               <small>
                 {s.start_time.slice(0, 10)} {shortTime(s.start_time)}–
-                {shortTime(s.end_time)}　{s.room?.name}
+                {shortTime(s.end_time)} {s.room?.name}
               </small>
             </span>
           </label>
@@ -139,7 +130,10 @@ function useRemoteValue<T>(endpoint: string, enabled = true) {
       }
       return true;
     } catch (e) {
-      if (request === sequence.current) setError((e as Error).message);
+      if (request === sequence.current) {
+        if (e instanceof ApiError && e.status === 409) setValue(null);
+        setError((e as Error).message);
+      }
       return false;
     }
   }, [endpoint]);
@@ -149,10 +143,10 @@ function useRemoteValue<T>(endpoint: string, enabled = true) {
       sequence.current++;
     };
   }, [reload, enabled]);
-  return { value, reload, error };
+  return {value, reload, error};
 }
 
-function LoadError({ message, retry }: { message: string; retry: () => void }) {
+function LoadError({message, retry}: { message: string; retry: () => void }) {
   return (
     message && (
       <div>
@@ -165,155 +159,257 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
   );
 }
 
-export function MyShiftPreferences({
-  sessions,
-  online,
-}: {
+function ReceptionStatus({saved}: { saved: PreferenceWindow }) {
+  return (
+    <div className="shift-reception">
+      <span className="reception-badge" data-accepting={saved.accepting}>
+        {saved.accepting ? "受付中" : "受付停止中"}
+      </span>
+      {saved.showPeriod && saved.opensAt && saved.closesAt && (
+        <span className="shift-muted">
+          受付期間（日本時間） {japanTime.format(new Date(saved.opensAt))} 〜{" "}
+          {japanTime.format(new Date(saved.closesAt))}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ShiftPreferenceTasks({
+                                saved,
+                                sessions,
+                              }: {
+  saved: ShiftPreferences;
   sessions: Session[];
+}) {
+  const priorities = new Map(
+    saved.preferences.map((item) => [item.session_id, item.priority]),
+  );
+  const ranked = sessions
+    .flatMap((session) => {
+      const priority = priorities.get(session.id);
+      return priority === undefined
+        ? []
+        : [
+          {
+            day: session.start_time.slice(0, 10),
+            title: session.title,
+            priority,
+          },
+        ];
+    })
+    .sort((a, b) => a.priority - b.priority);
+  const count = saved.availabilities.length;
+  const available = saved.availabilities.filter(
+    (range) => range.kind === "available",
+  ).length;
+  const timeSummary = [
+    available > 0 && `活動可能 ${available}件`,
+    count > available && `活動不可 ${count - available}件`,
+  ]
+    .filter(Boolean)
+    .join("・");
+  const tasks = [
+    {
+      href: preferenceHref("availability"),
+      title: "希望時間帯",
+      detail:
+        timeSummary ||
+        (saved.completion.availability
+          ? "時間帯の指定なし"
+          : "活動できる時間・活動できない時間"),
+      done: saved.completion.availability,
+    },
+    ...preferenceDays(sessions, saved.sessionIds).map((day) => {
+      const done = saved.completion.sessionDays.includes(day);
+      const [first, ...others] = ranked.filter(
+        (session) => session.day === day,
+      );
+      let detail = done ? "希望なし" : "";
+      if (first) {
+        detail = `第${first.priority}希望 ${first.title}`;
+        if (others.length) detail += `（ほか${others.length}件）`;
+      }
+      return {
+        href: preferenceHref(day),
+        title: `${eventDayLabel(day)}のシフト希望`,
+        detail,
+        done,
+      };
+    }),
+  ];
+  const completed = tasks.filter((item) => item.done).length;
+  const next = tasks.find((item) => !item.done);
+  return (
+    <>
+      <div className="shift-task-intro">
+        <p>
+          {next
+            ? "活動できる時間と、各日に担当したいシフトを希望順に登録してください。"
+            : "すべてのシフト希望を登録しました。受付中は各項目の回答を変更できます。"}
+        </p>
+        <a className="button" href={(next ?? tasks[0]).href}>
+          {!next
+            ? "登録内容を確認する"
+            : completed
+              ? "続きから登録する"
+              : "シフト希望を登録する"}
+        </a>
+      </div>
+      <div className="shift-task-progress">
+        <span>
+          {completed === tasks.length ? "すべて登録済み" : "登録状況"}
+        </span>
+        <span>
+          {completed} / {tasks.length} 件完了
+        </span>
+        <progress
+          aria-label="シフト希望の登録状況"
+          value={completed}
+          max={tasks.length}
+        />
+      </div>
+      <ul className="shift-task-list">
+        {tasks.map(({href, title, detail, done}) => (
+          <li key={href}>
+            <a href={href} data-done={done}>
+              <span className="shift-task-check" aria-hidden="true">
+                {done && "✓"}
+              </span>
+              <span className="shift-task-title">
+                {title}
+                {detail && <small>{detail}</small>}
+              </span>
+              <span className="shift-task-state">
+                {done ? "登録済み" : "未登録"}
+              </span>
+              <span className="shift-task-arrow" aria-hidden="true"/>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export function ShiftPreferenceSummary({
+                                         online,
+                                         sessions,
+                                         endpoint,
+                                         admin,
+                                       }: {
   online: boolean;
+  sessions: Session[];
+  endpoint: string;
+  admin: boolean;
+}) {
+  const {value, reload, error} = useRemoteValue<ShiftPreferences>(
+    endpoint,
+    online,
+  );
+  useWindowStatus(reload, online);
+  if (!online) return null;
+  const linked = value && (value.staffId !== null || value.preview);
+  const adminPreview = value && admin && !linked;
+  return (
+    <section
+      className={`preference-panel shift-reception-panel${value?.accepting ? " shift-task-panel" : ""}`}
+      aria-labelledby="shift-preference-summary"
+    >
+      <div className="shift-task-heading">
+        <h2 id="shift-preference-summary">
+          シフト希望
+        </h2>
+        {value && <ReceptionStatus saved={value}/>}
+      </div>
+      <LoadError message={error} retry={reload}/>
+      {!value && !error && <p className="shift-muted">登録状況を読み込み中…</p>}
+      {value &&
+        (value.accepting && linked ? (
+          <ShiftPreferenceTasks saved={value} sessions={sessions}/>
+        ) : adminPreview ? (
+          <div className="shift-task-intro">
+            <p>
+              この管理者アカウントはスタッフ名簿に紐付いていません。
+              プレビューで、活動できる時間と日ごとのシフト希望の入力を試せます。
+            </p>
+            <ShiftPreviewButton/>
+          </div>
+        ) : value.accepting ? (
+          <div className="shift-task-intro">
+            <p>
+              シフト希望の登録には、アカウントとスタッフ名簿の紐付けが必要です。登録メールアドレスと氏名を管理者にお知らせください。
+            </p>
+            <a className="button" href="/profile">
+              登録メールアドレスを確認する
+            </a>
+          </div>
+        ) : (
+          <div className="actions">
+            {!value.accepting && (
+              <a className="button" href="/profile">
+                プロフィールを確認する
+              </a>
+            )}
+            <a href="/shift-preferences">シフト希望を確認</a>
+          </div>
+        ))}
+    </section>
+  );
+}
+
+export function MyShiftPreferences({
+                                     sessions,
+                                     days,
+                                     online,
+                                     endpoint,
+                                     onSessionDetails,
+                                   }: {
+  sessions: Session[];
+  days: ActivityDay[];
+  online: boolean;
+  endpoint: string;
+  onSessionDetails: (session: Session) => void;
 }) {
   const {
     value: saved,
     reload,
-    error: readError,
-  } = useRemoteValue<ShiftPreferences>(ownEndpoint, online);
-  const [draft, setDraft] = useState<{ ids: number[]; version: string } | null>(
-    null,
-  );
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const status = useWindowStatus(saved, reload, online);
-  if (!online) return null;
-  const eligible = sessions.filter(
-    (s) => s.required_staff > 0 || saved?.sessionIds.includes(s.id),
-  );
-  const ids = draft?.ids ?? saved?.sessionIds ?? [];
-  const updated = !!draft && !!saved && !sameSelections(ids, saved.sessionIds);
-  const stale = updated && draft?.version !== saved?.version;
-  async function save() {
-    if (!draft || busy || stale || status !== "open") return;
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      await api(ownEndpoint, "PUT", {
-        sessionIds: draft.ids,
-        version: draft.version,
-      });
-      if (await reload()) setDraft(null);
-      setMessage("希望を保存しました。");
-    } catch (e) {
-      setError((e as Error).message);
-      await reload();
-    } finally {
-      setBusy(false);
-    }
-  }
+    error,
+  } = useRemoteValue<ShiftPreferences>(endpoint, online);
+  useWindowStatus(reload, online);
+  if (!online)
+    return <p>シフト希望の確認・入力にはインターネット接続が必要です。</p>;
   return (
-    <section className="preference-panel" aria-label="シフト希望">
-      <h2>シフト希望</h2>
-      <LoadError message={readError} retry={reload} />
-      {!saved && !readError && <p>希望を読み込み中…</p>}
-      {saved && status && (
+    <div className="shift-preference-page">
+      <LoadError message={error} retry={() => window.location.reload()}/>
+      {!saved && !error && <p>シフト希望を読み込み中…</p>}
+      {saved && (
         <>
-          <p>
-            {statusLabels[status]}
-            {saved.opensAt && saved.closesAt && (
-              <>
-                <br />
-                受付期間（日本時間）　
-                {japanTime.format(new Date(saved.opensAt))} 〜{" "}
-                {japanTime.format(new Date(saved.closesAt))}
-              </>
+          <section className="shift-reception-panel" aria-label="受付状況">
+            <ReceptionStatus saved={saved}/>
+            {!saved.accepting && (
+              <p className="shift-muted">
+                保存した希望時間帯と日程ごとのシフト希望を確認できます。
+              </p>
             )}
-          </p>
-          {saved.staffId === null ? (
+          </section>
+          {saved.staffId !== null || saved.preview ? (
+            <PreferenceEntry
+              onSessionDetails={onSessionDetails}
+              activityDays={days}
+              endpoint={endpoint}
+              saved={saved}
+              sessions={sessions}
+              reload={reload}
+            />
+          ) : (
             <p>
               シフト希望を入力するには、管理者にスタッフ情報との紐付けを依頼してください。
             </p>
-          ) : status === "open" ? (
-            <>
-              <p>担当を希望するセッションを選んで保存してください。</p>
-              <SessionChoices
-                sessions={eligible}
-                selected={ids}
-                disabled={busy}
-                onChange={(next) => {
-                  setDraft(
-                    sameSelections(next, saved.sessionIds)
-                      ? null
-                      : {
-                          ids: next,
-                          version:
-                            updated && draft ? draft.version : saved.version,
-                        },
-                  );
-                  setMessage("");
-                  setError("");
-                }}
-              />
-              <div className="actions">
-                <span>
-                  選択中 {ids.length} 件{updated && "（未保存）"}
-                </span>
-                <button
-                  type="button"
-                  onClick={save}
-                  disabled={busy || !updated || stale}
-                >
-                  {busy ? "保存中…" : "希望を保存"}
-                </button>
-              </div>
-              {stale && (
-                <div>
-                  <p role="alert">
-                    受付期間または保存済みの希望が更新されています。最新の内容を確認して選び直してください。
-                  </p>
-                  <button
-                    className="light"
-                    onClick={() => {
-                      setDraft(null);
-                      setError("");
-                      setMessage("");
-                    }}
-                  >
-                    最新の希望を表示
-                  </button>
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <h3>保存済みの希望（{saved.sessionIds.length}件）</h3>
-              {saved.sessionIds.length ? (
-                <ul>
-                  {saved.sessionIds.map((id) => {
-                    const s = sessions.find((row) => row.id === id);
-                    return (
-                      <li key={id}>
-                        {s
-                          ? `${s.start_time.slice(0, 10)} ${shortTime(s.start_time)}　${s.title}`
-                          : `セッション #${id}`}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p>保存済みの希望はありません。</p>
-              )}
-              {updated && (
-                <p role="alert">
-                  受付中に保存しなかった変更は提出されていません。
-                </p>
-              )}
-            </>
           )}
         </>
       )}
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
-    </section>
+    </div>
   );
 }
 
@@ -323,61 +419,78 @@ function japanInput(value: string | null) {
     : "";
 }
 
+function japanToUtc(value: string, previous: string | null) {
+  if (value === japanInput(previous)) return previous;
+  return value ? new Date(`${value}:00+09:00`).toISOString() : null;
+}
+
+type SettingsDraft = {
+  accepting: boolean;
+  showPeriod: boolean;
+  opensAt: string;
+  closesAt: string;
+  version: string;
+};
+
 export function PreferenceWindowSettings() {
   const {
     value: saved,
     reload,
     error: readError,
-  } = useRemoteValue<PreferenceWindow>(windowEndpoint);
-  const [draft, setDraft] = useState<{
-    opensAt: string;
-    closesAt: string;
-    previousOpensAt: string | null;
-    previousClosesAt: string | null;
-  } | null>(null);
+  } = useRemoteValue<PreferenceSettings>(windowEndpoint);
+  const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const dates = draft ?? {
-    opensAt: japanInput(saved?.opensAt ?? null),
-    closesAt: japanInput(saved?.closesAt ?? null),
-  };
-  const stale =
-    !!draft &&
-    !!saved &&
-    (draft.previousOpensAt !== saved.opensAt ||
-      draft.previousClosesAt !== saved.closesAt);
+  const fields =
+    draft ??
+    (saved && {
+      ...saved,
+      opensAt: japanInput(saved.opensAt),
+      closesAt: japanInput(saved.closesAt),
+    });
+  const stale = !!draft && !!saved && draft.version !== saved.version;
+
+  function update(change: Partial<SettingsDraft>) {
+    if (!fields) return;
+    setDraft({...fields, ...change});
+    setMessage("");
+    setError("");
+  }
+
   return (
-    <section aria-label="シフト希望の受付期間">
-      <h2>シフト希望の受付期間</h2>
-      <LoadError message={readError} retry={reload} />
-      {saved && (
+    <section aria-labelledby="shift-preference-settings">
+      <h2 id="shift-preference-settings">シフト希望の受付設定</h2>
+      <LoadError message={readError} retry={reload}/>
+      {saved && fields && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             if (busy || !draft || stale) return;
             setError("");
             setMessage("");
-            if (dates.opensAt >= dates.closesAt) {
-              setError("受付終了は受付開始より後に設定してください。");
+            if (
+              (fields.opensAt || fields.closesAt) &&
+              (!fields.opensAt ||
+                !fields.closesAt ||
+                fields.opensAt >= fields.closesAt)
+            ) {
+              setError(
+                "受付期間を設定する場合は、開始と終了を順に入力してください。",
+              );
               return;
             }
             setBusy(true);
             try {
               await api(windowEndpoint, "PUT", {
-                opensAt:
-                  dates.opensAt === japanInput(draft.previousOpensAt)
-                    ? draft.previousOpensAt
-                    : new Date(`${dates.opensAt}:00+09:00`).toISOString(),
-                closesAt:
-                  dates.closesAt === japanInput(draft.previousClosesAt)
-                    ? draft.previousClosesAt
-                    : new Date(`${dates.closesAt}:00+09:00`).toISOString(),
-                previousOpensAt: draft.previousOpensAt,
-                previousClosesAt: draft.previousClosesAt,
+                accepting: fields.accepting,
+                showPeriod: fields.showPeriod,
+                opensAt: japanToUtc(fields.opensAt, saved.opensAt),
+                closesAt: japanToUtc(fields.closesAt, saved.closesAt),
+                version: fields.version,
               });
               if (await reload()) setDraft(null);
-              setMessage("受付期間を保存しました。");
+              setMessage("受付設定を保存しました。");
             } catch (err) {
               setError((err as Error).message);
               await reload();
@@ -386,8 +499,29 @@ export function PreferenceWindowSettings() {
             }
           }}
         >
-          <p>
-            受付終了時に希望が確定します。受付期間を延長して再開すると、スタッフは希望を変更できます。
+          <label className="shift-checkbox">
+            <input
+              type="checkbox"
+              checked={fields.accepting}
+              disabled={busy || stale}
+              onChange={(e) => update({accepting: e.target.checked})}
+            />
+            シフト希望を受け付ける
+          </label>
+          <p className="shift-muted">
+            オンにすると、スタッフ画面に「受付中」と表示され、希望と活動時間を保存できます。受付の開始・停止はこの設定で切り替えます。
+          </p>
+          <label className="shift-checkbox">
+            <input
+              type="checkbox"
+              checked={fields.showPeriod}
+              disabled={busy || stale}
+              onChange={(e) => update({showPeriod: e.target.checked})}
+            />
+            スタッフ画面に受付期間を表示する
+          </label>
+          <p className="shift-muted">
+            受付期間は案内用です。表示には開始と終了の設定が必要です。
           </p>
           <div className="formgrid">
             {(
@@ -401,53 +535,36 @@ export function PreferenceWindowSettings() {
                 <input
                   type="datetime-local"
                   name={key}
-                  required
                   disabled={busy || stale}
-                  value={dates[key]}
-                  onChange={(e) => {
-                    setDraft({
-                      ...dates,
-                      [key]: e.target.value,
-                      previousOpensAt: draft
-                        ? draft.previousOpensAt
-                        : saved.opensAt,
-                      previousClosesAt: draft
-                        ? draft.previousClosesAt
-                        : saved.closesAt,
-                    });
-                    setMessage("");
-                    setError("");
-                  }}
+                  value={fields[key]}
+                  onChange={(e) => update({[key]: e.target.value})}
                 />
               </label>
             ))}
           </div>
-          <button disabled={busy || !draft || stale}>受付期間を保存</button>
-          {draft && (stale || error) && (
+          <button disabled={busy || !draft || stale}>
+            {busy ? "保存中…" : "受付設定を保存"}
+          </button>
+          {stale && (
             <button
               type="button"
               className="light"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                if (await reload()) {
-                  setDraft(null);
-                  setError("");
-                  setMessage("");
-                }
-                setBusy(false);
+              onClick={() => {
+                setDraft(null);
+                setError("");
+                setMessage("");
               }}
             >
-              未保存の変更を破棄して最新の受付期間を表示
+              最新の受付設定を表示
             </button>
           )}
         </form>
       )}
-      {!saved && !readError && <p>受付期間を読み込み中…</p>}
+      {!saved && !readError && <p>受付設定を読み込み中…</p>}
       {message && <p role="status">{message}</p>}
       {stale ? (
         <p role="alert">
-          受付期間が更新されました。最新の期間を確認してから編集し直してください。
+          受付設定が更新されました。最新の設定を確認してください。
         </p>
       ) : (
         error && <p role="alert">{error}</p>
@@ -457,9 +574,9 @@ export function PreferenceWindowSettings() {
 }
 
 export function StaffExclusions({
-  staffId,
-  sessions,
-}: {
+                                  staffId,
+                                  sessions,
+                                }: {
   staffId: number;
   sessions: Session[];
 }) {
@@ -487,7 +604,7 @@ export function StaffExclusions({
       <p>
         このスタッフを配置できないセッションを選んでください。自動配置と手動配置の両方に適用されます。
       </p>
-      <LoadError message={readError} retry={reload} />
+      <LoadError message={readError} retry={reload}/>
       {!saved && !readError && <p>配置制限を読み込み中…</p>}
       {saved && (
         <>
@@ -502,10 +619,10 @@ export function StaffExclusions({
                 sameSelections(next, saved.sessionIds)
                   ? null
                   : {
-                      ids: next,
-                      previousSessionIds:
-                        draft?.previousSessionIds ?? saved.sessionIds,
-                    },
+                    ids: next,
+                    previousSessionIds:
+                      draft?.previousSessionIds ?? saved.sessionIds,
+                  },
               );
               setError("");
               setMessage("");
@@ -578,10 +695,10 @@ function preferenceSessionLabel(session: Session) {
 }
 
 export function AdminPreferenceEditor({
-  staff,
-  sessions,
-  task,
-}: {
+                                        staff,
+                                        sessions,
+                                        task,
+                                      }: {
   staff: Staff;
   sessions: Session[];
   task: Task;
@@ -590,26 +707,26 @@ export function AdminPreferenceEditor({
     value: saved,
     reload,
     error,
-  } = useRemoteValue<PreferenceWindow>(windowEndpoint);
-  const status = useWindowStatus(saved, reload);
-  const editable = status === "unconfigured" || status === "open";
+  } = useRemoteValue<PreferenceSettings>(windowEndpoint);
+  useWindowStatus(reload);
+  const editable = saved?.canEditPreferences;
   const endpoint = `/api/staffs/${staff.id}/preferred-sessions`;
   const available = sessions.filter(
     (s) =>
-      s.required_staff > 0 &&
+      canRequestSession(s) &&
       !staff.preferred_sessions.some((p) => p.session_id === s.id),
   );
   return (
-    <section aria-label="希望セッション">
-      <h3>希望セッション</h3>
-      <LoadError message={error} retry={reload} />
-      {!editable && status && <p>{statusLabels[status]}</p>}
+    <section aria-label="シフト希望">
+      <h3>シフト希望</h3>
+      <LoadError message={error} retry={reload}/>
+      {saved && !editable && <p>シフト希望の受付を停止しています。</p>}
       {!staff.preferred_sessions.length && <p>保存済みの希望はありません。</p>}
       {staff.preferred_sessions.map((p) => {
         const session = sessions.find((s) => s.id === p.session_id);
         const label = session
           ? preferenceSessionLabel(session)
-          : p.session?.title || `セッション #${p.session_id}`;
+          : p.session?.title || `シフト #${p.session_id}`;
         return (
           <p key={p.id}>
             {p.priority} · {label}{" "}
@@ -635,7 +752,7 @@ export function AdminPreferenceEditor({
           }}
         >
           <label>
-            セッション
+            シフト
             <select name="session_id">
               {available.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -646,7 +763,7 @@ export function AdminPreferenceEditor({
           </label>
           <label>
             優先順位
-            <input type="number" name="priority" min="1" defaultValue="1" />
+            <input type="number" name="priority" min="1" defaultValue="1"/>
           </label>
           <button>希望を追加</button>
         </form>

@@ -6,6 +6,12 @@ export interface SessionGroup {
   date: string;
   order: number;
   color: string;
+  activity_label?: string;
+  activity_start?: string;
+  activity_end?: string;
+  meeting_place?: string;
+  activity_notes?: string;
+  activity_milestones?: string;
 }
 
 export interface Category {
@@ -89,10 +95,14 @@ export interface StaffPreferredSession {
   session: SessionBrief | null;
 }
 
-export interface StaffAvailability {
-  id: number;
+export interface AvailabilityRange {
   start_time: string;
   end_time: string;
+  kind: "available" | "unavailable";
+}
+
+export interface StaffAvailability extends AvailabilityRange {
+  id: number;
 }
 
 export interface Staff {

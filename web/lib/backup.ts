@@ -42,6 +42,7 @@ export async function backup(env: Bindings, rows: Rows) {
     sessions: d.sessions.map(({ room, ...s }) => s),
     assignments: d.assignments,
     blocked_sessions: rows.staff_blocked_sessions,
+    preference_completions: rows.staff_preference_completions,
     settings: rows.app_settings,
     staffs: d.staffs.map((s) => ({
       ...s,
@@ -180,6 +181,14 @@ export async function restore(env: Bindings, file: File, revision: number) {
       );
       add("staff_blocked_sessions", block);
     }
+  }
+  if (data.preference_completions !== undefined) {
+    check(
+      Array.isArray(data.preference_completions),
+      "シフト希望の登録状況を確認してください",
+    );
+    for (const entry of data.preference_completions)
+      add("staff_preference_completions", entry);
   }
   const sessions: Session[] = data.sessions.map((s: Session) => ({
     ...s,

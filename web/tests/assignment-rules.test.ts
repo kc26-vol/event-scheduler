@@ -119,6 +119,32 @@ test("availability must cover the whole shift and day limits reset on a new day"
   assert.equal(result.report.understaffed[0].session_id, 2);
 });
 
+test("offset-aware imported ranges and local shifts use the same Japan time", () => {
+  const data = schedule(
+    [session(1, "09:00", "10:00"), session(2, "10:00", "11:00")],
+    [staff(1)],
+    {
+      staff_availabilities: [
+        {
+          staff_id: 1,
+          kind: "available",
+          start_time: at("09:00:00+09:00"),
+          end_time: at("11:00:00+09:00"),
+        },
+        {
+          staff_id: 1,
+          kind: "unavailable",
+          start_time: at("01:00:00Z"),
+          end_time: at("02:00:00Z"),
+        },
+      ],
+    },
+  );
+  assert.deepEqual(plan(data, {}, options).added, [
+    { session_id: 1, staff_id: 1, role: "session" },
+  ]);
+});
+
 test("legacy lower-ranked preferences retain priority over unrequested shifts", () => {
   const data = schedule(
     [session(1, "09:00", "10:00")],
@@ -131,6 +157,42 @@ test("legacy lower-ranked preferences retain priority over unrequested shifts", 
     },
   );
   assert.equal(plan(data, {}, options).added[0].staff_id, 3);
+});
+
+test("unavailable time excludes overlapping sessions without excluding adjacent sessions", () => {
+  const data = schedule(
+    [
+      session(1, "09:00", "10:00"),
+      session(2, "10:00", "11:00"),
+      session(3, "11:00", "12:00"),
+    ],
+    [staff(1), staff(2)],
+    {
+      staff_availabilities: [
+        {
+          staff_id: 1,
+          start_time: at("10:00"),
+          end_time: at("11:00"),
+          kind: "unavailable",
+        },
+        {
+          staff_id: 2,
+          start_time: at("00:00"),
+          end_time: "2030-05-11T00:00",
+          kind: "unavailable",
+        },
+      ],
+    },
+  );
+  const result = plan(data, {}, options);
+  assert.deepEqual(
+    result.added.map((a) => [a.session_id, a.staff_id]),
+    [
+      [1, 1],
+      [3, 1],
+    ],
+  );
+  assert.equal(result.report.understaffed[0].session_id, 2);
 });
 
 test("a shift ending exactly at the daily cap still fits after partial-hour shifts", () => {

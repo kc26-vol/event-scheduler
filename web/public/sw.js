@@ -7,7 +7,7 @@ const asset = (path) =>
   path.startsWith("/_next/static/") || path.startsWith("/icons/");
 const photo = (path) => /^\/uploads\/[\w.-]+$/.test(path);
 const participantPage = (path) =>
-  /^\/(?:|schedule|staff-detail|venue|help|staffs\/\d+|rooms\/\d+\/roster)$/.test(
+  /^\/(?:|schedule|staff-detail|venue|help|sessions\/[1-9]\d*|staffs\/\d+|rooms\/\d+\/roster)$/.test(
     path,
   );
 
@@ -65,6 +65,7 @@ async function warm() {
     ...data.staffs.map((s) => s.photo),
     ...data.sessions.flatMap((s) => [
       s.speaker_photo,
+      ...(s.speakers ?? []).map((speaker) => speaker.photo_url),
       ...s.lt_talks.map((t) => t.speaker_photo),
     ]),
   ].filter((path) => path && photo(path));
@@ -136,8 +137,16 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         const shared = await caches.open(STATIC);
         const saved = await shared.match(req);
-        if (saved) return saved;
-        const response = await fetch(req);
+        // Development bundles reuse URLs; only fingerprinted, immutable assets can skip the network.
+        if (saved?.headers.get("Cache-Control")?.includes("immutable"))
+          return saved;
+        let response;
+        try {
+          response = await fetch(req);
+        } catch (error) {
+          if (saved) return saved;
+          throw error;
+        }
         if (response.ok && !response.redirected)
           await shared.put(req, response.clone());
         return response;

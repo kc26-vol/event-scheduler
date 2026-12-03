@@ -15,6 +15,7 @@ import {
 } from "./db";
 import { resources, readonlySettings, bodyOf } from "./resources";
 import { preferenceRoute } from "./shift-preferences";
+import { previewPreferences } from "./shift-preview";
 import { publishing } from "./publish";
 import {
   backup,
@@ -117,6 +118,17 @@ async function dispatch(
     check(prefix === "api", "Not found", 404);
     if (area === "member-profile" && !parts.length)
       return await memberProfileRoute(req, env, account);
+    if (!parts.length && area === "shift-preferences") {
+      const expectedView = new URL(req.url).searchParams.get("view");
+      check(
+        expectedView === null ||
+          expectedView === (account.previewMode ?? "live"),
+        "表示が切り替わりました。ページを再読み込みしてください。",
+        409,
+      );
+      if (account.previewMode)
+        return await previewPreferences(req, env.DB, account.previewMode);
+    }
     if (
       !parts.length &&
       (area === "shift-preferences" || area === "preference-window")
@@ -163,7 +175,7 @@ async function dispatch(
             .reverse()
             .map((t) => db.prepare("DELETE FROM " + t)),
           db.prepare(
-            "DELETE FROM app_settings WHERE key IN ('app_title','shift_preferences_open_at','shift_preferences_close_at')",
+            "DELETE FROM app_settings WHERE key='app_title' OR key GLOB 'shift_preferences_*'",
           ),
         ]);
         return ok();

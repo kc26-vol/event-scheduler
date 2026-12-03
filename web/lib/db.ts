@@ -59,6 +59,7 @@ export const tables = [
   "staff_preferred_sessions",
   "staff_blocked_sessions",
   "staff_availabilities",
+  "staff_preference_completions",
   "assignments",
   "app_settings",
 ] as const;
@@ -136,9 +137,9 @@ export function view(rows: Rows) {
               },
             };
           }),
-        availabilities: rows.staff_availabilities.filter(
-          (v) => v.staff_id === r.id,
-        ),
+        availabilities: rows.staff_availabilities
+          .filter((v) => v.staff_id === r.id)
+          .map((v) => ({ ...v, kind: v.kind ?? "available" })),
       }) as unknown as Staff,
   );
   return {
