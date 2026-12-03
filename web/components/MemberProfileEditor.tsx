@@ -108,6 +108,7 @@ function Editor({
               <label className={styles.choose}>
                 写真を選択
                 <input
+                  id="member-photo"
                   type="file"
                   accept={imageTypes.join(",")}
                   aria-label="プロフィール写真を選択"
@@ -205,6 +206,13 @@ export default function MemberProfileEditor({
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!profile?.editable) return;
+    const target = window.location.hash;
+    if (target === "#member-bio" || target === "#member-photo") {
+      document.getElementById(target.slice(1))?.focus();
+    }
+  }, [profile?.editable]);
   useEffect(() => {
     let active = true;
     api<MemberProfileState>(endpoint).then(

@@ -5,7 +5,7 @@
   margin-bottom: 1.4rem;
 }
 
-.overview > :global(.shift-reception-panel),
+.todoCard,
 .agenda {
   min-width: 0;
   margin: 0;
@@ -15,29 +15,70 @@
   box-shadow: var(--card-shadow);
 }
 
-.overview > :global(.shift-reception-panel) {
-  --summary-padding: clamp(1rem, 2.1vw, 1.55rem);
-  padding: var(--summary-padding);
+.todoCard {
+  --gutter: clamp(1rem, 2.1vw, 1.55rem);
+  padding: 0 var(--gutter);
 }
 
-.overview :global(.shift-reception-panel .shift-task-heading) {
-  justify-content: space-between;
-  gap: 0.5rem 1.3rem;
-  margin: calc(-1 * var(--summary-padding)) calc(-1 * var(--summary-padding)) 0;
-  padding: 1.15rem var(--summary-padding);
+.todoTitle {
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 0.85rem var(--gutter);
   border-radius: 13px 13px 0 0;
   background: var(--primary-ink);
   color: #fff;
-}
-
-.overview :global(.shift-task-heading h2) {
   font-size: clamp(1.12rem, 2.25vw, 1.44rem);
   letter-spacing: -0.025em;
 }
 
-.overview :global(.shift-task-heading .shift-muted) {
-  color: inherit;
-  font-size: 0.8rem;
+.taskGroup {
+  padding-block: 1rem;
+}
+
+.taskGroup + .taskGroup {
+  border-block-start: 1px solid var(--outline);
+}
+
+.taskGroup h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--text);
+}
+
+.groupHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  justify-content: space-between;
+}
+
+.groupHeading :global(.shift-muted),
+.profileNote {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.profileNote {
+  margin: 0.4rem 0 0;
+}
+
+.taskGroup > h3 + :global(.shift-task-list) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0 1.2rem;
+  margin-top: 0.5rem;
+}
+
+.unavailable {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.2rem;
+}
+
+.unavailable :global(.shift-task-check) {
+  border-style: dashed;
+  opacity: 0.6;
 }
 
 .overview :global(.reception-badge) {
@@ -51,8 +92,8 @@
 }
 
 .overview :global(.shift-task-intro),
-.overview :global(.shift-reception-panel > .actions) {
-  margin-top: 1.2rem;
+.taskGroup > :global(.actions) {
+  margin-top: 0.65rem;
   gap: 0.9rem;
 }
 
@@ -63,7 +104,7 @@
 }
 
 .overview :global(.shift-task-progress) {
-  margin: 1.35rem 0 0.75rem;
+  margin: 0.95rem 0 0.65rem;
   font-size: 0.82rem;
   font-weight: 600;
 }

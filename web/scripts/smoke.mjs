@@ -125,7 +125,8 @@ async function submitPreferenceTask(page, name, nextPath) {
 
 function taskLink(page, path) {
   return page
-    .getByRole("region", { name: "TODO", exact: true })
+    .getByRole("region", { name: "TODO一覧", exact: true })
+    .getByRole("region", { name: "シフト希望", exact: true })
     .getByRole("list")
     .locator(`a[href="${path}"]`);
 }
@@ -148,6 +149,14 @@ async function assertSimpleEntry(page) {
 async function verifyShiftPreview(page) {
   await page.getByRole("button", { name: "シフト希望をプレビュー" }).click();
   await taskLink(page, firstDayPath).getByText("未登録").waitFor();
+  const profile = page
+    .getByRole("region", { name: "TODO一覧", exact: true })
+    .getByRole("region", { name: "プロフィール設定", exact: true });
+  await profile
+    .getByText(/プレビュー対象外/)
+    .first()
+    .waitFor();
+  assert.equal(await profile.getByText("登録済み", { exact: true }).count(), 0);
   await taskLink(page, firstDayPath).click();
   await page.getByRole("checkbox", { name: /Opening/ }).waitFor();
   await assertSimpleEntry(page);
@@ -183,9 +192,38 @@ async function verifyShiftPreferences(
   const desktop = staffPage.viewportSize();
   await staffPage.setViewportSize({ width: 390, height: 844 });
   await staffPage.goto(url + "/");
-  const summary = staffPage.getByRole("region", { name: "シフト希望" });
-  await summary.getByText("受付停止中", { exact: true }).waitFor();
-  await summary.getByRole("link", { name: "プロフィールを確認する" }).waitFor();
+  const checklist = staffPage.getByRole("region", {
+    name: "TODO一覧",
+    exact: true,
+  });
+  const todos = checklist.getByRole("region", {
+    name: "シフト希望",
+    exact: true,
+  });
+  const profile = checklist.getByRole("region", {
+    name: "プロフィール設定",
+    exact: true,
+  });
+  const bio = profile.getByRole("link", { name: /自己紹介/ });
+  const portrait = profile.getByRole("link", { name: /プロフィール画像/ });
+  await todos.getByText("受付停止中", { exact: true }).waitFor();
+  await todos.getByRole("link", { name: "シフト希望を確認" }).waitFor();
+  await bio.getByText("未登録", { exact: true }).waitFor();
+  await portrait.getByText("登録済み", { exact: true }).waitFor();
+  assert.equal(await portrait.getAttribute("href"), "/profile#member-photo");
+  await bio.click();
+  await staffPage.waitForURL(url + "/profile#member-bio");
+  await staffPage
+    .getByRole("textbox", { name: "自己紹介", exact: true })
+    .fill("当日は受付を担当します。");
+  await staffPage.getByRole("button", { name: "プロフィールを保存" }).click();
+  await staffPage
+    .getByRole("status")
+    .filter({ hasText: "プロフィールを保存しました。" })
+    .waitFor();
+  await staffPage.goto(url + "/");
+  await bio.getByText("登録済み", { exact: true }).waitFor();
+  await portrait.getByText("登録済み", { exact: true }).waitFor();
 
   await adminPage.goto(url + "/settings");
   const adminWindow = adminPage.getByRole("region", {
@@ -212,8 +250,8 @@ async function verifyShiftPreferences(
   assert.equal(savedWindow.closesAt, "2001-01-01T00:00:00.000Z");
 
   await staffPage.reload();
-  const todos = staffPage.getByRole("region", { name: "シフト希望のTODO" });
   await todos.getByText("受付中", { exact: true }).waitFor();
+  assert.equal(await profile.getByText("登録済み", { exact: true }).count(), 2);
   await todos.getByText(/受付期間（日本時間）/).waitFor();
   const availabilityTask = taskLink(staffPage, availabilityPath);
   const firstDayTask = taskLink(staffPage, firstDayPath);

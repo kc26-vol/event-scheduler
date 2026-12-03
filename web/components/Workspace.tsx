@@ -25,6 +25,7 @@ import { MemberDirectory, MemberProfile } from "./MemberDirectory";
 import { SessionDetail } from "./SessionDetail";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 import homeStyles from "./DashboardHome.module.css";
+import { HomeTodos } from "./HomeTodos";
 
 export default function Workspace({
   path: initialPath,
@@ -188,12 +189,17 @@ export default function Workspace({
     >
       {path === "/" && ready && !offlineShell && online && (
         <div className={homeStyles.overview}>
-          <ShiftPreferenceSummary
-            admin={admin}
-            online={online}
-            sessions={data.sessions}
-            endpoint={preferenceEndpoint}
-          />
+          <HomeTodos
+            member={previewMode ? undefined : viewing}
+            preview={!!previewMode}
+          >
+            <ShiftPreferenceSummary
+              admin={admin}
+              online={online}
+              sessions={data.sessions}
+              endpoint={preferenceEndpoint}
+            />
+          </HomeTodos>
           {volunteerDays.length > 0 && (
             <section
               className={homeStyles.agenda}

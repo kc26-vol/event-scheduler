@@ -18,6 +18,8 @@ import {api, ApiError, shortTime, type Task} from "./client";
 import {eventDayLabel} from "./Availability";
 import {PreferenceEntry} from "./PreferenceEntry";
 import {ShiftPreviewButton} from "./DevelopmentViewSwitch";
+import { HomeTaskList } from "./HomeTodos";
+import homeStyles from "./DashboardHome.module.css";
 
 const windowEndpoint = "/api/preference-window";
 const japanTime = new Intl.DateTimeFormat("ja-JP", {
@@ -271,25 +273,7 @@ function ShiftPreferenceTasks({
           max={tasks.length}
         />
       </div>
-      <ul className="shift-task-list">
-        {tasks.map(({href, title, detail, done}) => (
-          <li key={href}>
-            <a href={href} data-done={done}>
-              <span className="shift-task-check" aria-hidden="true">
-                {done && "✓"}
-              </span>
-              <span className="shift-task-title">
-                {title}
-                {detail && <small>{detail}</small>}
-              </span>
-              <span className="shift-task-state">
-                {done ? "登録済み" : "未登録"}
-              </span>
-              <span className="shift-task-arrow" aria-hidden="true"/>
-            </a>
-          </li>
-        ))}
-      </ul>
+      <HomeTaskList tasks={tasks} />
     </>
   );
 }
@@ -315,13 +299,11 @@ export function ShiftPreferenceSummary({
   const adminPreview = value && admin && !linked;
   return (
     <section
-      className={`preference-panel shift-reception-panel${value?.accepting ? " shift-task-panel" : ""}`}
+      className={homeStyles.taskGroup}
       aria-labelledby="shift-preference-summary"
     >
-      <div className="shift-task-heading">
-        <h2 id="shift-preference-summary">
-          シフト希望
-        </h2>
+      <div className={homeStyles.groupHeading}>
+        <h3 id="shift-preference-summary">シフト希望</h3>
         {value && <ReceptionStatus saved={value}/>}
       </div>
       <LoadError message={error} retry={reload}/>
@@ -348,11 +330,6 @@ export function ShiftPreferenceSummary({
           </div>
         ) : (
           <div className="actions">
-            {!value.accepting && (
-              <a className="button" href="/profile">
-                プロフィールを確認する
-              </a>
-            )}
             <a href="/shift-preferences">シフト希望を確認</a>
           </div>
         ))}

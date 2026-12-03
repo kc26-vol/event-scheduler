@@ -53,6 +53,9 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
+.panel :target {
+  scroll-margin-top: calc(var(--bar, 4rem) + 1rem);
+}
 .srOnly {
   position: absolute;
   width: 1px;
