@@ -7,7 +7,7 @@ function authBindings(env, defaultOrigin) {
     FIREBASE_PROJECT_ID,
     FIREBASE_API_KEY,
     FIREBASE_AUTH_DOMAIN,
-    FIREBASE_GITHUB_ENABLED,
+    OAUTH_GITHUB_CLIENT_ID,
     LINE_CHANNEL_ID,
   } = env;
   if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/u.test(AUTH_EMAIL_FROM || ""))
@@ -16,8 +16,7 @@ function authBindings(env, defaultOrigin) {
     );
   if (
     Boolean(FIREBASE_PROJECT_ID) !== Boolean(FIREBASE_API_KEY) ||
-    ((FIREBASE_AUTH_DOMAIN || FIREBASE_GITHUB_ENABLED === "1") &&
-      !FIREBASE_PROJECT_ID)
+    (FIREBASE_AUTH_DOMAIN && !FIREBASE_PROJECT_ID)
   )
     throw Error(
       "Set both FIREBASE_PROJECT_ID and FIREBASE_API_KEY for Firebase sign-in.",
@@ -42,8 +41,7 @@ function authBindings(env, defaultOrigin) {
       FIREBASE_AUTH_DOMAIN:
         FIREBASE_AUTH_DOMAIN || FIREBASE_PROJECT_ID + ".firebaseapp.com",
     });
-  if (FIREBASE_GITHUB_ENABLED === "1")
-    Object.assign(vars, { FIREBASE_GITHUB_ENABLED });
+  if (OAUTH_GITHUB_CLIENT_ID) Object.assign(vars, { OAUTH_GITHUB_CLIENT_ID });
   if (LINE_CHANNEL_ID) Object.assign(vars, { LINE_CHANNEL_ID });
   return {
     vars,

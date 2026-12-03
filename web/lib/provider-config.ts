@@ -21,6 +21,8 @@ export function getProviderConfig(env: Bindings) {
   return {
     firebase,
     line: Boolean(env.LINE_CHANNEL_ID && env.LINE_CHANNEL_SECRET),
-    github: Boolean(firebase && env.FIREBASE_GITHUB_ENABLED === "1"),
+    github: Boolean(
+      env.OAUTH_GITHUB_CLIENT_ID && env.OAUTH_GITHUB_CLIENT_SECRET,
+    ),
   };
 }

@@ -1,4 +1,5 @@
 import { check, HttpError, type Bindings } from "./db";
+import { finishGithub, githubBrowserCookie, startGithub } from "./github-oauth";
 import {
   type Account,
   EventInitializationError,
@@ -174,12 +175,15 @@ export async function accountRoute(
       "es_session",
       "es_offline",
       "es_line",
+      githubBrowserCookie,
       "cs_session",
       staffViewCookie,
     ])
       setCookie(headers, name, "", 0);
     return new Response(null, { status: 303, headers });
   }
+  if (action === "github-callback" && req.method === "GET")
+    return finishGithub(req, env, origin(env) + "/auth/github-callback");
   if (action === "line-callback" && req.method === "GET") {
     const params = new URL(req.url).searchParams;
     const headers = new Headers({
@@ -324,6 +328,12 @@ export async function accountRoute(
     return new Response(null, { status: 204, headers });
   }
   const data = action === "line-start" && !req.body ? {} : await body(req);
+  if (action === "github-start")
+    return startGithub(
+      env,
+      origin(env) + "/auth/github-callback",
+      await linkSession(req, env, data),
+    );
   if (action === "line-start") {
     const sessionHash = await linkSession(req, env, data);
     const state = token(),
@@ -357,19 +367,9 @@ export async function accountRoute(
     );
     return json({ status: "ok" }, 200, await redeemEmailLink(db, data.token));
   }
-  if (action === "google" || action === "github") {
-    if (action === "github")
-      check(
-        env.FIREBASE_GITHUB_ENABLED === "1",
-        "GitHub ログインの設定が必要です。",
-        503,
-      );
+  if (action === "google") {
     const sessionHash = await linkSession(req, env, data);
-    const subject = await verifyFirebaseIdentity(
-      env,
-      String(data.token || ""),
-      action,
-    );
+    const subject = await verifyFirebaseIdentity(env, String(data.token || ""));
     return json(
       { status: "ok" },
       200,

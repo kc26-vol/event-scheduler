@@ -543,149 +543,99 @@ test("an administrator can preview staff permissions and restore their own sessi
   assert.equal((await createRoom(adminAgain)).status, 201);
 });
 
-test("a signed-in user can link both Google and GitHub and sign back in with either", async (t) => {
+test("Google links a signed-in account and signs it back in through Firebase", async (t) => {
   const email = "admin@example.test";
   const project = "test-project";
   const key = "test-api-key";
-  const uid = "firebase-user";
-  const now = Math.floor(Date.now() / 1000);
   const env = {
     ...(await scheduler(t)),
     FIREBASE_PROJECT_ID: project,
     FIREBASE_API_KEY: key,
-    FIREBASE_GITHUB_ENABLED: "1",
   };
   await seedLocalAdmin(env.DB, email);
-  const emailSession = await loginFixture(env.DB, email);
-  const accountId = await env.DB.prepare(
-    "SELECT id FROM login_accounts WHERE email=?",
-  )
+  const session = await loginFixture(env.DB, email);
+  const id = await env.DB.prepare("SELECT id FROM login_accounts WHERE email=?")
     .bind(email)
     .first<number>("id");
-  assert.ok(accountId);
-  const providers = ["google", "github"] as const;
-  type Provider = (typeof providers)[number];
-  const subjects = { google: "google-user", github: "98765" };
-  const identities = {
-    "google.com": [subjects.google],
-    "github.com": [subjects.github],
+  assert.ok(id);
+  const now = Math.floor(Date.now() / 1000);
+  const uid = "firebase-user";
+  const subject = "google-user";
+  const payload = {
+    sub: uid,
+    aud: project,
+    iss: "https://securetoken.google.com/" + project,
+    auth_time: now,
+    iat: now,
+    exp: now + 3600,
+    firebase: {
+      sign_in_provider: "google.com",
+      identities: { "google.com": [subject] },
+    },
   };
-  function credential(provider: Provider) {
-    const claims = {
-      sub: uid,
-      aud: project,
-      iss: "https://securetoken.google.com/" + project,
-      auth_time: now,
-      iat: now,
-      exp: now + 3600,
-      firebase: { sign_in_provider: provider + ".com", identities },
-    };
-    return (
-      "header." +
-      Buffer.from(JSON.stringify(claims)).toString("base64url") +
-      ".fixture"
-    );
-  }
-  const tokens = { google: credential("google"), github: credential("github") };
+  const token =
+    "header." +
+    Buffer.from(JSON.stringify(payload)).toString("base64url") +
+    ".fixture";
   const realFetch = globalThis.fetch;
   t.mock.method(
     globalThis,
     "fetch",
-    async (input: RequestInfo | URL, init?: RequestInit) => {
+    async (url: RequestInfo | URL, init?: RequestInit) => {
       if (
-        String(input) !==
+        String(url) !==
         "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + key
       )
-        return realFetch(input, init);
-      if (
-        !Object.values(tokens).includes(JSON.parse(String(init?.body)).idToken)
-      )
+        return realFetch(url, init);
+      if (JSON.parse(String(init?.body)).idToken !== token)
         return Response.json({}, { status: 400 });
       return Response.json({
         users: [
           {
             localId: uid,
-            providerUserInfo: providers.map((p) => ({
-              providerId: p + ".com",
-              rawId: subjects[p],
-            })),
+            providerUserInfo: [{ providerId: "google.com", rawId: subject }],
           },
         ],
       });
     },
   );
-  const authenticate = (
-    provider: Provider,
-    data: { token: string; intent?: "link"; accountId?: number },
-    cookie = "",
-  ) => request(env, "/auth/" + provider, "POST", data, cookie);
-  const invalid = await authenticate(
-    "google",
-    { token: "invalid-token", intent: "link", accountId },
-    emailSession,
+  const go = (data: object, cookie = "") =>
+    request(env, "/auth/google", "POST", data, cookie);
+  assert.equal(
+    (
+      await go(
+        { token: "invalid-token", intent: "link", accountId: id },
+        session,
+      )
+    ).status,
+    401,
   );
-  assert.equal(invalid.status, 401);
-  const wrongProvider = await authenticate(
-    "github",
-    { token: tokens.google, intent: "link", accountId },
-    emailSession,
+  assert.equal((await go({ token, intent: "link" })).status, 401);
+  assert.equal((await go({ token }, session)).status, 403);
+  assert.equal(
+    (await go({ token, intent: "link", accountId: id + 1 }, session)).status,
+    409,
   );
-  assert.equal(wrongProvider.status, 401);
-
-  let session = emailSession;
-  for (const provider of providers) {
-    const token = tokens[provider];
-    assert.equal(
-      (await authenticate(provider, { token, intent: "link" })).status,
-      401,
-    );
-    assert.equal(
-      (await authenticate(provider, { token }, session)).status,
-      403,
-    );
-    const staleProfile = await authenticate(
-      provider,
-      { token, intent: "link", accountId: accountId + 1 },
-      session,
-    );
-    assert.equal(staleProfile.status, 409);
-    const linked = await authenticate(
-      provider,
-      { token, intent: "link", accountId },
-      session,
-    );
-    assert.equal(linked.status, 200);
-    session = cookies(session, linked);
-  }
+  assert.equal(
+    (await go({ token, intent: "link", accountId: id }, session)).status,
+    200,
+  );
   await request(env, "/auth/logout", "GET", undefined, session);
   assert.deepEqual(
     (
       await env.DB.prepare(
-        "SELECT a.email,i.provider,i.subject FROM login_identities i JOIN login_accounts a ON a.id=i.account_id ORDER BY i.provider",
+        "SELECT provider,subject FROM login_identities",
       ).all()
     ).results,
-    [
-      { email, provider: "github", subject: subjects.github },
-      { email, provider: "google", subject: subjects.google },
-    ],
+    [{ provider: "google", subject }],
   );
-  for (const provider of providers) {
-    const login = await authenticate(provider, { token: tokens[provider] });
-    assert.equal(login.status, 200, provider);
-    assert.equal(
-      (
-        await request(
-          env,
-          "/api/accounts",
-          "GET",
-          undefined,
-          cookies("", login),
-        )
-      ).status,
-      200,
-      provider,
-    );
-  }
+  const login = await go({ token });
+  assert.equal(login.status, 200);
+  assert.equal(
+    (await request(env, "/api/accounts", "GET", undefined, cookies("", login)))
+      .status,
+    200,
+  );
 });
 
 test("LINE callback reports the failing step without reflecting identifiers or provider text", async (t) => {
