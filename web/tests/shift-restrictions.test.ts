@@ -101,6 +101,99 @@ test("session exclusions override a preference in manual, fill-only and replacem
   assert.equal(await assigned(), 1);
 });
 
+test("day-scoped manual edits keep assignments on the date the administrator saw", async (t) => {
+  const { env, admin } = await setup(t);
+  const path = "/api/assignments";
+  const firstDay = "?target_date=2026-08-01";
+  const nextDay = "?target_date=2026-08-02";
+  const initial = { session_id: 1, staff_id: 1 };
+  const created = await admin(path, "POST", initial);
+  assert.equal(created.status, 201);
+  const { id } = (await created.json()) as { id: number };
+  const item = path + "/" + id;
+  const rows = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT session_id,staff_id FROM assignments ORDER BY id",
+      ).all()
+    ).results;
+
+  // The original form stays open while another administrator moves the session.
+  assert.equal(
+    (
+      await admin("/api/sessions/1/move", "PATCH", {
+        room_id: 1,
+        start_time: "2026-08-02T10:00",
+        end_time: "2026-08-02T11:00",
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await admin(path + firstDay, "POST", { ...initial, staff_id: 2 })).status,
+    409,
+  );
+  assert.equal((await admin(item + firstDay, "DELETE")).status, 409);
+  // A replacement must keep both the original and destination session on the day.
+  assert.equal(
+    (await admin(item + firstDay, "PUT", { session_id: 2 })).status,
+    409,
+  );
+  assert.equal(
+    (await admin(item + nextDay, "PUT", { session_id: 2 })).status,
+    409,
+  );
+  assert.deepEqual(await rows(), [initial]);
+
+  assert.equal(
+    (await admin(item + nextDay, "PUT", { staff_id: 2 })).status,
+    200,
+  );
+  assert.equal((await admin(item + nextDay, "DELETE")).status, 204);
+  assert.equal((await admin(path + nextDay, "POST", initial)).status, 201);
+  assert.deepEqual(await rows(), [initial]);
+});
+
+test("invalid dates and day-scoped bulk deletion never remove assignments", async (t) => {
+  const { env, admin } = await setup(t);
+  const path = "/api/assignments";
+  const values = { session_id: 1, staff_id: 1 };
+  const created = await admin(path, "POST", values);
+  assert.equal(created.status, 201);
+  const { id } = (await created.json()) as { id: number };
+  const item = path + "/" + id;
+  for (const query of [
+    "?target_date=",
+    "?target_date=2026-8-1",
+    "?target_date=2026-02-30",
+    "?target_date=2026-08-01&target_date=2026-08-02",
+  ]) {
+    assert.equal((await admin(item + query, "DELETE")).status, 400, query);
+    assert.equal(
+      (await admin(path + query, "POST", { ...values, staff_id: 2 })).status,
+      400,
+      query,
+    );
+  }
+  assert.equal(
+    (await admin(path + "?target_date=2026-08-01", "DELETE")).status,
+    400,
+  );
+  assert.equal(
+    await env.DB.prepare("SELECT COUNT(*) AS n FROM assignments").first("n"),
+    1,
+  );
+  // Callers that do not send a target date keep their existing update and delete behavior.
+  assert.equal((await admin(item, "PUT", { staff_id: 2 })).status, 200);
+  assert.equal((await admin(item, "DELETE")).status, 204);
+  assert.equal((await admin(path, "POST", values)).status, 201);
+  assert.equal((await admin(path, "DELETE")).status, 204);
+  assert.equal(
+    await env.DB.prepare("SELECT COUNT(*) AS n FROM assignments").first("n"),
+    0,
+  );
+});
+
 test("a simultaneous assignment and exclusion cannot both be saved", async (t) => {
   const { env, admin } = await setup(t);
   const [assignment, exclusion] = await Promise.all([

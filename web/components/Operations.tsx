@@ -34,7 +34,9 @@ export default function Operations(props: Props) {
     [result, setResult] = useState(""),
     [failure, setFailure] = useState(""),
     [date, setDate] = useState(""),
-    [selected, setSelected] = useState(0);
+    [selection, setSelection] = useState<{ day: string; id: number } | null>(
+      null,
+    );
   const dates = [
     ...new Set(data.sessions.map((s) => s.start_time.slice(0, 10))),
   ];
@@ -68,7 +70,11 @@ export default function Operations(props: Props) {
     };
   const day = dates.includes(date) ? date : (dates[0] ?? "");
   const daySessions = data.sessions.filter((s) => s.start_time.startsWith(day));
-  const session = daySessions.find((s) => s.id === selected);
+  const session =
+    selection?.day === day
+      ? daySessions.find((s) => s.id === selection.id)
+      : undefined;
+  const targetDateQuery = "?target_date=" + encodeURIComponent(day);
   return (
     <section className="operations">
       {failure && <p role="alert">{failure}</p>}
@@ -107,7 +113,7 @@ export default function Operations(props: Props) {
                 value={day}
                 onChange={(e) => {
                   setDate(e.target.value);
-                  setSelected(0);
+                  setSelection(null);
                 }}
               >
                 {dates.map((d) => (
@@ -147,7 +153,11 @@ export default function Operations(props: Props) {
             セッション
             <select
               value={session?.id ?? ""}
-              onChange={(e) => setSelected(Number(e.target.value))}
+              onChange={(e) =>
+                setSelection(
+                  e.target.value ? { day, id: Number(e.target.value) } : null,
+                )
+              }
             >
               <option value="">選択してください</option>
               {daySessions.map((s) => (
@@ -161,7 +171,7 @@ export default function Operations(props: Props) {
             <>
               <ul>
                 {data.assignments
-                  .filter((a) => a.session_id === selected)
+                  .filter((a) => a.session_id === session.id)
                   .map((a) => (
                     <li key={a.id}>
                       {data.staffs.find((st) => st.id === a.staff_id)?.name}{" "}
@@ -169,7 +179,11 @@ export default function Operations(props: Props) {
                         className="light"
                         onClick={() =>
                           act(
-                            () => api("/api/assignments/" + a.id, "DELETE"),
+                            () =>
+                              api(
+                                "/api/assignments/" + a.id + targetDateQuery,
+                                "DELETE",
+                              ),
                             "配置を解除しました",
                           )
                         }
@@ -181,7 +195,7 @@ export default function Operations(props: Props) {
               </ul>
               <form
                 onSubmit={onForm((b) =>
-                  api("/api/assignments", "POST", {
+                  api("/api/assignments" + targetDateQuery, "POST", {
                     staff_id: Number(b.staff_id),
                     session_id: session.id,
                   }),
