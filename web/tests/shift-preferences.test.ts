@@ -412,6 +412,62 @@ test("the same acceptance setting governs the admin preference editor and profil
   assert.deepEqual(result.preferred_sessions, snapshot.preferred_sessions);
 });
 
+test("old overlaps are merged and exclusions subtracted on both read and save", async (t) => {
+  const { db, alice, read, save, setWindow } = await fixture(t);
+  await setWindow(open);
+  await db
+    .prepare(
+      `INSERT INTO staff_availabilities(staff_id,start_time,end_time,kind) VALUES
+    (1,'2026-12-07T11:00','2026-12-07T17:10','available'),
+    (1,'2026-12-07T02:00','2026-12-07T11:20','available'),
+    (1,'2026-12-07T12:00','2026-12-07T13:00','unavailable'),
+    (1,'2026-12-07T12:00','2026-12-07T13:00','unavailable')`,
+    )
+    .run();
+  const before = await read(alice);
+  assert.deepEqual(before.availabilities, [
+    {
+      start_time: "2026-12-07T02:00",
+      end_time: "2026-12-07T12:00",
+      kind: "available",
+    },
+    {
+      start_time: "2026-12-07T13:00",
+      end_time: "2026-12-07T17:10",
+      kind: "available",
+    },
+  ]);
+  assert.equal(
+    (
+      await save(alice, {
+        version: before.version,
+        complete: "availability",
+        availabilities: [
+          ...before.availabilities,
+          {
+            start_time: "2026-12-07T17:10",
+            end_time: "2026-12-07T18:00",
+            kind: "available",
+          },
+        ],
+      })
+    ).status,
+    204,
+  );
+  const after = await read(alice);
+  assert.equal(after.availabilities[1].end_time, "2026-12-07T18:00");
+  assert.deepEqual(
+    (
+      await db
+        .prepare(
+          "SELECT start_time,end_time,kind FROM staff_availabilities WHERE staff_id=1 ORDER BY start_time",
+        )
+        .all()
+    ).results,
+    after.availabilities,
+  );
+});
+
 test("staff can save priorities and time ranges together while preserving legacy rows", async (t) => {
   const { db, alice, bob, setWindow, read, save } = await fixture(t);
   await db.batch([
@@ -454,7 +510,10 @@ test("staff can save priorities and time ranges together while preserving legacy
   assert.equal((await save(alice, submission)).status, 204);
   const after = await read(alice);
   assert.deepEqual(after.preferences, submission.preferences);
-  assert.deepEqual(after.availabilities, submission.availabilities);
+  assert.deepEqual(after.availabilities, [
+    { ...before.availabilities[0], end_time: unavailable.start_time },
+    { ...before.availabilities[0], start_time: unavailable.end_time },
+  ]);
   assert.equal(
     await db
       .prepare("SELECT id FROM staff_preferred_sessions WHERE staff_id=1")
@@ -464,10 +523,10 @@ test("staff can save priorities and time ranges together while preserving legacy
   assert.equal(
     await db
       .prepare(
-        "SELECT id FROM staff_availabilities WHERE staff_id=1 AND kind='available'",
+        "SELECT COUNT(*) FROM staff_availabilities WHERE staff_id=1 AND kind='unavailable'",
       )
-      .first("id"),
-    40,
+      .first("COUNT(*)"),
+    0,
   );
   assert.deepEqual((await read(bob)).availabilities, []);
   assert.equal(

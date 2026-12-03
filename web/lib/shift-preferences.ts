@@ -1,5 +1,10 @@
 import { cookie, digest, type Account } from "./accounts";
-import { activityTimestamp, nextActivityDate } from "./activity-timeline";
+import {
+  activityTimestamp,
+  isNonparticipatingDay,
+  normalizeAvailabilityRanges,
+  withinOneActivityDay,
+} from "./activity-timeline";
 import { check, HttpError, putSetting, type Bindings } from "./db";
 import type { AvailabilityRange, StaffPreferredSession } from "./types";
 
@@ -265,16 +270,11 @@ function retainedOvernightPart(
   );
 }
 
-function withinActivityDay(start: string, end: string) {
-  if (!validLocalTime(start) || !validLocalTime(end) || start >= end)
-    return false;
-  const date = start.slice(0, 10);
-  // 24:00 is stored as the following midnight, the exclusive end of this day.
-  return end.startsWith(date) || end === nextActivityDate(date) + "T00:00";
-}
-
 export function readRanges(input: unknown, existing: AvailabilityRange[]) {
-  const savedKeys = new Set(existing.map(rangeKey));
+  const saved = [...existing, ...normalizeAvailabilityRanges(existing)];
+  const savedKeys = new Set(saved.map(rangeKey));
+  const starts = new Set(saved.map((r) => r.kind + "/" + r.start_time));
+  const ends = new Set(saved.map((r) => r.kind + "/" + r.end_time));
   check(Array.isArray(input), "活動時間の入力を確認してください");
   const ranges = new Map<string, AvailabilityRange>();
   for (const item of input) {
@@ -290,13 +290,38 @@ export function readRanges(input: unknown, existing: AvailabilityRange[]) {
     const key = rangeKey(range);
     check(
       savedKeys.has(key) ||
-        withinActivityDay(start_time, end_time) ||
+        // An edited union can start or end at a legacy sub-minute boundary.
+        ((validLocalTime(start_time) || starts.has(kind + "/" + start_time)) &&
+          (validLocalTime(end_time) || ends.has(kind + "/" + end_time)) &&
+          withinOneActivityDay(
+            activityTimestamp(start_time),
+            activityTimestamp(end_time),
+          )) ||
         retainedOvernightPart(range, existing),
       "終了は同じ日の開始時刻より後に設定してください（24:00まで）",
     );
     ranges.set(key, range);
   }
-  return [...ranges.values()];
+  return availabilitySubmission([...ranges.values()], existing);
+}
+
+export function availabilitySubmission(
+  ranges: AvailabilityRange[],
+  existing: AvailabilityRange[],
+) {
+  const normalized = normalizeAvailabilityRanges(ranges);
+  const savedKeys = new Set(
+    normalizeAvailabilityRanges(existing).map(rangeKey),
+  );
+  for (const range of normalized) {
+    if (range.kind === "unavailable" && !isNonparticipatingDay(range))
+      check(
+        savedKeys.has(rangeKey(range)) ||
+          retainedOvernightPart(range, existing),
+        "除く時間を指定する前に、活動できる時間帯を入力してください",
+      );
+  }
+  return normalized;
 }
 
 export function submissionSection(input: Record<string, unknown>) {
@@ -392,7 +417,7 @@ export async function preferenceRoute(
           session_id,
           priority,
         })),
-        availabilities,
+        availabilities: normalizeAvailabilityRanges(availabilities),
       } satisfies ShiftPreferences,
       { headers: { "Cache-Control": "private, no-store" } },
     );
@@ -561,7 +586,9 @@ function availabilityChanges(
     db
       .prepare(
         `DELETE FROM staff_availabilities AS a WHERE staff_id=?
-        AND NOT EXISTS (SELECT 1 FROM json_each(?) r WHERE ${match})`,
+        AND (NOT EXISTS (SELECT 1 FROM json_each(?) r WHERE ${match})
+        OR EXISTS (SELECT 1 FROM staff_availabilities b WHERE b.staff_id=a.staff_id AND b.kind=a.kind
+          AND b.start_time=a.start_time AND b.end_time=a.end_time AND b.id<a.id))`,
       )
       .bind(staffId, next),
     db

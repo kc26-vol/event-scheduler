@@ -1,4 +1,5 @@
 import { cookie, digest, token } from "./accounts";
+import { normalizeAvailabilityRanges } from "./activity-timeline";
 import { canRequestSession } from "./preference-days";
 import { check } from "./db";
 import {
@@ -71,7 +72,7 @@ export async function previewPreferences(
       staffId: null,
       version,
       preferences: answers.preferences,
-      availabilities: answers.availabilities,
+      availabilities: normalizeAvailabilityRanges(answers.availabilities),
       completion: answers.completion,
       sessionIds: answers.preferences.map((p) => p.session_id),
     } satisfies ShiftPreferences);

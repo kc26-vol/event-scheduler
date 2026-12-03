@@ -7,6 +7,7 @@ import type {
   ShiftPreferences,
 } from "@/lib/shift-preferences";
 import type {ActivityDay} from "@/lib/activity-days";
+import {isNonparticipatingDay} from "@/lib/activity-timeline";
 import type {Session, Staff} from "@/lib/types";
 import {
   canRequestSession,
@@ -199,13 +200,14 @@ function ShiftPreferenceTasks({
         ];
     })
     .sort((a, b) => a.priority - b.priority);
-  const count = saved.availabilities.length;
+  const absentDays = saved.availabilities.filter(isNonparticipatingDay).length;
   const available = saved.availabilities.filter(
     (range) => range.kind === "available",
   ).length;
   const timeSummary = [
     available > 0 && `活動可能 ${available}件`,
-    count > available && `活動不可 ${count - available}件`,
+    absentDays > 0 && `参加なし ${absentDays}日`,
+    !available && !absentDays && saved.availabilities.length > 0 && "活動可能時間を要確認",
   ]
     .filter(Boolean)
     .join("・");
@@ -217,7 +219,7 @@ function ShiftPreferenceTasks({
         timeSummary ||
         (saved.completion.availability
           ? "時間帯の指定なし"
-          : "活動できる時間・活動できない時間"),
+          : "活動できる時間を入力"),
       done: saved.completion.availability,
     },
     ...preferenceDays(sessions, saved.sessionIds).map((day) => {

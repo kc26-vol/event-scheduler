@@ -16,7 +16,6 @@ import type { AvailabilityRange, Session } from "@/lib/types";
 import {
   AvailabilityInput,
   type PendingTimes,
-  AvailabilityList,
   availabilityKey,
   eventDayLabel,
 } from "./Availability";
@@ -367,6 +366,7 @@ function EntryForm({
                 key={timeEditorKey}
                 days={eventDates}
                 registered={done}
+                showRangeDetails
                 ranges={ranges}
                 disabled={disabled}
                 onPendingChange={setPendingTime}
@@ -380,23 +380,8 @@ function EntryForm({
               days={eventDates}
               ranges={ranges}
               registered={done}
+              showRangeDetails
             />
-          )}
-          {ranges.length > 0 && (
-            <details className={styles.rangeDetails}>
-              <summary>時間帯の明細（{ranges.length}件）</summary>
-              <AvailabilityList
-                days={eventDates}
-                ranges={ranges}
-                disabled={disabled}
-                onRemove={
-                  saved.accepting
-                    ? (index) =>
-                        update({ ranges: ranges.filter((_, i) => i !== index) })
-                    : undefined
-                }
-              />
-            </details>
           )}
         </>
       ) : saved.accepting ? (

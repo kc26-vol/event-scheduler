@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import {
+  dayAnswer,
   intervalLabel,
   intervalStyle,
   rangesOnDay,
@@ -49,22 +50,13 @@ export function DayScheduleBar({
             style={{ left: start + "%", width: end - start + "%" }}
           />
         )}
-        <div className={styles.lanes}>
-          {(["available", "unavailable"] as const).map((kind) =>
-            answers[kind].length > 0 ? (
-              <div className={styles.lane} key={kind}>
-                {answers[kind].map((interval, index) => (
-                  <span
-                    key={index}
-                    className={styles.answer}
-                    data-kind={kind}
-                    style={intervalStyle(interval)}
-                  />
-                ))}
-              </div>
-            ) : null,
-          )}
-        </div>
+        {answers.available.map((interval, index) => (
+          <span
+            key={index}
+            className={styles.answer}
+            style={intervalStyle(interval)}
+          />
+        ))}
         {items.map(({ label, start, end }, index) => {
           const left = clockPosition(start);
           return (
@@ -111,15 +103,14 @@ export function DayScheduleBar({
             活動予定
           </span>
         )}
-        {(["available", "unavailable"] as const).map((kind) => (
-          <span key={kind}>
-            <i data-kind={kind} />
-            {kind === "available" ? "活動可能" : "活動不可"}
-            {answers[kind].length > 0 && (
-              <b>{answers[kind].map(intervalLabel).join("、")}</b>
-            )}
-          </span>
-        ))}
+        <span>
+          <i className={styles.answerKey} />
+          活動可能
+          {answers.available.length > 0 && (
+            <b>{answers.available.map(intervalLabel).join("、")}</b>
+          )}
+          {dayAnswer(day, answers) === "none" && <b>参加なし</b>}
+        </span>
       </div>
       {items.length > 0 && (
         <details className={styles.program}>

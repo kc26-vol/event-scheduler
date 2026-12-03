@@ -5,12 +5,16 @@ import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import {
   activityTimestamp,
   dayAnswer,
+  excludeAvailabilityRange,
   nextActivityDate,
+  isNonparticipatingDay,
+  normalizeAvailabilityRanges,
   rangesOnDay,
   replaceDayRanges,
   type DayAnswer,
 } from "@/lib/activity-timeline";
 import styles from "./Availability.module.css";
+import { AvailabilityClock } from "./AvailabilityClock";
 import { AvailabilityTimeline } from "./AvailabilityTimeline";
 import { DayScheduleBar } from "./DayScheduleBar";
 import type { AvailabilityRange } from "@/lib/types";
@@ -18,7 +22,11 @@ import type { AvailabilityRange } from "@/lib/types";
 export { eventDayLabel };
 
 export function availabilityKey(range: AvailabilityRange) {
-  return JSON.stringify([range.kind, range.start_time, range.end_time]);
+  return JSON.stringify([
+    range.kind,
+    activityTimestamp(range.start_time),
+    activityTimestamp(range.end_time),
+  ]);
 }
 
 function rangeLabel(range: AvailabilityRange, days: ActivityDay[]) {
@@ -36,19 +44,15 @@ function rangeLabel(range: AvailabilityRange, days: ActivityDay[]) {
   const activityDay = days.find((d) => d.date === day);
   const fullShift =
     activityDay && dayAnswer(activityDay, rangesOnDay(day, [range])) === "full";
-  const label =
-    range.kind === "unavailable" &&
-    start.endsWith("T00:00:00.000Z") &&
-    end.endsWith("T00:00:00.000Z") &&
-    nextActivityDate(day) === endDay
-      ? "終日活動不可"
-      : range.kind === "unavailable"
-        ? "活動不可"
-        : fullShift
-          ? "終日活動可能"
-          : "活動可能";
+  const label = isNonparticipatingDay(range)
+    ? "この日は参加しない"
+    : range.kind === "unavailable"
+      ? "活動可能時間の指定なし"
+      : fullShift
+        ? "終日活動可能"
+        : "活動可能";
   const times =
-    label === "終日活動不可"
+    range.kind === "unavailable"
       ? startLabel
       : `${startLabel} ${start.slice(11, 16)} 〜 ${endDay !== day ? eventDayLabel(endDay) + " " : ""}${end.slice(11, 16)}`;
   return { label, times };
@@ -62,17 +66,14 @@ export function AvailabilityList({
 }: {
   days: ActivityDay[];
   ranges: AvailabilityRange[];
-  onRemove?: (index: number) => void;
+  onRemove?: (range: AvailabilityRange) => void;
   disabled?: boolean;
 }) {
   if (!ranges.length)
     return <p className="shift-muted">指定された時間帯はありません。</p>;
-  const ordered = ranges
-    .map((range, index) => ({ range, index }))
-    .sort((a, b) => a.range.start_time.localeCompare(b.range.start_time));
   return (
     <ul className="availability-list">
-      {ordered.map(({ range, index }) => {
+      {ranges.map((range, index) => {
         const { label, times } = rangeLabel(range, days);
         return (
           <li key={availabilityKey(range) + index}>
@@ -86,7 +87,7 @@ export function AvailabilityList({
                 className="light"
                 disabled={disabled}
                 aria-label={`${times}の${label}を削除`}
-                onClick={() => onRemove(index)}
+                onClick={() => onRemove(range)}
               >
                 削除
               </button>
@@ -103,13 +104,14 @@ export type PendingTimes = {
   incompleteDays: string[];
 };
 
-type TimeFields = {
+type TimeOperation = {
   mode: DayAnswer | null;
   replaceDay?: boolean;
   kind: AvailabilityRange["kind"];
   start: string;
   end: string;
 };
+type TimeFields = TimeOperation & { previous?: TimeOperation[] };
 const blankFields: TimeFields = {
   mode: null,
   kind: "available",
@@ -140,11 +142,19 @@ function fieldsForMode(
   return { ...fields, mode };
 }
 
+const daytimeClock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
 function timeRange(
   day: ActivityDay,
   { mode, kind, start, end }: TimeFields,
 ): AvailabilityRange | null {
-  if (!mode || !start || !end || start >= end) return null;
+  if (
+    !mode ||
+    !daytimeClock.test(start) ||
+    !(daytimeClock.test(end) || end === "24:00") ||
+    start >= end
+  )
+    return null;
   return {
     kind,
     start_time: day.date + "T" + start,
@@ -155,37 +165,57 @@ function timeRange(
   };
 }
 
-function applyAnswer(
+function applyOperation(
   ranges: AvailabilityRange[],
   day: ActivityDay,
   fields: TimeFields,
 ) {
   const range = timeRange(day, fields);
   if (!range) return ranges;
+  if (fields.mode === "custom" && fields.kind === "unavailable")
+    return excludeAvailabilityRange(ranges, day.date, range);
   const current = dayAnswer(day, rangesOnDay(day.date, ranges));
   if (fields.mode !== "custom" && current === fields.mode) return ranges;
-  if (fields.mode !== "custom") {
-    return replaceDayRanges(ranges, day.date, range);
-  }
-  const duplicate = ranges.some(
-    (r) =>
-      r.kind === range.kind &&
-      activityTimestamp(r.start_time) === activityTimestamp(range.start_time) &&
-      activityTimestamp(r.end_time) === activityTimestamp(range.end_time),
+  const replace =
+    fields.mode !== "custom" || fields.replaceDay || current === "none";
+  const combined = normalizeAvailabilityRanges(
+    replace ? replaceDayRanges(ranges, day.date, range) : [...ranges, range],
   );
-  if (duplicate && !(fields.replaceDay && current === "custom")) return ranges;
-  return fields.replaceDay || current === "full" || current === "none"
-    ? replaceDayRanges(ranges, day.date, range)
-    : [...ranges, range];
+  if (
+    combined.length === ranges.length &&
+    combined.every((r, i) => availabilityKey(r) === availabilityKey(ranges[i]))
+  )
+    return ranges;
+  return combined;
+}
+
+function applyPrevious(
+  ranges: AvailabilityRange[],
+  day: ActivityDay,
+  fields: TimeFields,
+) {
+  return (fields.previous ?? []).reduce(
+    (result, operation) => applyOperation(result, day, operation),
+    ranges,
+  );
+}
+
+function applyAnswer(
+  ranges: AvailabilityRange[],
+  day: ActivityDay,
+  fields: TimeFields,
+) {
+  return applyOperation(applyPrevious(ranges, day, fields), day, fields);
 }
 
 export function AvailabilityInput({
   days,
-  ranges,
+  ranges: originalRanges,
   onApply,
   onPendingChange,
   registered = false,
   disabled,
+  showRangeDetails = false,
 }: {
   days: ActivityDay[];
   ranges: AvailabilityRange[];
@@ -193,8 +223,13 @@ export function AvailabilityInput({
   onPendingChange?: (value: PendingTimes | null) => void;
   registered?: boolean;
   disabled?: boolean;
+  showRangeDetails?: boolean;
 }) {
   const groupId = useId();
+  const ranges = useMemo(
+    () => normalizeAvailabilityRanges(originalRanges),
+    [originalRanges],
+  );
   const [drafts, setDrafts] = useState<Record<string, TimeFields>>({});
   const [chosenDate, setDate] = useState("");
   const day = days.find((item) => item.date === chosenDate);
@@ -208,23 +243,37 @@ export function AvailabilityInput({
       blankFields,
     );
   const { mode, kind, start, end } = fields;
-  const times = day?.hours
-    ? [...new Set([...tenMinuteTimes, day.hours.start, day.hours.end])].sort()
+  const times = day
+    ? [
+        ...new Set([
+          ...tenMinuteTimes,
+          ...[day.hours, day.volunteerHours].flatMap((hours) =>
+            hours ? [hours.start, hours.end] : [],
+          ),
+        ]),
+      ].sort()
     : tenMinuteTimes;
+  const completeStart = daytimeClock.test(start);
   const range = day && timeRange(day, fields);
-  const currentDayRanges = day && applyAnswer(ranges, day, fields);
-  const duplicate = !!range && currentDayRanges === ranges;
+  const previousRanges = day ? applyPrevious(ranges, day, fields) : ranges;
+  const currentDayRanges = day && applyOperation(previousRanges, day, fields);
+  const duplicate = !!range && currentDayRanges === previousRanges;
+  const canExclude =
+    !!day &&
+    rangesOnDay(date, currentDayRanges ?? previousRanges).available.length > 0;
   const pending = useMemo(() => {
     let updated = ranges;
     const incompleteDays: string[] = [];
     for (const day of days) {
       const fields = drafts[day.date];
       if (!fields) continue;
-      if (fields.mode === "custom" && !timeRange(day, fields)) {
+      updated = applyAnswer(updated, day, fields);
+      if (
+        fields.mode === "custom" &&
+        (fields.start || fields.end) &&
+        !timeRange(day, fields)
+      )
         incompleteDays.push(day.date);
-      } else {
-        updated = applyAnswer(updated, day, fields);
-      }
     }
     return updated !== ranges || incompleteDays.length
       ? { ranges: updated, incompleteDays }
@@ -233,12 +282,72 @@ export function AvailabilityInput({
   useEffect(() => {
     onPendingChange?.(pending);
   }, [onPendingChange, pending]);
+  const visibleRanges = pending?.ranges ?? ranges;
+
+  const details = visibleRanges.filter(
+    (r) => r.kind === "available" || isNonparticipatingDay(r),
+  );
+  async function removeRange(removed: AvailabilityRange) {
+    if (!onApply) return;
+    const start = activityTimestamp(removed.start_time);
+    const end = activityTimestamp(removed.end_time);
+    const consumed = new Set<string>();
+    let updated = ranges;
+    for (const day of days) {
+      const draft = drafts[day.date];
+      if (!draft || (!draft.previous?.length && !timeRange(day, draft)))
+        continue;
+      if (
+        start >= activityTimestamp(nextActivityDate(day.date) + "T00:00") ||
+        end <= activityTimestamp(day.date + "T00:00")
+      )
+        continue;
+      updated = applyAnswer(updated, day, draft);
+      consumed.add(day.date);
+    }
+    // An imported overnight block can extend past the displayed segment.
+    const kept = updated.flatMap((row) => {
+      const from = activityTimestamp(row.start_time);
+      const to = activityTimestamp(row.end_time);
+      if (row.kind !== removed.kind || end <= from || start >= to) return [row];
+      const parts: AvailabilityRange[] = [];
+      if (from < start) parts.push({ ...row, end_time: removed.start_time });
+      if (end < to) parts.push({ ...row, start_time: removed.end_time });
+      return parts;
+    });
+    if (
+      (await onApply(normalizeAvailabilityRanges(kept))) !== false &&
+      consumed.size
+    ) {
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const day of days) {
+          if (!consumed.has(day.date)) continue;
+          if (timeRange(day, next[day.date])) delete next[day.date];
+          else next[day.date] = { ...next[day.date], previous: [] };
+        }
+        return next;
+      });
+    }
+  }
 
   function change(changes: Partial<TimeFields>) {
     setDrafts((prev) => ({
       ...prev,
       [date]: { ...(prev[date] ?? fields), ...changes },
     }));
+  }
+  function switchOperation(kind: AvailabilityRange["kind"]) {
+    if (!day) return;
+    const { previous = [], ...operation } = fields;
+    // Retain the selected full day or completed addition while entering an exclusion.
+    change({
+      ...blankFields,
+      mode: "custom",
+      kind,
+      replaceDay: false,
+      previous: timeRange(day, fields) ? [...previous, operation] : previous,
+    });
   }
   function reset() {
     setDrafts((prev) => {
@@ -253,7 +362,7 @@ export function AvailabilityInput({
       <legend className={styles.srOnly}>日ごとの活動希望</legend>
       <AvailabilityTimeline
         days={days}
-        ranges={pending?.ranges ?? ranges}
+        ranges={visibleRanges}
         selectedDate={date}
         onSelect={(nextDate) =>
           setDate((active) => (active === nextDate ? "" : nextDate))
@@ -280,7 +389,7 @@ export function AvailabilityInput({
               {day.notes && <span>{day.notes}</span>}
             </p>
           )}
-          <DayScheduleBar day={day} ranges={pending?.ranges ?? ranges} />
+          <DayScheduleBar day={day} ranges={visibleRanges} />
           {onApply && (
             <>
               <fieldset className={styles.group}>
@@ -289,7 +398,7 @@ export function AvailabilityInput({
                   {(
                     [
                       ["full", "終日活動可能"],
-                      ["none", "終日不可"],
+                      ["none", "この日は参加しない"],
                       ["custom", "時間帯を指定"],
                     ] as const
                   ).map(
@@ -301,7 +410,12 @@ export function AvailabilityInput({
                             name={groupId + "-mode"}
                             checked={mode === value}
                             onChange={() =>
-                              change(fieldsForMode(day, value, fields))
+                              value === "custom"
+                                ? switchOperation("available")
+                                : change({
+                                    ...fieldsForMode(day, value, fields),
+                                    previous: [],
+                                  })
                             }
                           />
                           {label}
@@ -312,14 +426,12 @@ export function AvailabilityInput({
               </fieldset>
               {mode === "custom" && (
                 <fieldset className={styles.group}>
-                  <legend className={styles.srOnly}>
-                    指定する時間帯の活動区分
-                  </legend>
+                  <legend className={styles.srOnly}>時間帯の操作</legend>
                   <div className={styles.kinds}>
                     {(
                       [
-                        ["available", "活動可能"],
-                        ["unavailable", "活動不可"],
+                        ["available", "時間を追加"],
+                        ["unavailable", "時間を除く"],
                       ] as const
                     ).map(([value, label]) => (
                       <label key={value}>
@@ -327,7 +439,12 @@ export function AvailabilityInput({
                           type="radio"
                           name={groupId + "-kind"}
                           checked={kind === value}
-                          onChange={() => change({ kind: value })}
+                          disabled={
+                            value === "unavailable" &&
+                            !canExclude &&
+                            kind !== value
+                          }
+                          onChange={() => switchOperation(value)}
                         />
                         {label}
                       </label>
@@ -335,66 +452,71 @@ export function AvailabilityInput({
                   </div>
                 </fieldset>
               )}
-              <div className={styles.times}>
-                <div>
-                  <label htmlFor={groupId + "-start"}>開始</label>
-                  <select
-                    id={groupId + "-start"}
+              {mode !== "none" && (
+                <div className={styles.times}>
+                  <AvailabilityClock
+                    label="開始"
                     value={start}
-                    onChange={(e) => {
-                      const start = e.currentTarget.value;
+                    options={times.filter((time) => time < "24:00")}
+                    onChange={(next) => {
+                      // Keep the end while the start minute is still being selected.
+                      const keepEnd =
+                        next &&
+                        (!daytimeClock.test(next) ||
+                          times.some(
+                            (time) => time.startsWith(end) && time > next,
+                          ));
                       change({
                         mode: "custom",
                         kind,
-                        start,
-                        end: start && end > start ? end : "",
+                        start: next,
+                        end: keepEnd ? end : "",
                       });
                     }}
-                  >
-                    <option value="">選択してください</option>
-                    {times
-                      .filter((time) => time < "24:00")
-                      .map((time) => (
-                        <option key={time}>{time}</option>
-                      ))}
-                  </select>
-                </div>
-                <span aria-hidden="true">–</span>
-                <div>
-                  <label htmlFor={groupId + "-end"}>終了</label>
-                  <select
-                    id={groupId + "-end"}
+                  />
+                  <span aria-hidden="true">–</span>
+                  <AvailabilityClock
+                    label="終了"
                     value={end}
-                    disabled={!start}
-                    onChange={(e) =>
-                      change({
-                        mode: "custom",
-                        kind,
-                        start,
-                        end: e.currentTarget.value,
-                      })
+                    disabled={!completeStart}
+                    options={
+                      completeStart
+                        ? times.filter((time) => time > start)
+                        : times
                     }
-                  >
-                    <option value="">選択してください</option>
-                    {times
-                      .filter((time) => time > start)
-                      .map((time) => (
-                        <option key={time}>{time}</option>
-                      ))}
-                  </select>
+                    onChange={(next) =>
+                      change({ mode: "custom", kind, end: next })
+                    }
+                  />
                 </div>
-              </div>
-              {mode === "custom" && day.hours && !day.volunteerHours && (
+              )}
+              {mode === "full" && canExclude && (
                 <button
                   className={styles.useHours}
                   type="button"
-                  onClick={() => day.hours && change(day.hours)}
+                  onClick={() => switchOperation("unavailable")}
                 >
-                  開催時間を使う　{day.hours.start}–{day.hours.end}
+                  時間を除く
                 </button>
               )}
+              {mode === "custom" &&
+                kind === "available" &&
+                day.hours &&
+                !day.volunteerHours && (
+                  <button
+                    className={styles.useHours}
+                    type="button"
+                    onClick={() => day.hours && change(day.hours)}
+                  >
+                    開催時間を使う　{day.hours.start}–{day.hours.end}
+                  </button>
+                )}
               {mode === "custom" && duplicate && (
-                <p role="status">この時間帯は追加済みです。</p>
+                <p role="status">
+                  {kind === "unavailable"
+                    ? "選んだ時間は活動可能時間に含まれていません。"
+                    : "この時間帯は追加済みです。"}
+                </p>
               )}
               {(!onPendingChange || mode === "custom" || drafts[date]) && (
                 <div className={styles.actions}>
@@ -412,7 +534,7 @@ export function AvailabilityInput({
                       }}
                     >
                       {onPendingChange
-                        ? "同じ日に別の時間帯を追加"
+                        ? "続けて時間帯を入力"
                         : "この日の回答を保存"}
                     </button>
                   )}
@@ -430,6 +552,17 @@ export function AvailabilityInput({
             </>
           )}
         </div>
+      )}
+      {showRangeDetails && details.length > 0 && (
+        <details className={styles.rangeDetails}>
+          <summary>時間帯の明細（{details.length}件）</summary>
+          <AvailabilityList
+            days={days}
+            ranges={details}
+            disabled={disabled}
+            onRemove={onApply ? removeRange : undefined}
+          />
+        </details>
       )}
     </fieldset>
   );

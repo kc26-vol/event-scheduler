@@ -77,7 +77,10 @@ test("an admin can complete an isolated shift preview while real reception is cl
   const withTimes = await complete(preview, {
     complete: "availability",
     version: start.version,
-    availabilities: availability,
+    availabilities: [
+      { ...availability[0], start_time: "2030-03-01T13:00" },
+      { ...availability[0], end_time: "2030-03-01T13:20" },
+    ],
   });
   assert.deepEqual(withTimes.availabilities, availability);
   assert.equal(withTimes.completion.availability, true);

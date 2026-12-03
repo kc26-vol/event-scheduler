@@ -19,13 +19,14 @@ import {
   overlapsAllHands,
 } from "./assign";
 import {
+  availabilitySubmission,
   getPreferenceWindow,
   preferenceWindowGuard,
 } from "./shift-preferences";
 import { canRequestSession } from "./preference-days";
 import { activityTimestamp } from "./activity-timeline";
 import { participantRows } from "./visibility";
-import type { Session } from "./types";
+import type { AvailabilityRange, Session } from "./types";
 import { DEFAULT_SITE_TITLE } from "./site-title";
 export const columns = {
   rooms: "name capacity floor",
@@ -716,12 +717,32 @@ export async function resources(
       changes.push(
         db.prepare("DELETE FROM " + child + " WHERE staff_id=?").bind(target),
       );
+      if (key === "availabilities") {
+        const entered: AvailabilityRange[] = body[key].map((item: Row) => {
+          const row = fields(child, item);
+          durationRange(row);
+          const kind = row.kind ?? "available";
+          check(
+            kind === "available" || kind === "unavailable",
+            "活動時間の入力を確認してください",
+          );
+          return {
+            start_time: String(row.start_time),
+            end_time: String(row.end_time),
+            kind,
+          };
+        });
+        const existing =
+          data.staffs.find((s) => s.id === target)?.availabilities ?? [];
+        for (const range of availabilitySubmission(entered, existing))
+          changes.push(insert(db, child, { ...range, staff_id: target }));
+        continue;
+      }
       for (const item of body[key]) {
         const row =
           key === "skills"
             ? { skill: String(item.skill ?? item) }
             : fields(child, item);
-        if (key === "availabilities") durationRange(row);
         changes.push(insert(db, child, { ...row, staff_id: target }));
       }
     }

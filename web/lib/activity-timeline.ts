@@ -13,13 +13,158 @@ export function activityTimestamp(value: string) {
   );
 }
 
+const japanDay = (timestamp: number) =>
+  Math.floor((timestamp + 9 * 3_600_000) / dayLength);
+
+export function withinOneActivityDay(start: number, end: number) {
+  return start < end && japanDay(start) === japanDay(end - 1);
+}
+
+// Rows imported from older schedules can use offsets or include seconds. Keep
+// the original boundary strings and leave historical overnight rows intact.
+function mergeAvailabilityRanges(ranges: AvailabilityRange[]) {
+  if (ranges.length < 2) return ranges;
+  const ordered = ranges
+    .map((range) => ({
+      range,
+      start: activityTimestamp(range.start_time),
+      end: activityTimestamp(range.end_time),
+    }))
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged: typeof ordered = [];
+  const last = new Map<string, (typeof ordered)[number]>();
+  for (const item of ordered) {
+    if (withinOneActivityDay(item.start, item.end)) {
+      const key = japanDay(item.start) + "/" + item.range.kind;
+      const previous = last.get(key);
+      if (previous && item.start <= previous.end) {
+        if (item.end > previous.end) {
+          previous.end = item.end;
+          previous.range = { ...previous.range, end_time: item.range.end_time };
+        }
+        continue;
+      }
+      last.set(key, item);
+    }
+    merged.push(item);
+  }
+  return merged.length === ranges.length &&
+    merged.every((item, index) => item.range === ranges[index])
+    ? ranges
+    : merged.map(({ range }) => range);
+}
+
+function dayBoundary(day: number) {
+  return new Date(day * dayLength).toISOString().slice(0, 10) + "T00:00";
+}
+
+function calendarCoverage(range: AvailabilityRange): AvailabilityRange {
+  return {
+    start_time: dayBoundary(japanDay(activityTimestamp(range.start_time))),
+    end_time: dayBoundary(japanDay(activityTimestamp(range.end_time) - 1) + 1),
+    kind: "unavailable",
+  };
+}
+
+export function isNonparticipatingDay(range: AvailabilityRange) {
+  if (range.kind !== "unavailable") return false;
+  const start = activityTimestamp(range.start_time),
+    end = activityTimestamp(range.end_time);
+  return withinOneActivityDay(start, end) && end - start === dayLength;
+}
+
+// Each cut either trims an edge, splits the window, or removes it altogether.
+function subtractRanges(
+  sources: AvailabilityRange[],
+  cuts: AvailabilityRange[],
+) {
+  const ordered = cuts
+    .map((range) => ({
+      range,
+      start: activityTimestamp(range.start_time),
+      end: activityTimestamp(range.end_time),
+    }))
+    .sort((a, b) => a.start - b.start);
+  return sources.flatMap((source) => {
+    const result: AvailabilityRange[] = [];
+    let cursor = activityTimestamp(source.start_time),
+      start_time = source.start_time;
+    const stop = activityTimestamp(source.end_time);
+    for (const cut of ordered) {
+      if (cut.start >= stop) break;
+      if (cut.end <= cursor) continue;
+      if (cursor < cut.start)
+        result.push({ ...source, start_time, end_time: cut.range.start_time });
+      cursor = cut.end;
+      start_time = cut.range.end_time;
+      if (cursor >= stop) break;
+    }
+    if (cursor < stop)
+      result.push(
+        start_time === source.start_time ? source : { ...source, start_time },
+      );
+    return result;
+  });
+}
+
+export function normalizeAvailabilityRanges(ranges: AvailabilityRange[]) {
+  const ordered = mergeAvailabilityRanges(ranges);
+  const available = ordered.filter((r) => r.kind !== "unavailable");
+  const excluded = ordered.filter((r) => r.kind === "unavailable");
+  if (!available.length || !excluded.length) return ordered;
+  const effective = subtractRanges(available, excluded);
+  const coveredDays = mergeAvailabilityRanges(available.map(calendarCoverage));
+  const remainingDays = mergeAvailabilityRanges(
+    effective.map(calendarCoverage),
+  );
+  const noParticipation = subtractRanges(coveredDays, remainingDays);
+  // A historic exclusion on a day without stated availability gives no
+  // information about when the volunteer can work. Retain that constraint.
+  const legacy = subtractRanges(excluded, coveredDays);
+  const canonical = mergeAvailabilityRanges([
+    ...effective,
+    ...noParticipation,
+    ...legacy,
+  ]);
+  return canonical.length === ranges.length &&
+    canonical.every((r, i) => r === ranges[i])
+    ? ranges
+    : canonical;
+}
+
+export function excludeAvailabilityRange(
+  ranges: AvailabilityRange[],
+  date: string,
+  exclusion: AvailabilityRange,
+) {
+  const start = activityTimestamp(exclusion.start_time),
+    end = activityTimestamp(exclusion.end_time);
+  if (
+    !withinOneActivityDay(start, end) ||
+    japanDay(start) !== japanDay(activityTimestamp(date + "T00:00"))
+  )
+    return ranges;
+  const overlaps = ranges.some(
+    (r) =>
+      r.kind === "available" &&
+      activityTimestamp(r.start_time) < end &&
+      start < activityTimestamp(r.end_time),
+  );
+  return overlaps
+    ? normalizeAvailabilityRanges([
+        ...ranges,
+        { ...exclusion, kind: "unavailable" },
+      ])
+    : ranges;
+}
+
 export function rangesOnDay(date: string, ranges: AvailabilityRange[]) {
   const midnight = Date.parse(date + "T00:00:00+09:00");
   const result: Record<AvailabilityRange["kind"], Interval[]> = {
     available: [],
     unavailable: [],
   };
-  for (const range of ranges) {
+  for (const range of normalizeAvailabilityRanges(ranges)) {
     const start = Math.max(0, activityTimestamp(range.start_time) - midnight);
     const end = Math.min(
       dayLength,
@@ -30,8 +175,19 @@ export function rangesOnDay(date: string, ranges: AvailabilityRange[]) {
       result[range.kind ?? "available"].push({ start, end });
     }
   }
-  for (const intervals of Object.values(result))
+  for (const kind of ["available", "unavailable"] as const) {
+    const intervals = result[kind];
     intervals.sort((a, b) => a.start - b.start || a.end - b.end);
+    // Clip before merging so historical overnight ranges show once on either day.
+    const merged: Interval[] = [];
+    for (const interval of intervals) {
+      const last = merged.at(-1);
+      if (last && interval.start <= last.end)
+        last.end = Math.max(last.end, interval.end);
+      else merged.push(interval);
+    }
+    result[kind] = merged;
+  }
   return result;
 }
 

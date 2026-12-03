@@ -1,7 +1,7 @@
 "use client";
 import { StaffExclusions, AdminPreferenceEditor } from "./ShiftPreferences";
 import { activityDays } from "@/lib/activity-days";
-import { AvailabilityInput, AvailabilityList } from "./Availability";
+import { AvailabilityInput } from "./Availability";
 import { Dialog } from "./Dialog";
 import { useState, type ReactNode } from "react";
 
@@ -427,19 +427,8 @@ function StaffDetails({
         </button>
       )}
       <h3>活動時間（日本時間）</h3>
-      <AvailabilityList
-        days={days}
-        ranges={st.availabilities}
-        onRemove={(index) =>
-          task(() =>
-            api(
-              endpoint + "availabilities/" + st.availabilities[index].id,
-              "DELETE",
-            ),
-          )
-        }
-      />
       <AvailabilityInput
+        showRangeDetails
         days={days}
         ranges={st.availabilities}
         onApply={(availabilities) =>

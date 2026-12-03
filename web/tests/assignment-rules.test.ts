@@ -195,6 +195,56 @@ test("unavailable time excludes overlapping sessions without excluding adjacent 
   assert.equal(result.report.understaffed[0].session_id, 2);
 });
 
+test("a shift may span a merged window, but a break and an explicitly empty day stay unassignable", () => {
+  const data = schedule(
+    [session(1, "10:00", "12:00"), session(2, "12:00", "13:00")],
+    [staff(1), staff(2)],
+    {
+      staff_availabilities: [
+        {
+          staff_id: 1,
+          start_time: at("02:00"),
+          end_time: at("11:20"),
+          kind: "available",
+        },
+        {
+          staff_id: 1,
+          start_time: at("11:00"),
+          end_time: at("17:10"),
+          kind: "available",
+        },
+        {
+          staff_id: 1,
+          start_time: at("12:00"),
+          end_time: at("13:00"),
+          kind: "unavailable",
+        },
+        {
+          staff_id: 2,
+          start_time: at("09:00"),
+          end_time: at("17:00"),
+          kind: "available",
+        },
+        {
+          staff_id: 2,
+          start_time: at("09:00"),
+          end_time: at("17:00"),
+          kind: "unavailable",
+        },
+      ],
+    },
+  );
+  const result = plan(data, {}, options);
+  assert.deepEqual(
+    result.added.map(({ session_id, staff_id }) => [session_id, staff_id]),
+    [[1, 1]],
+  );
+  assert.deepEqual(
+    result.report.understaffed.map((s) => s.session_id),
+    [2],
+  );
+});
+
 test("a shift ending exactly at the daily cap still fits after partial-hour shifts", () => {
   const data = schedule(
     [

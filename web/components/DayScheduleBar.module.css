@@ -1,10 +1,5 @@
 .figure {
   --window: #c6ced7;
-  --unavailable: repeating-linear-gradient(
-    135deg,
-    var(--muted) 0 2px,
-    var(--surface) 2px 5px
-  );
   min-width: 0;
   container: day-bar / inline-size;
   margin: 0;
@@ -72,26 +67,9 @@
 .windowKey {
   background: var(--window);
 }
-.lanes {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  overflow: hidden;
-  border-radius: inherit;
-}
-.lane {
-  position: relative;
-  flex: 1;
-}
-.answer[data-kind="available"],
-.key i[data-kind="available"] {
+.answer,
+.answerKey {
   background: var(--primary);
-}
-.answer[data-kind="unavailable"],
-.key i[data-kind="unavailable"] {
-  background: var(--unavailable);
 }
 .edge {
   position: absolute;

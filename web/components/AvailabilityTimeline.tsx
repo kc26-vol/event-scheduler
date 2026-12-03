@@ -10,11 +10,6 @@ import {
 import type { AvailabilityRange } from "@/lib/types";
 import styles from "./AvailabilityTimeline.module.css";
 
-const kinds = [
-  ["available", "活動可能"],
-  ["unavailable", "活動不可"],
-] as const;
-
 export function AvailabilityTimeline({
   days,
   ranges,
@@ -43,23 +38,14 @@ export function AvailabilityTimeline({
       <ul className={styles.days}>
         {days.map((day) => {
           const byKind = rangesOnDay(day.date, ranges);
-          const fullShift = dayAnswer(day, byKind) === "full";
+          const answer = dayAnswer(day, byKind);
           const hours = day.volunteerHours;
-          const groups = kinds.filter(([kind]) => byKind[kind].length);
-          const notes = groups.map(([kind, label]) => {
-            const times = byKind[kind].map(intervalLabel);
-            const shortLabel = kind === "available" ? "可" : "不可";
-            const format = (name: string) =>
-              times.includes("終日")
-                ? "終日" + name
-                : name + " " + times.join("、");
-            return {
-              kind,
-              text: fullShift ? "終日活動可能" : format(label),
-              short: fullShift ? "終日活動可能" : format(shortLabel),
-            };
-          });
-          const empty = registered ? "時間帯の指定なし" : "未入力";
+          const times = byKind.available.map(intervalLabel).join("、");
+          let summary = registered ? "指定なし" : "未入力";
+          if (answer === "none") summary = "参加なし";
+          else if (answer === "full") summary = "終日活動可能";
+          else if (times) summary = "活動可能 " + times;
+          else if (byKind.unavailable.length) summary = "活動可能時間を要確認";
           const date = eventDayLabel(day.date);
           const selected = selectedDate === day.date;
           const content = (
@@ -70,17 +56,12 @@ export function AvailabilityTimeline({
               </span>
               <span className={styles.value}>
                 <span className={styles.track} aria-hidden="true">
-                  {groups.map(([kind]) => (
-                    <span className={styles.lane} key={kind}>
-                      {byKind[kind].map((interval, index) => (
-                        <span
-                          key={index}
-                          className={styles.segment}
-                          data-kind={kind}
-                          style={intervalStyle(interval)}
-                        />
-                      ))}
-                    </span>
+                  {byKind.available.map((interval, index) => (
+                    <span
+                      key={index}
+                      className={styles.segment}
+                      style={intervalStyle(interval)}
+                    />
                   ))}
                 </span>
                 <span className={styles.notes}>
@@ -89,16 +70,10 @@ export function AvailabilityTimeline({
                       活動 {hours.start}–{hours.end}
                     </span>
                   )}
-                  {notes.length ? (
-                    notes.map(({ kind, text, short }) => (
-                      <span className={styles.note} title={text} key={kind}>
-                        <i aria-hidden="true" data-kind={kind} />
-                        {short}
-                      </span>
-                    ))
-                  ) : (
-                    <span>{registered ? "指定なし" : "未入力"}</span>
-                  )}
+                  <span className={styles.note}>
+                    {times && <i aria-hidden="true" />}
+                    {summary}
+                  </span>
                 </span>
               </span>
             </>
@@ -119,7 +94,7 @@ export function AvailabilityTimeline({
                     (hours
                       ? hours.start + "集合 " + hours.end + "解散予定 "
                       : "") +
-                    (notes.map((n) => n.text).join("、") || empty)
+                    summary
                   }
                   onClick={() => onSelect(day.date)}
                 >

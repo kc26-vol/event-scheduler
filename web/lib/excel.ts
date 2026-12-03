@@ -1,4 +1,9 @@
 import ExcelJS from "exceljs";
+import {
+  activityTimestamp,
+  isNonparticipatingDay,
+  normalizeAvailabilityRanges,
+} from "./activity-timeline";
 import { binary } from "./backup";
 import type { Bindings, Schedule } from "./db";
 
@@ -70,9 +75,19 @@ export async function excel(env: Bindings, data: Schedule) {
     "経験回数",
     "英語",
     "最大稼働時間",
-    "活動可能・活動不可時間",
+    "希望活動時間（日本時間）",
     "担当数",
   ]);
+  const jstClock = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    dateStyle: "short",
+    timeStyle: "short",
+    hourCycle: "h23",
+  });
+  const jstDate = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    dateStyle: "short",
+  });
   for (const s of data.staffs) {
     const row = staff.addRow([
       "",
@@ -83,11 +98,22 @@ export async function excel(env: Bindings, data: Schedule) {
       s.experience_count,
       s.english_ok ? "可" : "",
       s.max_hours,
-      s.availabilities
-        .map(
-          (a) =>
-            `${a.kind === "unavailable" ? "活動不可" : "活動可能"} ${a.start_time} – ${a.end_time}`,
-        )
+      normalizeAvailabilityRanges(s.availabilities)
+        .map((range) => {
+          const start = activityTimestamp(range.start_time);
+          const end = activityTimestamp(range.end_time);
+          if (isNonparticipatingDay(range))
+            return jstDate.format(start) + " 参加なし";
+          const label = range.kind === "unavailable" ? "既存の除外時間 " : "";
+          return (
+            label +
+            (Number.isFinite(start)
+              ? jstClock.format(start)
+              : range.start_time) +
+            " – " +
+            (Number.isFinite(end) ? jstClock.format(end) : range.end_time)
+          );
+        })
         .join("\n"),
       data.assignments.filter((a) => a.staff_id === s.id).length,
     ]);
