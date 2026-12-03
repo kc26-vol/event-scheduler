@@ -90,6 +90,7 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       auth,
     );
     assert.equal(result.config.account_id, account);
+    assert.equal(result.config.observability.redact_query_string, true);
     assert.equal(result.config.d1_databases[0].database_id, uuid);
     assert.equal(result.config.r2_buckets[0].bucket_name, name + "-storage");
     assert.equal(
