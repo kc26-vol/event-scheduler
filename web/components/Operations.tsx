@@ -66,8 +66,9 @@ export default function Operations(props: Props) {
       const v = form(e);
       act(() => fn(v));
     };
-  const day = date || dates[0] || "",
-    session = data.sessions.find((s) => s.id === selected);
+  const day = date || dates[0] || "";
+  const daySessions = data.sessions.filter((s) => s.start_time.startsWith(day));
+  const session = daySessions.find((s) => s.id === selected);
   return (
     <section className="operations">
       {failure && <p role="alert">{failure}</p>}
@@ -77,9 +78,7 @@ export default function Operations(props: Props) {
           <p>全員参加の時間には個別シフトを配置できません。</p>
           <form
             onSubmit={onForm(async (b) => {
-              const ids = data.sessions
-                .filter((s) => s.start_time.startsWith(day))
-                .map((s) => s.id);
+              const ids = daySessions.map((s) => s.id);
               if (!ids.length) throw Error("セッションがありません");
               const r = await api<ReturnType<typeof plan>["report"]>(
                 "/api/assignments/auto-assign",
@@ -106,7 +105,10 @@ export default function Operations(props: Props) {
               <select
                 required
                 value={day}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  setSelected(0);
+                }}
               >
                 {dates.map((d) => (
                   <option key={d}>{d}</option>
@@ -144,17 +146,15 @@ export default function Operations(props: Props) {
           <label>
             セッション
             <select
-              value={selected || ""}
+              value={session?.id ?? ""}
               onChange={(e) => setSelected(Number(e.target.value))}
             >
               <option value="">選択してください</option>
-              {data.sessions
-                .filter((s) => s.start_time.startsWith(day))
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {shortTime(s.start_time)} {s.title}
-                  </option>
-                ))}
+              {daySessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {shortTime(s.start_time)} {s.title}
+                </option>
+              ))}
             </select>
           </label>
           {session && (
@@ -183,7 +183,7 @@ export default function Operations(props: Props) {
                 onSubmit={onForm((b) =>
                   api("/api/assignments", "POST", {
                     staff_id: Number(b.staff_id),
-                    session_id: selected,
+                    session_id: session.id,
                   }),
                 )}
               >
