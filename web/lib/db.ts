@@ -8,6 +8,7 @@ import type {
   VenueMap,
   LTTalk,
 } from "./types";
+import { eventDateTime } from "./event-time";
 import { sharedMemberLinks } from "./member-social";
 
 export type SchedulerMail = { from: string; subject: string; text: string } & (
@@ -90,7 +91,25 @@ export async function snapshot(db: D1Database) {
 export function settings(rows: Row[]): Record<string, string> {
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
 }
-export function view(rows: Rows) {
+export function eventTalkTimes(talk: Row): Row {
+  return {
+    ...talk,
+    start_time:
+      typeof talk.start_time === "string"
+        ? eventDateTime(talk.start_time)
+        : talk.start_time,
+    end_time:
+      typeof talk.end_time === "string"
+        ? eventDateTime(talk.end_time)
+        : talk.end_time,
+  };
+}
+export function view(rows: Rows, times: "event" | "stored" = "event") {
+  // Snapshots and ZIP archives retain their existing timestamp representation.
+  const sessionTime = (value: string) =>
+    times === "event" ? eventDateTime(value) : value.replace(" ", "T");
+  const startKey = (s: Session) =>
+    times === "stored" ? s.start_time : s.start_time.replace(/\+09:00$/, "");
   const rooms = rows.rooms as unknown as Room[];
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
   const sessions: Session[] = rows.sessions
@@ -98,19 +117,20 @@ export function view(rows: Rows) {
       ({ speakers_json, ...r }) =>
         ({
           ...r,
-          start_time: String(r.start_time).replace(" ", "T"),
-          end_time: String(r.end_time).replace(" ", "T"),
+          start_time: sessionTime(String(r.start_time)),
+          end_time: sessionTime(String(r.end_time)),
           room: roomMap.get(Number(r.room_id)) ?? null,
           english_required: !!r.english_required,
           speakers: JSON.parse(String(speakers_json ?? "[]")),
           lt_talks: rows.lt_talks
             .filter((t) => t.session_id === r.id)
+            .map((t) => (times === "stored" ? t : eventTalkTimes(t)))
             .sort(
               (a, b) => Number(a.order) - Number(b.order),
             ) as unknown as LTTalk[],
         }) as Session,
     )
-    .sort((a, b) => a.start_time.localeCompare(b.start_time));
+    .sort((a, b) => startKey(a).localeCompare(startKey(b)));
   const bySession = new Map(sessions.map((s) => [s.id, s]));
   const slackTeam = settings(rows.app_settings).slack_team_id;
   const staffs: Staff[] = rows.staffs.map(

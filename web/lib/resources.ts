@@ -1,5 +1,6 @@
 import {
   check,
+  eventTalkTimes,
   HttpError,
   insert,
   write,
@@ -44,7 +45,7 @@ export const columns = {
   staff_preferred_sessions: "session_id priority",
   staff_blocked_sessions: "staff_id session_id",
   staff_availabilities: "start_time end_time kind",
-  staff_preference_completions: "staff_id task",
+  staff_preference_completions: "staff_id task jst_day",
   assignments: "session_id staff_id role",
   app_settings: "key value",
 } as const;
@@ -84,6 +85,7 @@ export function fields(table: Table, body: Record<string, unknown>): Row {
         "session_id",
         "staff_id",
         "priority",
+        "jst_day",
       ].includes(key)
     ) {
       check(
@@ -323,8 +325,8 @@ export async function resources(
     method === "POST"
   ) {
     const times = data.sessions.flatMap((s) => [
-      Date.parse(s.start_time),
-      Date.parse(s.end_time),
+      activityTimestamp(s.start_time),
+      activityTimestamp(s.end_time),
     ]);
     const peak = (rest: number) =>
       Math.max(
@@ -333,8 +335,8 @@ export async function resources(
           data.sessions.reduce(
             (n, s) =>
               n +
-              (Date.parse(s.start_time) <= t &&
-              Date.parse(s.end_time) + rest > t
+              (activityTimestamp(s.start_time) <= t &&
+              activityTimestamp(s.end_time) + rest > t
                 ? Math.max(0, s.required_staff)
                 : 0),
             0,
@@ -498,8 +500,8 @@ export async function resources(
         await db
           .prepare('SELECT * FROM lt_talks WHERE session_id=? ORDER BY "order"')
           .bind(id)
-          .all()
-      ).results,
+          .all<Row>()
+      ).results.map(eventTalkTimes),
     );
   }
   if (
