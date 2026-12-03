@@ -30,37 +30,55 @@ export const workspaceLinks = [
   ["/help", "ヘルプ", "help"],
 ] as const satisfies readonly (readonly [string, string, WorkspaceSymbol])[];
 
+export function monitorWorkspaceConnection(
+  setOnline: (connected: boolean) => void,
+  refresh?: () => void,
+) {
+  let probe: AbortController | undefined;
+  function cancelProbe() {
+    probe?.abort();
+    probe = undefined;
+  }
+  function disconnect() {
+    cancelProbe();
+    setOnline(false);
+  }
+  async function checkConnection() {
+    if (!navigator.onLine) return disconnect();
+    if (probe) return;
+    const current = new AbortController();
+    probe = current;
+    let reachable = false;
+    try {
+      reachable = (
+        await fetch("/api/health", {
+          cache: "no-store",
+          signal: current.signal,
+        })
+      ).ok;
+    } catch {}
+    if (probe !== current) return;
+    probe = undefined;
+    const connected = navigator.onLine && reachable;
+    setOnline(connected);
+    if (connected) refresh?.();
+  }
+
+  setOnline(navigator.onLine);
+  const interval = window.setInterval(checkConnection, 30000);
+  window.addEventListener("online", checkConnection);
+  window.addEventListener("offline", disconnect);
+  return () => {
+    cancelProbe();
+    window.clearInterval(interval);
+    window.removeEventListener("online", checkConnection);
+    window.removeEventListener("offline", disconnect);
+  };
+}
+
 export function useWorkspaceConnection(refresh?: () => void) {
   const [online, setOnline] = useState(true);
-  useEffect(() => {
-    let running = true;
-    const sync = async () => {
-      let connected = false;
-      if (navigator.onLine) {
-        try {
-          connected = (
-            await fetch("/api/health", {
-              cache: "no-store",
-              signal: AbortSignal.timeout(5000),
-            })
-          ).ok;
-        } catch {}
-      }
-      if (!running) return;
-      setOnline(connected);
-      if (connected) refresh?.();
-    };
-    const interval = window.setInterval(sync, 30000);
-    setOnline(navigator.onLine);
-    window.addEventListener("online", sync);
-    window.addEventListener("offline", sync);
-    return () => {
-      running = false;
-      window.clearInterval(interval);
-      window.removeEventListener("online", sync);
-      window.removeEventListener("offline", sync);
-    };
-  }, [refresh]);
+  useEffect(() => monitorWorkspaceConnection(setOnline, refresh), [refresh]);
   return online;
 }
 
