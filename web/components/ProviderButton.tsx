@@ -55,6 +55,21 @@ export default function ProviderButton({
   onBusyChange,
   onError,
 }: Props) {
+  function redirect(destination: string, replace = false) {
+    if (intent === "link") {
+      window.addEventListener(
+        "beforeunload",
+        (event) => {
+          // A volunteer who stays with an unsaved profile can try linking again.
+          if (event.defaultPrevented) onBusyChange(false);
+        },
+        { once: true },
+      );
+    }
+    if (replace) location.replace(destination);
+    else location.assign(destination);
+  }
+
   async function authenticate() {
     onError("");
     onBusyChange(true);
@@ -64,11 +79,11 @@ export default function ProviderButton({
           provider + "-start",
           { intent, accountId },
         );
-        location.assign(url);
+        redirect(url);
       } else if (firebase) {
         const token = await googleToken(firebase);
         await accountRequest("google", { token, intent, accountId });
-        location.replace(intent === "link" ? "/profile" : "/");
+        redirect(intent === "link" ? "/profile" : "/", true);
       }
     } catch (error) {
       onBusyChange(false);
