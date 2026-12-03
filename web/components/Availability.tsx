@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useState } from "react";
 import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import {
   activityTimestamp,
@@ -296,7 +296,8 @@ export function AvailabilityInput({
       ? { ranges: updated, incompleteDays }
       : null;
   }, [drafts, ranges, days]);
-  useEffect(() => {
+  // Keep the submit button in sync with the clock fields before the browser paints.
+  useLayoutEffect(() => {
     onPendingChange?.(pending);
   }, [onPendingChange, pending]);
   const visibleRanges = pending?.ranges ?? ranges;
