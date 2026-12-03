@@ -1,17 +1,12 @@
 import type { AvailabilityRange } from "./types";
 import type { ActivityDay } from "./activity-days";
+import { activityTimestamp } from "./event-time";
+
+export { activityTimestamp } from "./event-time";
 
 const dayLength = 24 * 60 * 60 * 1000;
 
 type Interval = { start: number; end: number };
-
-// Form values and older SQLite datetimes without an offset use Japan local time.
-export function activityTimestamp(value: string) {
-  const iso = value.trim().replace(" ", "T");
-  return Date.parse(
-    /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : iso + "+09:00",
-  );
-}
 
 const japanDay = (timestamp: number) =>
   Math.floor((timestamp + 9 * 3_600_000) / dayLength);

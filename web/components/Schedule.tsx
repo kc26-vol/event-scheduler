@@ -1,3 +1,4 @@
+import { activityTimestamp } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
 import {
   useEffect,
@@ -34,8 +35,10 @@ export function Handoff({
       .map((s) => ({
         s,
         gap: before
-          ? Date.parse(session.start_time) - Date.parse(s.end_time)
-          : Date.parse(s.start_time) - Date.parse(session.end_time),
+          ? activityTimestamp(session.start_time) -
+            activityTimestamp(s.end_time)
+          : activityTimestamp(s.start_time) -
+            activityTimestamp(session.end_time),
       }))
       .filter(({ gap }) => gap >= 0 && gap <= 600000);
     const min = Math.min(...gaps.map(({ gap }) => gap));

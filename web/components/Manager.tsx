@@ -164,6 +164,13 @@ export default function Manager({
       const body: Editor = {};
       for (const [k, , t] of forms[resource]) {
         const v = form.get(k);
+        // Leaving the displayed minute untouched also preserves any original seconds and offset.
+        if (
+          t === "datetime-local" &&
+          edit.id &&
+          v === String(edit[k]).slice(0, 16)
+        )
+          continue;
         if (t === "file") {
           if (v instanceof File && v.size && k !== "photo") body[k] = v;
           continue;
