@@ -170,7 +170,7 @@ export async function publishing(
     return json(items.results.map((r) => ({ ...r, active: r.id === active })));
   }
   if (req.method === "POST" && route === "publish") {
-    const d = view(rows),
+    const d = view(rows, "stored"),
       id = crypto.randomUUID(),
       published_at = new Date().toISOString(),
       objectKey = "public_snapshots/" + id + ".json";

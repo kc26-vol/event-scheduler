@@ -33,7 +33,7 @@ export function binary(data: Uint8Array, type: string, name: string) {
   });
 }
 export async function backup(env: Bindings, rows: Rows) {
-  const d = view(rows);
+  const d = view(rows, "stored");
   const originalStaff = new Map(rows.staffs.map((row) => [row.id, row]));
   const data = {
     version: 5,

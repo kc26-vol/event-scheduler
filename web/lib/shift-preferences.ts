@@ -1,3 +1,5 @@
+import { eventDaySql } from "./event-time";
+import { completionDayPairs, savedCompletion } from "./preference-completion";
 import { cookie, digest, type Account } from "./accounts";
 import {
   activityTimestamp,
@@ -96,10 +98,13 @@ export function preferenceWindowGuard(db: D1Database, admin = false) {
 const liveLogin = `FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
   WHERE s.token_hash=? AND s.expires_at>unixepoch()
   AND a.active=1 AND a.id=?`;
-const choices = `SELECT json_group_array(json_array(p.id,p.session_id,p.priority,substr(s.start_time,1,10)) ORDER BY p.id)
+const choices = `SELECT json_group_array(json_array(p.id,p.session_id,p.priority,${eventDaySql("s.start_time")}) ORDER BY p.id)
   FROM staff_preferred_sessions p JOIN sessions s ON s.id=p.session_id WHERE p.staff_id=?`;
-const completedTasks = `SELECT json_group_array(task ORDER BY task)
-  FROM staff_preference_completions WHERE staff_id=?`;
+const completedTasks = `SELECT json_object(
+    'entries', json_group_array(json_array(task,jst_day) ORDER BY task),
+    'pairs', json(CASE WHEN count(*) FILTER (WHERE task<>'availability' AND jst_day=0)>0
+      THEN (${completionDayPairs("SELECT session_id FROM staff_preferred_sessions WHERE staff_id=c.staff_id")}) ELSE '[]' END))
+  FROM staff_preference_completions c WHERE c.staff_id=?`;
 const timeRanges = `SELECT json_group_array(json_array(id,start_time,end_time,kind) ORDER BY id)
   FROM staff_availabilities WHERE staff_id=?`;
 const conflict =
@@ -395,7 +400,7 @@ export async function preferenceRoute(
     end_time,
     kind,
   }));
-  const completed = JSON.parse(tasks) as string[];
+  const { legacy, completion } = savedCompletion(tasks);
   const version = digest(
     JSON.stringify([account.id, staffId, selections, ranges, tasks]),
   );
@@ -408,10 +413,7 @@ export async function preferenceRoute(
         closesAt: window.showPeriod ? window.closesAt : null,
         staffId,
         version,
-        completion: {
-          availability: completed.includes("availability"),
-          sessionDays: completed.filter((task) => task !== "availability"),
-        },
+        completion,
         sessionIds: [...saved.keys()],
         preferences: [...saved].map(([session_id, priority]) => ({
           session_id,
@@ -460,14 +462,35 @@ export async function preferenceRoute(
     changes.push(
       ...availabilityChanges(db, staffId, input.availabilities, availabilities),
     );
-  if (complete !== undefined)
+  if (complete !== undefined) {
+    if (complete !== "availability" && legacy.length) {
+      // Preserve a historic completion even if its old key is the date the user just edited.
+      const movedDays = JSON.stringify(legacy);
+      changes.push(
+        db
+          .prepare(
+            `DELETE FROM staff_preference_completions WHERE staff_id=? AND jst_day=0
+          AND task IN (SELECT value->>0 FROM json_each(?))`,
+          )
+          .bind(staffId, movedDays),
+        db
+          .prepare(
+            `INSERT INTO staff_preference_completions(staff_id,task,jst_day)
+          SELECT ?,value->>1,1 FROM json_each(?) WHERE true
+          ON CONFLICT(staff_id,task) DO UPDATE SET jst_day=1`,
+          )
+          .bind(staffId, movedDays),
+      );
+    }
     changes.push(
       db
         .prepare(
-          "INSERT INTO staff_preference_completions(staff_id,task) VALUES(?,?) ON CONFLICT DO NOTHING",
+          `INSERT INTO staff_preference_completions(staff_id,task,jst_day) VALUES(?,?,?)
+        ON CONFLICT(staff_id,task) DO UPDATE SET jst_day=excluded.jst_day`,
         )
-        .bind(staffId, complete),
+        .bind(staffId, complete, complete === "availability" ? 0 : 1),
     );
+  }
   await guardedBatch(db, [...changes, preferenceWindowGuard(db)]);
   return new Response(null, { status: 204 });
 }
@@ -490,7 +513,7 @@ async function sessionChanges(
   );
   const duplicateDailyRank = `
     WITH picks AS (
-      SELECT s.id, substr(s.start_time,1,10) AS day,
+      SELECT s.id, ${eventDaySql("s.start_time")} AS day,
         p.value->>'priority' AS rank, p.value->>'unchanged' AS unchanged
       FROM json_each(?) p JOIN sessions s ON s.id=p.value->>'session_id'
     )
@@ -498,11 +521,11 @@ async function sessionChanges(
     WHERE NOT (a.unchanged AND b.unchanged)`;
   const enforceDailyRanks = input.preferences !== undefined;
   const invalidSelection = `SELECT 1 FROM json_each(?) pick WHERE NOT EXISTS (
-    SELECT 1 FROM sessions s WHERE s.id=pick.value AND (? IS NULL OR substr(s.start_time,1,10)=?)
+    SELECT 1 FROM sessions s WHERE s.id=pick.value AND (? IS NULL OR ${eventDaySql("s.start_time")}=?)
       AND (s.required_staff>=0 OR EXISTS (SELECT 1 FROM staff_preferred_sessions p
         WHERE p.staff_id=? AND p.session_id=s.id)))`;
   const invalidDay = `SELECT 1 WHERE ? IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM sessions s WHERE substr(s.start_time,1,10)=?
+    SELECT 1 FROM sessions s WHERE ${eventDaySql("s.start_time")}=?
       AND (s.required_staff>=0 OR EXISTS (SELECT 1 FROM staff_preferred_sessions p
         WHERE p.staff_id=? AND p.session_id=s.id)))`;
   if (day !== null) {
@@ -545,7 +568,7 @@ async function sessionChanges(
     db
       .prepare(
         `DELETE FROM staff_preferred_sessions WHERE staff_id=?
-        AND (? IS NULL OR session_id IN (SELECT id FROM sessions WHERE substr(start_time,1,10)=?))
+        AND (? IS NULL OR session_id IN (SELECT id FROM sessions WHERE ${eventDaySql("start_time")}=?))
         AND session_id NOT IN (SELECT value FROM json_each(?))`,
       )
       .bind(staffId, day, day, selected),
