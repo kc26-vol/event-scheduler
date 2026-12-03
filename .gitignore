@@ -44,3 +44,6 @@ tfplan
 *.d1.sql
 !web/app/uploads/
 web/wrangler.deploy.json
+
+# Local Firebase CLI diagnostics can include authentication and account details.
+firebase-debug*.log
