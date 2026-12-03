@@ -1,0 +1,136 @@
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixture";
+
+async function enlargeText(page: Page) {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+  await expect(page.locator("html")).toHaveCSS("font-size", "32px");
+}
+
+// An overflowing dialog can scroll a select into view automatically. Measure
+// the editor itself and the width of the selected text in each clock.
+async function expectClockEditorToFit(editor: Locator) {
+  await expect(editor.getByRole("combobox")).toHaveCount(4);
+  const overflow = await editor.evaluate(async (field) => {
+    await document.fonts.ready;
+    const dialog = field.closest("dialog");
+    const frame = dialog?.getBoundingClientRect();
+    const width = document.documentElement.clientWidth;
+    const rect = field.getBoundingClientRect();
+    const canvas = document.createElement("canvas").getContext("2d")!;
+    const croppedLabels = [...field.querySelectorAll<Element>("select")].map(
+      (select) => {
+        const style = getComputedStyle(select);
+        canvas.font =
+          style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+        const available =
+          select.clientWidth -
+          parseFloat(style.paddingLeft) -
+          parseFloat(style.paddingRight);
+        return (
+          canvas.measureText(
+            select.querySelector("option:checked")!.textContent!,
+          ).width - available
+        );
+      },
+    );
+    return Math.max(
+      field.scrollWidth - field.clientWidth,
+      dialog ? dialog.scrollWidth - dialog.clientWidth : 0,
+      Math.max(0, frame?.left ?? 0) - rect.left,
+      rect.right - Math.min(width, frame?.right ?? width),
+      ...croppedLabels,
+    );
+  });
+  expect(
+    overflow,
+    "Availability controls and selected clock labels fit the editor",
+  ).toBeLessThanOrEqual(1);
+}
+
+test(
+  "iPhone volunteers can open their TODO and keep an unfinished time when switching days",
+  { tag: "@webkit" },
+  async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: "シフト希望を登録する" }).tap();
+    const days = page.getByRole("region", { name: "日付別の希望時間帯" });
+    await expect(days).toBeVisible();
+    await enlargeText(page);
+    await expect(days.getByRole("button")).toHaveCount(4);
+    await days.getByRole("button", { name: /12月7日/ }).tap();
+    await page.getByRole("radio", { name: "終日活動可能" }).check();
+    const startHour = page.getByRole("combobox", {
+      name: "開始の時",
+      exact: true,
+    });
+    const startMinute = page.getByRole("combobox", {
+      name: "開始の分",
+      exact: true,
+    });
+    await expect(startHour).toHaveValue("08");
+    await expect(page.getByRole("combobox", { name: "終了の時" })).toHaveValue(
+      "18",
+    );
+    await page.getByRole("button", { name: "この日の入力を取り消す" }).tap();
+    await page.getByRole("radio", { name: "時間帯を指定" }).check();
+    await startHour.selectOption("11");
+    await expect(startMinute).toHaveValue("");
+    await expect(
+      page.getByRole("button", { name: "希望時間帯を登録" }),
+    ).toBeDisabled();
+    await days.getByRole("button", { name: /12月8日/ }).tap();
+    await days.getByRole("button", { name: /12月7日/ }).tap();
+    await expect(startHour).toHaveValue("11");
+    await expect(startMinute).toHaveValue("");
+    await startMinute.selectOption("20");
+    await page.getByRole("combobox", { name: "終了の時" }).selectOption("12");
+    await page.getByRole("combobox", { name: "終了の分" }).selectOption("00");
+    await expect(
+      days.getByRole("button", { name: /12月7日.*11:20–12:00/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "希望時間帯を登録" }),
+    ).toBeEnabled();
+    await expectClockEditorToFit(
+      page.getByRole("group", { name: "日ごとの活動希望" }),
+    );
+  },
+);
+
+test.describe("administrator viewing a volunteer on a small phone", () => {
+  test.use({ storageState: ".e2e/admin.json" });
+
+  test(
+    "large text fits the staff availability dialog and keeps each day's input",
+    { tag: "@webkit" },
+    async ({ page }) => {
+      await page.goto("/staffs");
+      await enlargeText(page);
+      const name = "検証 花子";
+      await page
+        .getByRole("article")
+        .filter({ hasText: name })
+        .getByRole("button", { name: "希望・活動時間・配置制限" })
+        .tap();
+      const dialog = page.getByRole("dialog", { name });
+      const editor = dialog.getByRole("group", { name: "日ごとの活動希望" });
+      const days = editor.getByRole("region", { name: "日付別の希望時間帯" });
+      await expect(days.getByRole("button")).toHaveCount(4);
+      const first = days.getByRole("button", { name: /12月7日/ });
+      const last = days.getByRole("button", { name: /12月9日/ });
+      await first.tap();
+      await editor.getByRole("radio", { name: "時間帯を指定" }).check();
+      const hour = editor.getByRole("combobox", { name: "開始の時" });
+      const minute = editor.getByRole("combobox", { name: "開始の分" });
+      await hour.selectOption("09");
+      await minute.selectOption("20");
+      await expectClockEditorToFit(editor);
+      await last.tap();
+      await expect(last).toHaveAttribute("aria-pressed", "true");
+      await first.tap();
+      await expect(hour).toHaveValue("09");
+      await expect(minute).toHaveValue("20");
+    },
+  );
+});

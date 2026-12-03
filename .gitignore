@@ -48,3 +48,9 @@ web/wrangler.deploy.json
 
 # Local Firebase CLI diagnostics can include authentication and account details.
 firebase-debug*.log
+
+# Playwright browser sessions and generated diagnostics
+/web/.e2e/
+/web/test-results/
+/web/playwright-report/
+/web/blob-report/
