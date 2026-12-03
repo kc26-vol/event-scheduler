@@ -35,7 +35,9 @@ export function monitorWorkspaceConnection(
   refresh?: () => void,
 ) {
   let probe: AbortController | undefined;
+  let deadline: number | undefined;
   function cancelProbe() {
+    window.clearTimeout(deadline);
     probe?.abort();
     probe = undefined;
   }
@@ -48,6 +50,7 @@ export function monitorWorkspaceConnection(
     if (probe) return;
     const current = new AbortController();
     probe = current;
+    deadline = window.setTimeout(disconnect, 60000);
     let reachable = false;
     try {
       reachable = (
@@ -58,6 +61,7 @@ export function monitorWorkspaceConnection(
       ).ok;
     } catch {}
     if (probe !== current) return;
+    window.clearTimeout(deadline);
     probe = undefined;
     const connected = navigator.onLine && reachable;
     setOnline(connected);

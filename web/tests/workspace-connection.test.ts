@@ -7,6 +7,8 @@ test("slow health checks keep the current state and cannot override a later offl
   const browser = Object.assign(new EventTarget(), {
     setInterval,
     clearInterval,
+    setTimeout,
+    clearTimeout,
   });
   Object.defineProperty(globalThis, "window", {
     configurable: true,
@@ -16,12 +18,6 @@ test("slow health checks keep the current state and cannot override a later offl
   Object.defineProperty(navigator, "onLine", {
     configurable: true,
     get: () => browserOnline,
-  });
-  // Drive browser timeout signals with the same clock as the periodic health check.
-  t.mock.method(AbortSignal, "timeout", (delay: number) => {
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), delay);
-    return controller.signal;
   });
   const probes: { signal: AbortSignal; finish: (ok: boolean) => void }[] = [];
   t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
@@ -50,6 +46,7 @@ test("slow health checks keep the current state and cannot override a later offl
 
   t.mock.timers.tick(30000);
   t.mock.timers.tick(30000);
+  t.mock.timers.tick(1000);
   assert.equal(probes.length, 1);
   assert.equal(probes[0].signal.aborted, false);
   assert.deepEqual(observed, [true]);
@@ -75,12 +72,25 @@ test("slow health checks keep the current state and cannot override a later offl
   assert.equal(refreshes, 2);
 
   t.mock.timers.tick(30000);
+  t.mock.timers.tick(60000);
+  assert.equal(probes[3].signal.aborted, true);
+  assert.equal(observed.at(-1), false);
+  t.mock.timers.tick(30000);
+  assert.equal(probes.length, 5);
+  probes[4].finish(true);
+  await Promise.resolve();
+  assert.equal(observed.at(-1), true);
   probes[3].finish(false);
+  await Promise.resolve();
+  assert.equal(observed.at(-1), true);
+
+  t.mock.timers.tick(30000);
+  probes[5].finish(false);
   await Promise.resolve();
   assert.equal(observed.at(-1), false);
   t.mock.timers.tick(30000);
   stop();
-  probes[4].finish(true);
+  probes[6].finish(true);
   await Promise.resolve();
   assert.equal(observed.at(-1), false);
 });
