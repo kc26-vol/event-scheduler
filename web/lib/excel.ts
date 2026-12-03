@@ -7,6 +7,55 @@ import {
 import { binary } from "./backup";
 import type { Bindings, Schedule } from "./db";
 
+const fiveMinutes = 5 * 60_000;
+const oneDay = 24 * 60 * 60_000;
+const matrixDate = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+const matrixClock = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function scheduleMatrixDays(sessions: Schedule["sessions"]) {
+  type Entry = {
+    session: Schedule["sessions"][number];
+    start: number;
+    end: number;
+  };
+  const days = new Map<string, Entry[]>();
+  for (const session of sessions) {
+    const start = activityTimestamp(session.start_time);
+    const end = activityTimestamp(session.end_time);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end)
+      continue;
+    // Keep the grid's existing 24-hour horizon for a single very long entry.
+    const visibleEnd = Math.min(
+      end,
+      Math.floor(start / fiveMinutes) * fiveMinutes + oneDay,
+    );
+    let from = start;
+    while (from < visibleEnd) {
+      const day = matrixDate.format(from);
+      const to = Math.min(
+        visibleEnd,
+        activityTimestamp(day + "T00:00") + oneDay,
+      );
+      const entries = days.get(day) ?? [];
+      entries.push({ session, start: from, end: to });
+      days.set(day, entries);
+      from = to;
+    }
+  }
+  if (!days.size) days.set("", []);
+  return days;
+}
+
 export async function excel(env: Bindings, data: Schedule) {
   const book = new ExcelJS.Workbook();
   function sheet(name: string, columns: string[]) {
@@ -124,6 +173,7 @@ export async function excel(env: Bindings, data: Schedule) {
   ];
   if (!dates.length) dates.push("");
   const days = dates.map((date) => ({
+    date,
     suffix: dates.length > 1 ? " " + date.slice(5) : "",
     sessions: data.sessions.filter((s) => s.start_time.startsWith(date)),
   }));
@@ -185,60 +235,67 @@ export async function excel(env: Bindings, data: Schedule) {
       .map((a) => people.get(a.staff_id))
       .join(" / ");
   }
-  for (const d of days) {
-    const placement = sheet("セッション配置" + d.suffix, [
-      "開始",
-      "終了",
-      "部屋",
-      "セッション",
-      "必要人数",
-      "担当者",
-    ]);
-    for (const s of d.sessions)
-      placement.addRow([
-        s.start_time,
-        s.end_time,
-        s.room?.name,
-        s.title,
-        s.required_staff,
-        s.required_staff === -1 ? "全員" : team(s.id),
+  const matrixDays = scheduleMatrixDays(data.sessions);
+  const placementDays = new Map(days.map((day) => [day.date, day]));
+  const outputDates = [...new Set([...dates, ...matrixDays.keys()])].sort();
+  for (const date of outputDates) {
+    const d = placementDays.get(date);
+    if (d) {
+      const placement = sheet("セッション配置" + d.suffix, [
+        "開始",
+        "終了",
+        "部屋",
+        "セッション",
+        "必要人数",
+        "担当者",
       ]);
+      for (const s of d.sessions)
+        placement.addRow([
+          s.start_time,
+          s.end_time,
+          s.room?.name,
+          s.title,
+          s.required_staff,
+          s.required_staff === -1 ? "全員" : team(s.id),
+        ]);
+    }
+    const entries = matrixDays.get(date);
+    if (!entries) continue;
     const rooms = data.rooms.filter((r) =>
-      d.sessions.some((s) => s.room_id === r.id),
+      entries.some(({ session }) => session.room_id === r.id),
     );
-    const matrix = sheet("全体スケジュール" + d.suffix, [
+    const suffix = matrixDays.size > 1 ? " " + date.slice(5) : "";
+    const matrix = sheet("全体スケジュール" + suffix, [
       "時刻",
       ...rooms.map((r) => r.name),
     ]);
-    if (!d.sessions.length) continue;
+    if (!entries.length) continue;
     const start =
       Math.floor(
-        Math.min(...d.sessions.map((s) => Date.parse(s.start_time))) / 300000,
-      ) * 300000;
-    const end = Math.max(...d.sessions.map((s) => Date.parse(s.end_time)));
-    for (
-      let stamp = start;
-      stamp < end && stamp < start + 86400000;
-      stamp += 300000
-    ) {
+        Math.min(...entries.map((entry) => entry.start)) / fiveMinutes,
+      ) * fiveMinutes;
+    const end = Math.max(...entries.map((entry) => entry.end));
+    for (let stamp = start; stamp < end; stamp += fiveMinutes) {
       const values = rooms.map((room) =>
-        d.sessions
+        entries
           .filter(
-            (s) =>
-              s.room_id === room.id &&
-              Date.parse(s.start_time) < stamp + 300000 &&
-              Date.parse(s.end_time) > stamp,
+            ({ session, start, end }) =>
+              session.room_id === room.id &&
+              start < stamp + fiveMinutes &&
+              end > stamp,
           )
           .map(
-            (s) =>
-              s.title + "\n" + (s.required_staff === -1 ? "全員" : team(s.id)),
+            ({ session }) =>
+              session.title +
+              "\n" +
+              (session.required_staff === -1 ? "全員" : team(session.id)),
           )
           .join("\n"),
       );
-      matrix.addRow([
-        new Date(stamp).toISOString().slice(11, 16),
-        ...values,
-      ]).alignment = { wrapText: true, vertical: "top" };
+      matrix.addRow([matrixClock.format(stamp), ...values]).alignment = {
+        wrapText: true,
+        vertical: "top",
+      };
     }
   }
   return binary(
