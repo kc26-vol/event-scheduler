@@ -43,8 +43,8 @@ async function fixtureEmailToken(email) {
 async function signInWithEmailLink(page, path, email) {
   const token = await fixtureEmailToken(email);
   const link = alias + path + "#token=" + token;
-  await page.goto(link, { waitUntil: "commit" });
-  await page.waitForURL(url + "/");
+  await page.goto(link, { waitUntil: "commit", timeout: 30_000 });
+  await page.waitForURL(url + "/", { timeout: 30_000 });
   assert.equal((await page.request.get(url + "/api/workspace")).status(), 200);
   return link;
 }
@@ -53,59 +53,72 @@ async function verifyGithubButton(page, intent) {
   const returnTo = page.url();
   const start = url + "/auth/github-start";
   const authorize = "https://github.com/login/oauth/authorize?**";
-  const release = Promise.withResolvers();
-  const fulfilled = Promise.withResolvers();
-  let intercepted = false;
-  const holdAuthorization = async (route) => {
-    intercepted = true;
-    try {
-      await release.promise;
-      await route.fulfill({ body: "GitHub" });
-    } finally {
-      fulfilled.resolve();
-    }
-  };
-  let starts = 0;
-  const observe = (request) => {
-    if (request.url() === start && request.method() === "POST") starts++;
-  };
   const label = intent === "login" ? "GitHub でログイン" : "GitHub と連携する";
   const button = page.getByRole("button", { name: label, exact: true });
-  await button.scrollIntoViewIfNeeded();
-  const renderedButton = await button.elementHandle();
-  const box = await button.boundingBox();
-  assert.ok(box);
-  await page.route(authorize, holdAuthorization);
-  page.on("request", observe);
+  const context = page.context();
+  const marker = "smoke:github-button-reenabled";
+  let starts = 0;
+  let tappedAgain = false;
+  let tapError;
+  const countStart = (req) => {
+    if (req.url() === start && req.method() === "POST") starts++;
+  };
+  const checkSecondTap = async (route) => {
+    try {
+      await page.getByRole("button", { name: label, disabled: true }).waitFor({ timeout: 15000 });
+      const box = await button.boundingBox({ timeout: 15000 });
+      assert.ok(box);
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      tappedAgain = true;
+    } catch (error) {
+      tapError = error;
+    } finally {
+      await route.continue();
+    }
+  };
+  const localProvider = (route) => route.fulfill({ body: "GitHub" });
+
+  if (intent === "link") {
+    await button.evaluate((element, key) => {
+      sessionStorage.removeItem(key);
+      const observe = () => {
+        if (!element.disabled) sessionStorage.setItem(key, "enabled");
+      };
+      new MutationObserver(observe).observe(element, { attributeFilter: ["disabled"] });
+      window.addEventListener("pagehide", observe, { once: true });
+    }, marker, { timeout: 15_000 });
+    // The service worker can own the real request to the authorization endpoint.
+    await context.route(start, checkSecondTap, { times: 1 });
+  }
+  await page.route(authorize, localProvider);
+  page.on("request", countStart);
   try {
     const [response] = await Promise.all([
-      page.waitForResponse(start),
-      page.waitForRequest(authorize),
-      button.click({ noWaitAfter: true }),
+      page.waitForResponse(start, { timeout: 15000 }),
+      button.click({ noWaitAfter: true, timeout: 15000 }),
     ]);
+    if (intent === "link") {
+      assert.ifError(tapError);
+      assert.ok(tappedAgain, "Second tap must occur before the authorization reply");
+    }
     assert.equal(response.status(), 200);
     assert.equal(response.request().postDataJSON().intent, intent);
-    if (intent === "link") {
-      // A slow provider must not allow a second start while this form is visible.
-      // A fresh locator waits for the pending navigation. This handle belongs
-      // to the original document, which the user can still see and tap.
-      assert.ok(await renderedButton.evaluate((element) => element.disabled));
-      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
-    }
-    release.resolve();
-    await page.waitForURL(authorize);
+    await page.waitForURL(authorize, { waitUntil: "commit", timeout: 15000 });
     assert.equal(starts, 1);
     assert.equal(
       new URL(page.url()).searchParams.get("redirect_uri"),
       url + "/auth/github-callback",
     );
+    await page.goto(returnTo, { timeout: 15000 });
+    if (intent === "link") {
+      assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), marker), null);
+    }
+    console.log("Verified GitHub " + intent + " navigation against the synthetic provider.");
   } finally {
-    release.resolve();
-    if (intercepted) await fulfilled.promise;
-    page.off("request", observe);
-    await page.unroute(authorize, holdAuthorization);
+    page.off("request", countStart);
+    await page.unroute(authorize, localProvider);
+    if (intent === "link") await context.unroute(start, checkSecondTap);
   }
-  await page.goto(returnTo);
 }
 
 async function verifyMobileNavigation(page) {
@@ -325,54 +338,59 @@ async function verifyShiftPreview(page) {
 }
 
 async function verifyProfileDraftNavigation(page, staffId) {
+  const timeout = 30_000;
   const profileUrl = page.url();
   const view = page.getByRole("link", { name: "プロフィールを見る" });
   const bio = page.getByRole("textbox", { name: "自己紹介", exact: true });
   const save = page.getByRole("button", { name: "プロフィールを保存" });
-  const savedBio = await bio.inputValue();
+  const savedBio = await bio.inputValue({ timeout });
   const draftBio = "移動前の未保存の自己紹介";
 
   async function dismissLeave(click) {
-    const prompt = page.waitForEvent("dialog").then(async (dialog) => {
-      assert.equal(dialog.type(), "beforeunload");
+    const prompt = page.waitForEvent("dialog", { timeout }).then(async (dialog) => {
+      const type = dialog.type();
       await dialog.dismiss();
+      assert.equal(type, "beforeunload");
     });
     await Promise.all([prompt, click()]);
     assert.equal(page.url(), profileUrl);
   }
 
-  await bio.fill(draftBio);
-  await dismissLeave(() => view.click({ noWaitAfter: true }));
-  assert.equal(await bio.inputValue(), draftBio);
+  await bio.fill(draftBio, { timeout });
+  await dismissLeave(() => view.click({ noWaitAfter: true, timeout }));
+  assert.equal(await bio.inputValue({ timeout }), draftBio);
 
   const provider = page.getByRole("button", { name: "GitHub と連携する" });
   const authorize = "https://github.com/login/oauth/authorize?**";
   const localAuthorization = (route) => route.fulfill({ body: "GitHub" });
   await page.route(authorize, localAuthorization);
   try {
-    await dismissLeave(() => provider.click({ noWaitAfter: true }));
-    await page.getByRole("button", { name: "GitHub と連携する", disabled: false }).waitFor();
+    await dismissLeave(() => provider.click({ noWaitAfter: true, timeout }));
+    await page.getByRole("button", { name: "GitHub と連携する", disabled: false }).waitFor({ timeout });
   } finally {
     await page.unroute(authorize, localAuthorization);
   }
-  assert.equal(await bio.inputValue(), draftBio);
-  await bio.fill(savedBio);
-  assert.ok(await save.isDisabled());
+  assert.equal(await bio.inputValue({ timeout }), draftBio);
+  console.log("Verified unsaved profile text survives navigation cancellation.");
+  await bio.fill(savedBio, { timeout });
+  assert.ok(await save.isDisabled({ timeout }));
 
   await page.getByLabel("プロフィール写真を選択").setInputFiles({
     name: "draft.png",
     mimeType: "image/png",
     buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2X8AAAAASUVORK5CYII=", "base64"),
-  });
-  await dismissLeave(() => view.click({ noWaitAfter: true }));
-  await page.getByRole("button", { name: "選択を取り消す" }).click();
-  assert.ok(await save.isDisabled());
-  await view.click();
-  await page.waitForURL(url + "/members/" + staffId);
-  await page.goto(profileUrl);
-  assert.equal(await bio.inputValue(), savedBio);
+  }, { timeout });
+  await dismissLeave(() => view.click({ noWaitAfter: true, timeout }));
+  await page.getByRole("button", { name: "選択を取り消す" }).click({ timeout });
+  assert.ok(await save.isDisabled({ timeout }));
+  await view.click({ timeout });
+  await page.waitForURL(url + "/members/" + staffId, { timeout });
+  await page.goto(profileUrl, { timeout });
+  assert.equal(await bio.inputValue({ timeout }), savedBio);
 
-  await bio.fill("期限切れの編集内容");
+  console.log("Verified unsaved profile photos and restored profile navigation.");
+
+  await bio.fill("期限切れの編集内容", { timeout });
   const endpoint = url + "/api/member-profile";
   await page.context().clearCookies({ name: "es_session" });
   const dialogs = [];
@@ -390,11 +408,14 @@ async function verifyProfileDraftNavigation(page, staffId) {
   page.on("request", observe);
   try {
     const [denied] = await Promise.all([
-      page.waitForResponse((res) => res.url() === endpoint && res.request().method() === "PUT"),
-      save.click(),
+      page.waitForResponse(
+        (res) => res.url() === endpoint && res.request().method() === "PUT",
+        { timeout },
+      ),
+      save.click({ timeout }),
     ]);
     assert.equal(denied.status(), 401);
-    await page.getByRole("textbox", { name: "メールアドレス", exact: true }).waitFor();
+    await page.getByRole("textbox", { name: "メールアドレス", exact: true }).waitFor({ timeout });
     assert.equal(page.url(), url + "/login");
     assert.equal(signIns, 1);
     assert.equal(reloads, 0);
@@ -404,8 +425,9 @@ async function verifyProfileDraftNavigation(page, staffId) {
     page.off("dialog", leave);
   }
   await signInWithEmailLink(page, "/login", "crew@example.test");
-  await page.goto(profileUrl);
-  assert.equal(await bio.inputValue(), savedBio);
+  await page.goto(profileUrl, { timeout });
+  assert.equal(await bio.inputValue({ timeout }), savedBio);
+  console.log("Verified expired profile edits return to sign-in.");
 }
 
 const livePreferencesUrl = url + "/api/shift-preferences?view=live";
