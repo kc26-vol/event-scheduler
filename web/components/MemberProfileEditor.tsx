@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   memberBioMaxLength,
+  memberHeadlineMaxLength,
   memberPhotoMaxBytes,
   type MemberProfile,
   type MemberProfileState,
@@ -29,6 +30,7 @@ function Editor({
   justSaved: boolean;
 }) {
   const [bio, setBio] = useState(member.bio);
+  const [headline, setHeadline] = useState(member.headline ?? "");
   const [photo, setPhoto] = useState<PhotoChange>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -36,7 +38,10 @@ function Editor({
   const saving = useRef(false);
   const selected = photo && photo !== "remove" ? photo : null;
   const portrait = photo === "remove" ? "" : (selected?.url ?? member.photo);
-  const changed = bio !== member.bio || photo !== null;
+  const changed =
+    bio !== member.bio ||
+    headline !== (member.headline ?? "") ||
+    photo !== null;
 
   useEffect(() => {
     return () => {
@@ -70,12 +75,14 @@ function Editor({
     setError("");
     const body = new FormData();
     body.set("version", version);
+    body.set("headline", headline);
     body.set("bio", bio);
     if (selected) body.set("photo", selected.file);
     if (photo === "remove") body.set("removePhoto", "1");
     try {
       const saved = await api<MemberProfileState>(endpoint, "PUT", body);
       onSaved(saved);
+      setHeadline(saved.member?.headline ?? "");
       setBio(saved.member?.bio ?? "");
       setPhoto(null);
     } catch (e) {
@@ -132,6 +139,25 @@ function Editor({
               JPEG、PNG、GIF、WebP · 2 MBまで
             </small>
           </div>
+        </div>
+        <div>
+          <div className={styles.bioLabel}>
+            <label htmlFor="member-headline">ひとこと</label>
+            <small id="member-headline-limit">
+              任意・{memberHeadlineMaxLength}文字まで
+            </small>
+          </div>
+          <input
+            id="member-headline"
+            type="text"
+            maxLength={memberHeadlineMaxLength}
+            aria-describedby="member-headline-limit"
+            value={headline}
+            onChange={(event) => {
+              setHeadline(event.currentTarget.value);
+              setError("");
+            }}
+          />
         </div>
         <div>
           <div className={styles.bioLabel}>
@@ -223,7 +249,7 @@ export default function MemberProfileEditor({
       ) : !member ? (
         <div>
           <p>
-            メンバー名簿とアカウントを紐付けると、写真と自己紹介を設定できます。
+            メンバー名簿とアカウントを紐付けると、写真・ひとこと・自己紹介を設定できます。
           </p>
           <div className={styles.links}>
             <a href="/members">メンバー一覧を見る</a>
@@ -233,7 +259,7 @@ export default function MemberProfileEditor({
       ) : profile.editable && profile.version ? (
         <>
           <p className={styles.hint}>
-            写真と自己紹介は、ログインしたメンバーに表示されます。
+            写真とひとことはメンバー一覧に、自己紹介は個別プロフィールに表示されます。
           </p>
           <Editor
             key={profile.version}
@@ -252,6 +278,9 @@ export default function MemberProfileEditor({
           <MemberAvatar member={member} large />
           <div>
             <strong className={styles.name}>{member.name}</strong>
+            {member.headline && (
+              <p className={styles.headline}>{member.headline}</p>
+            )}
             <p className={styles.bio}>
               {member.bio || "自己紹介はまだありません。"}
             </p>

@@ -115,6 +115,7 @@ export function view(rows: Rows) {
       ({
         ...r,
         bio: r.bio ?? "",
+        headline: r.headline ?? "",
         emergency_contact: r.emergency_contact ?? "",
         role: String(r.role ?? "")
           .split(",")

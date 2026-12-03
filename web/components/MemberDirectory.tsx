@@ -48,7 +48,7 @@ export function MemberDirectory({
     searchableName(member.name).includes(query),
   );
   return (
-    <div>
+    <div className={styles.directory}>
       <div className={styles.tools}>
         <label className={styles.search}>
           メンバーを検索
@@ -73,6 +73,11 @@ export function MemberDirectory({
                 className={styles.member}
                 href={`/members/${member.id}`}
                 aria-labelledby={`member-name-${member.id}`}
+                aria-describedby={
+                  member.headline?.trim()
+                    ? `member-headline-${member.id}`
+                    : undefined
+                }
               >
                 <MemberAvatar member={member} />
                 <span className={styles.summary}>
@@ -83,8 +88,14 @@ export function MemberDirectory({
                     {member.name.trim() || "名前未登録"}
                     {member.id === ownStaffId && <small>自分</small>}
                   </strong>
-                  {member.bio?.trim() && (
-                    <span className={styles.excerpt}>{member.bio}</span>
+                  {member.headline?.trim() && (
+                    <span
+                      id={`member-headline-${member.id}`}
+                      className={styles.excerpt}
+                      title={member.headline}
+                    >
+                      {member.headline}
+                    </span>
                   )}
                 </span>
                 <span className={styles.chevron} aria-hidden="true" />
@@ -130,7 +141,12 @@ export function MemberProfile({
         <article className={styles.profile}>
           <div className={styles.identity}>
             <MemberAvatar member={member} large />
-            <h2>{member.name.trim() || "名前未登録"}</h2>
+            <div className={styles.profileName}>
+              <h2>{member.name.trim() || "名前未登録"}</h2>
+              {member.headline?.trim() && (
+                <p className={styles.headline}>{member.headline}</p>
+              )}
+            </div>
             {member.id === ownStaffId && (
               <a className={styles.edit} href="/profile">
                 プロフィールを編集

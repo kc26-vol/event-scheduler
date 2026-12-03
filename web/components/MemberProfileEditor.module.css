@@ -151,6 +151,11 @@
 .form [role="alert"] {
   margin: 0;
 }
+.headline {
+  margin: 0.25rem 0 0.65rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .bio {
   margin: 0.35rem 0;
   overflow-wrap: anywhere;

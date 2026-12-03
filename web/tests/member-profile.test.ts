@@ -70,11 +70,16 @@ test("members edit their own profile and share only member-facing details", asyn
     id: 1,
     name: "Alice",
     bio: "",
+    headline: "",
     photo: "",
   });
   assert.ok(initial.editable && initial.version);
 
-  const changes = { version: initial.version, bio: "会場の案内を担当します。" };
+  const changes = {
+    version: initial.version,
+    bio: "会場の案内を担当します。",
+    headline: "会場案内担当",
+  };
   assert.equal((await put(env, "", changes)).status, 401);
   assert.equal((await put(env, unlinked, changes)).status, 403);
   assert.equal(
@@ -86,6 +91,7 @@ test("members edit their own profile and share only member-facing details", asyn
   assert.equal(response.status, 200);
   const saved = await response.json<MemberProfileState>();
   assert.equal(saved.member?.bio, changes.bio);
+  assert.equal(saved.member?.headline, changes.headline);
   assert.notEqual(saved.version, initial.version);
   assert.deepEqual(await read(env, alice), saved);
   assert.equal((await read(env, bob)).member?.bio, "");
@@ -103,16 +109,21 @@ test("members edit their own profile and share only member-facing details", asyn
   const workspace = await request(env, "/api/workspace", "GET", undefined, bob);
   assert.equal(workspace.status, 200);
   const json = await workspace.json<{
-    staffs: { id: number; bio: string }[];
+    staffs: { id: number; bio: string; headline: string }[];
   }>();
   assert.equal(json.staffs.find((s) => s.id === 1)?.bio, changes.bio);
+  assert.equal(json.staffs.find((s) => s.id === 1)?.headline, changes.headline);
   assert.doesNotMatch(
     JSON.stringify(json),
     /phone-private|alice@example\.test/,
   );
   const offline = await request(env, "/api/offline", "GET", undefined, bob);
   assert.equal(offline.status, 200);
-  assert.ok(!(await offline.text()).includes(changes.bio));
+  const offlineText = await offline.text();
+  assert.ok(
+    !offlineText.includes(changes.bio) &&
+      !offlineText.includes(changes.headline),
+  );
   const enabled = await request(
     env,
     "/api/public-api/settings",
@@ -134,7 +145,11 @@ test("members edit their own profile and share only member-facing details", asyn
     ["public", "api", "schedule"],
   );
   assert.equal(published.status, 200);
-  assert.ok(!(await published.text()).includes(changes.bio));
+  const publishedText = await published.text();
+  assert.ok(
+    !publishedText.includes(changes.bio) &&
+      !publishedText.includes(changes.headline),
+  );
 
   const entered = await request(
     env,
@@ -160,16 +175,53 @@ test("members edit their own profile and share only member-facing details", asyn
   assert.deepEqual(await read(env, admin), linkedAdmin);
 });
 
-test("portraits and bios survive invalid input, competing saves and event backup", async (t) => {
+test("changing only a headline invalidates stale edits and older clients preserve it", async (t) => {
+  const { env, alice } = await setup(t);
+  const initial = await read(env, alice);
+  assert.ok(initial.version && initial.member);
+  // A form opened before the headline column existed can still save a blank profile.
+  assert.equal(initial.version, digest(JSON.stringify([11, 1, "", ""])));
+  const headline = "案".repeat(60);
+  const submitted = await put(env, alice, {
+    version: initial.version,
+    bio: "",
+    headline,
+  });
+  assert.equal(submitted.status, 200);
+  const saved = await submitted.json<MemberProfileState>();
+  assert.ok(saved.version && saved.member);
+  assert.notEqual(saved.version, initial.version);
+  assert.equal(saved.member.headline, headline);
+  assert.equal(
+    (await put(env, alice, { version: initial.version, bio: "stale" })).status,
+    409,
+  );
+  const legacy = await put(env, alice, {
+    version: saved.version,
+    bio: "new introduction",
+  });
+  assert.equal(legacy.status, 200);
+  assert.equal(
+    (await legacy.json<MemberProfileState>()).member?.headline,
+    headline,
+  );
+});
+
+test("portraits and profile text survive invalid input, competing saves and event backup", async (t) => {
   const { env, alice, bob } = await setup(t);
   const initial = await read(env, alice);
   assert.ok(initial.version);
   const initialRevision = (await snapshot(env.DB)).version;
   const details = { version: initial.version, bio: "First introduction" };
-  const submitted = await put(env, alice, { ...details, photo: portrait() });
+  const submitted = await put(env, alice, {
+    ...details,
+    headline: " 登壇受付を担当 ",
+    photo: portrait(),
+  });
   assert.equal(submitted.status, 200, await submitted.clone().text());
   const saved = await submitted.json<MemberProfileState>();
   assert.ok(saved.version && saved.member?.photo);
+  assert.equal(saved.member.headline, "登壇受付を担当");
   assert.equal((await snapshot(env.DB)).version, initialRevision + 1);
   const path = saved.member.photo;
   assert.match(path, /^\/uploads\/[^/]+\.png$/);
@@ -182,6 +234,9 @@ test("portraits and bios survive invalid input, competing saves and event backup
   const current = { ...details, version: saved.version };
   for (const invalid of [
     { ...current, bio: "𠮷".repeat(401) },
+    { ...current, headline: "あ".repeat(61) },
+    { ...current, headline: "first\nsecond" },
+    { ...current, headline: portrait() },
     {
       ...current,
       photo: new File(["not an image"], "bad.png", { type: "image/png" }),
@@ -210,6 +265,7 @@ test("portraits and bios survive invalid input, competing saves and event backup
   const latest = await read(env, alice);
   assert.ok(latest.version && latest.member);
   assert.equal(latest.member.photo, path);
+  assert.equal(latest.member.headline, saved.member.headline);
   assert.equal(
     (await put(env, alice, { ...current, removePhoto: "1" })).status,
     409,
@@ -221,6 +277,7 @@ test("portraits and bios survive invalid input, competing saves and event backup
   const removed = await put(env, alice, {
     version: latest.version,
     bio: "",
+    headline: "",
     removePhoto: "1",
   });
   assert.equal(removed.status, 200);
@@ -229,6 +286,7 @@ test("portraits and bios survive invalid input, competing saves and event backup
     name: "Alice",
     photo: "",
     bio: "",
+    headline: "",
   });
   assert.equal((await request(env, path, "GET", undefined, bob)).status, 404);
 
@@ -238,9 +296,10 @@ test("portraits and bios survive invalid input, competing saves and event backup
     (await snapshot(env.DB)).version,
   );
   const restored = await env.DB.prepare(
-    "SELECT bio,photo FROM staffs WHERE id=1",
-  ).first<{ bio: string; photo: string }>();
+    "SELECT bio,photo,headline FROM staffs WHERE id=1",
+  ).first<{ bio: string; photo: string; headline: string }>();
   assert.equal(restored?.bio, latest.member.bio);
+  assert.equal(restored?.headline, latest.member.headline);
   assert.ok(restored?.photo);
   const restoredPhoto = await request(
     env,

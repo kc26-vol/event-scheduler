@@ -22,7 +22,7 @@ export function participantRead(path: string[]) {
 export function participantRows(
   rows: Rows,
   staffId: number | null,
-  includeBio = true,
+  includeProfileText = true,
 ): Rows {
   return {
     ...rows,
@@ -37,7 +37,8 @@ export function participantRows(
             id: staff.id,
             name: staff.name,
             photo: staff.photo,
-            bio: includeBio ? (staff.bio ?? "") : "",
+            bio: includeProfileText ? (staff.bio ?? "") : "",
+            headline: includeProfileText ? (staff.headline ?? "") : "",
             role: staff.role,
           },
     ),

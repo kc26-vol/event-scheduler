@@ -3,13 +3,14 @@ import { check, HttpError, type Bindings } from "./db";
 import { upload } from "./resources";
 import {
   memberBioMaxLength,
+  memberHeadlineMaxLength,
   memberPhotoMaxBytes,
   type MemberProfile,
   type MemberProfileState,
 } from "./types";
 
 type Viewer = Account & { previewMode: "shift" | "staff" | null };
-const profileFields = "id,name,bio,COALESCE(photo,'') AS photo";
+const profileFields = "id,name,bio,headline,COALESCE(photo,'') AS photo";
 const conflict =
   "プロフィールが更新されました。再読み込みしてから保存してください。";
 
@@ -21,9 +22,31 @@ function state(
     member,
     editable: !!member && !viewer.previewMode,
     version: member
-      ? digest(JSON.stringify([viewer.id, member.id, member.bio, member.photo]))
+      ? digest(
+          JSON.stringify([
+            viewer.id,
+            member.id,
+            member.bio,
+            member.photo,
+            ...(member.headline ? [member.headline] : []),
+          ]),
+        )
       : null,
   };
+}
+
+export function memberHeadline(value: unknown) {
+  check(
+    typeof value === "string" &&
+      !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value),
+    "ひとことは1行で入力してください。",
+  );
+  const headline = value.trim();
+  check(
+    headline.length <= memberHeadlineMaxLength,
+    "ひとことは60文字以内で入力してください。",
+  );
+  return headline;
 }
 
 async function portraitFormat(file: File) {
@@ -103,7 +126,7 @@ export async function memberProfileRoute(
   const keys = [...form.keys()];
   check(
     keys.every((key) =>
-      ["version", "bio", "photo", "removePhoto"].includes(key),
+      ["version", "bio", "headline", "photo", "removePhoto"].includes(key),
     ) && new Set(keys).size === keys.length,
     "プロフィールの入力項目を確認してください。",
   );
@@ -115,6 +138,9 @@ export async function memberProfileRoute(
   const rawBio = form.get("bio");
   check(typeof rawBio === "string", "自己紹介を確認してください。");
   const bio = rawBio.replace(/\r\n?/g, "\n").trim();
+  const headline = form.has("headline")
+    ? memberHeadline(form.get("headline"))
+    : member.headline;
   check(
     bio.length <= memberBioMaxLength && !bio.includes("\0"),
     "自己紹介は800文字以内で入力してください。",
@@ -137,7 +163,7 @@ export async function memberProfileRoute(
   const [updated] = await db.batch<MemberProfile>([
     db
       .prepare(
-        `UPDATE staffs SET bio=?,photo=? WHERE id=? AND bio=? AND COALESCE(photo,'')=?
+        `UPDATE staffs SET bio=?,photo=?,headline=? WHERE id=? AND bio=? AND COALESCE(photo,'')=? AND headline=?
       AND EXISTS (SELECT 1 FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
         WHERE s.token_hash=? AND s.expires_at>unixepoch() AND a.active=1 AND a.id=? AND a.staff_id=staffs.id)
       RETURNING ${profileFields}`,
@@ -145,9 +171,11 @@ export async function memberProfileRoute(
       .bind(
         bio,
         photo,
+        headline,
         member.id,
         member.bio,
         member.photo,
+        member.headline,
         digest(cookie(req, "es_session")),
         viewer.id,
       ),

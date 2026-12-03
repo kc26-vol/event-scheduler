@@ -17,6 +17,7 @@ import { durationRange, fields } from "./resources";
 import { overlapsAllHands } from "./assign";
 import type { Session } from "./types";
 import { sessionSpeakers } from "./session-speakers";
+import { memberHeadline } from "./member-profile";
 
 const safeImage = /^uploads\/[\w.-]+\.(jpg|jpeg|gif|webp|png)$/i;
 const maxBytes = 32 * 1024 * 1024;
@@ -152,7 +153,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
     for (const t of s.lt_talks ?? []) add("lt_talks", t, { session_id: s.id });
   }
   for (const s of data.staffs) {
-    add("staffs", s);
+    add("staffs", s, { headline: memberHeadline(s.headline ?? "") });
     for (const skill of s.skills ?? [])
       add(
         "staff_skills_v2",
