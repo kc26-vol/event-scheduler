@@ -10,6 +10,11 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
+/* The staff detail dialog hosts this editor outside the preference card. */
+:global(dialog[open]):has(.editor) {
+  container-type: inline-size;
+  padding-inline: min(1.4rem, 7vw);
+}
 .srOnly {
   position: absolute;
   width: 1px;
