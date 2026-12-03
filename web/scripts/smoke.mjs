@@ -350,11 +350,12 @@ async function verifyExpiredEdit(page, baseline) {
     ]);
     assert.ok(expired, "The synthetic session must expire before the write");
     assert.equal(response.status(), 401);
-    await page.waitForURL(url + "/login");
     await page
-      .getByRole("heading", { name: "ログイン", exact: true })
+      .getByRole("textbox", { name: "メールアドレス", exact: true })
       .waitFor();
+    assert.equal(page.url(), url + "/login");
     assert.ok(dialogs.every((type) => type === "beforeunload"));
+    console.log("Session expiry beforeunload dialogs:", dialogs.length);
   } finally {
     page.off("dialog", leaveUnsavedForm);
     await page.unroute(livePreferencesUrl, expireBeforeWrite);
