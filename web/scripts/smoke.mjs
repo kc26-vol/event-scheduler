@@ -316,7 +316,7 @@ async function verifyShiftPreview(page) {
     .waitFor();
   await taskLink(page, availabilityPath).getByText("未登録").waitFor();
   await page.getByRole("button", { name: "管理者表示に切り替える" }).click();
-  await page.getByRole("link", { name: "アカウント管理" }).waitFor();
+  await page.getByRole("button", { name: "スタッフ表示に切り替える" }).waitFor();
   assert.equal(
     (await (await page.request.get(url + "/api/preference-window")).json())
       .accepting,
@@ -406,6 +406,221 @@ async function verifyProfileDraftNavigation(page, staffId) {
   await signInWithEmailLink(page, "/login", "crew@example.test");
   await page.goto(profileUrl);
   assert.equal(await bio.inputValue(), savedBio);
+}
+
+const livePreferencesUrl = url + "/api/shift-preferences?view=live";
+
+async function savedAnswers(page) {
+  const response = await page.request.get(livePreferencesUrl);
+  assert.equal(response.status(), 200);
+  const { staffId, preferences, availabilities, completion } =
+    await response.json();
+  return { staffId, preferences, availabilities, completion };
+}
+
+// Let the browser send the real edit to the Worker after only this fixture
+// session expires. Keeping the cookie in the browser exercises the 401 path.
+async function verifyExpiredEdit(page, baseline) {
+  const cookie = (await page.context().cookies(url)).find(
+    (item) => item.name === "es_session",
+  );
+  assert.ok(cookie);
+  const hash = createHash("sha256").update(cookie.value).digest("hex");
+  // Start on a freshly loaded editor so the normal 30-second reception poll
+  // cannot overlap the submit reconciliation we are measuring.
+  await page.reload({ waitUntil: "domcontentloaded" });
+  const opening = page.getByRole("checkbox", { name: /Opening/ });
+  await opening.waitFor();
+  assert.equal(await opening.isChecked(), false);
+  await opening.check();
+  const update = page.getByRole("button", { name: /希望を更新/ });
+  assert.ok(await update.isEnabled());
+
+  let expired = false;
+  const expireBeforeWrite = async (route) => {
+    if (route.request().method() === "PUT" && !expired) {
+      const result = spawnSync(
+        wrangler,
+        [
+          "d1",
+          "execute",
+          "DB",
+          "--local",
+          "--persist-to",
+          state,
+          "--command",
+          "UPDATE login_sessions SET expires_at=unixepoch()-1 WHERE token_hash='" +
+            hash +
+            "'",
+        ],
+        { stdio: "pipe" },
+      );
+      expired = result.status === 0;
+    }
+    await route.continue();
+  };
+  let unauthorizedRefreshes = 0;
+  let loginNavigations = 0;
+  const observeRefresh = (res) => {
+    if (
+      expired &&
+      res.url() === livePreferencesUrl &&
+      res.request().method() === "GET" &&
+      res.status() === 401
+    ) {
+      unauthorizedRefreshes++;
+    }
+  };
+  const observeNavigation = (req) => {
+    if (expired && req.isNavigationRequest() && req.url() === url + "/login") {
+      loginNavigations++;
+    }
+  };
+  const dialogs = [];
+  const leaveUnsavedForm = async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.accept();
+  };
+  await page.route(livePreferencesUrl, expireBeforeWrite);
+  page.on("dialog", leaveUnsavedForm);
+  page.on("response", observeRefresh);
+  page.on("request", observeNavigation);
+  try {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url() === livePreferencesUrl && res.request().method() === "PUT",
+      ),
+      update.click(),
+    ]);
+    assert.ok(expired, "The synthetic session must expire before the write");
+    assert.equal(response.status(), 401);
+    await page
+      .getByRole("textbox", { name: "メールアドレス", exact: true })
+      .waitFor();
+    assert.equal(page.url(), url + "/login");
+    assert.ok(dialogs.every((type) => type === "beforeunload"));
+    assert.ok(dialogs.length <= 1, "Leaving the draft should prompt at most once");
+    assert.equal(unauthorizedRefreshes, 0, "An expired submit must not re-fetch the editor");
+    assert.equal(loginNavigations, 1, "An expired submit must open sign-in once");
+  } finally {
+    page.off("response", observeRefresh);
+    page.off("request", observeNavigation);
+    page.off("dialog", leaveUnsavedForm);
+    await page.unroute(livePreferencesUrl, expireBeforeWrite);
+  }
+  assert.equal((await page.request.get(livePreferencesUrl)).status(), 401);
+  await signInWithEmailLink(page, "/login", "crew@example.test");
+  assert.deepEqual(await savedAnswers(page), baseline);
+  await taskLink(page, firstDayPath).getByText("登録済み").waitFor();
+  await taskLink(page, firstDayPath).click();
+  await page
+    .getByRole("checkbox", { name: /Workshop/, checked: true })
+    .waitFor();
+  assert.equal(await opening.isChecked(), false);
+  assert.equal(await page.getByLabel("Workshopの優先順位").inputValue(), "1");
+
+  // A history-cache restore revalidates the session with a full page load.
+  // Test that path only after the answer has been saved.
+  await Promise.all([
+    page.waitForEvent("domcontentloaded"),
+    page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+    ),
+  ]);
+  await page
+    .getByRole("checkbox", { name: /Workshop/, checked: true })
+    .waitFor();
+  assert.equal(await opening.isChecked(), false);
+  assert.equal(await page.getByLabel("Workshopの優先順位").inputValue(), "1");
+  assert.deepEqual(await savedAnswers(page), baseline);
+}
+
+async function verifyMobileReception(adminPage, staffPage, openingId) {
+  const desktop = adminPage.viewportSize();
+  const endpoint = url + "/api/preference-window";
+  const original = await (await adminPage.request.get(endpoint)).json();
+  const baseline = await savedAnswers(staffPage);
+  assert.ok(
+    baseline.preferences.some((choice) => choice.session_id === openingId),
+  );
+  const controls = adminPage.getByRole("region", {
+    name: "シフト希望の受付設定",
+  });
+  const accepting = controls.getByLabel("シフト希望を受け付ける");
+  const period = controls.getByLabel("スタッフ画面に受付期間を表示する");
+  const status = staffPage.getByRole("region", { name: "受付状況" });
+
+  async function saveSettings(isOpen, showPeriod) {
+    await accepting.setChecked(isOpen);
+    await period.setChecked(showPeriod);
+    const [response] = await Promise.all([
+      adminPage.waitForResponse(
+        (res) => res.url() === endpoint && res.request().method() === "PUT",
+      ),
+      controls.getByRole("button", { name: "受付設定を保存" }).tap(),
+    ]);
+    assert.equal(response.status(), 200);
+    const saved = await response.json();
+    assert.equal(saved.accepting, isOpen);
+    assert.equal(saved.showPeriod, showPeriod);
+    assert.equal(saved.opensAt, original.opensAt);
+    assert.equal(saved.closesAt, original.closesAt);
+    // The volunteer kept this form open while the administrator changed settings.
+    await staffPage.bringToFront();
+    const [refresh] = await Promise.all([
+      staffPage.waitForResponse(
+        (res) =>
+          res.url() === livePreferencesUrl && res.request().method() === "GET",
+      ),
+      staffPage.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      ),
+    ]);
+    assert.equal(refresh.status(), 200);
+    await status
+      .getByText(isOpen ? "受付中" : "受付停止中", { exact: true })
+      .waitFor();
+    await status
+      .getByText(/受付期間（日本時間）/)
+      .waitFor({ state: showPeriod ? "visible" : "hidden" });
+  }
+
+  await adminPage.setViewportSize({ width: 390, height: 844 });
+  try {
+    assert.equal(original.accepting, false);
+    assert.equal(original.showPeriod, true);
+    await saveSettings(false, false);
+    assert.equal(
+      await staffPage.getByRole("button", { name: /希望を更新/ }).count(),
+      0,
+    );
+    await verifyShiftPreview(adminPage);
+    assert.deepEqual(await savedAnswers(staffPage), baseline);
+    await adminPage.goto(url + "/settings");
+    await saveSettings(true, false);
+    await saveSettings(true, true);
+
+    // Opening was unchecked before reception closed. That edit must only
+    // take effect now, after the volunteer explicitly submits it.
+    assert.equal(
+      await staffPage.getByRole("checkbox", { name: /Opening/ }).isChecked(),
+      false,
+    );
+    assert.deepEqual(await savedAnswers(staffPage), baseline);
+    await submitPreferenceTask(staffPage, /希望を更新/);
+    const updated = {
+      ...baseline,
+      preferences: baseline.preferences.filter(
+        (choice) => choice.session_id !== openingId,
+      ),
+    };
+    assert.deepEqual(await savedAnswers(staffPage), updated);
+    await verifyExpiredEdit(staffPage, updated);
+    await saveSettings(original.accepting, original.showPeriod);
+  } finally {
+    await adminPage.setViewportSize(desktop);
+  }
 }
 
 async function verifyShiftPreferences(
@@ -968,6 +1183,7 @@ async function verifyShiftPreferences(
     await adminWindow.getByLabel("シフト希望を受け付ける").isChecked(),
     false,
   );
+  await verifyMobileReception(adminPage, staffPage, sessionId);
   await staffPage.setViewportSize(desktop);
   await adminPage.goto(url + "/staffs");
   const crew = adminPage.getByRole("article").filter({ hasText: "Crew" });
@@ -1266,7 +1482,7 @@ try {
         await page.waitForURL(url + "/login");
         await email.waitFor();
       }
-      const adminContext = await browser.newContext();
+      const adminContext = await browser.newContext({ hasTouch: true });
       const adminPage = await adminContext.newPage();
       const usedLink = await signInWithEmailLink(
         adminPage,
