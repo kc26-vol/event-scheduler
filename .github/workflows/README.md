@@ -27,6 +27,8 @@ GitHub の **Settings → Environments** で `staging` と `production` のそ�
 | Variable | `LINE_CHANNEL_ID` | LINE を使う場合。LINE Login チャネルの Channel ID |
 | Secret | `LINE_CHANNEL_SECRET` | LINE を使う場合。同じチャネルの Channel secret |
 
+旧設定 `FIREBASE_GITHUB_ENABLED=1` の環境では、直接 OAuth の Client ID と Client secret が揃うまでデプロイを停止します。移行後はこの旧変数を削除できます。
+
 `INITIAL_ADMIN_EMAIL` はデプロイジョブが D1 に最初の管理者を登録する際にだけ読みます。既存の名簿があれば、シークレットを削除・変更しても管理者の追加や権限変更は発生しません。2人目以降の管理者は管理画面で追加できます。
 
 ジョブは検証済みバンドルを受け取り、対象アカウントの `event-scheduler-staging` または `event-scheduler-production` の D1 と、同名に `-storage` を付けた R2 バケットを検索します。初回は作成し、以降は既存のものを再使用します。D1 に未適用のマイグレーションを実行し、名簿が空なら管理者を1人追加してから Worker・アセット・LINE を利用する場合のシークレットを配置します。最後に実 URL の `/api/health` で Worker と D1 の応答を検証します。各環境の URL は Actions の deployment に表示されます。

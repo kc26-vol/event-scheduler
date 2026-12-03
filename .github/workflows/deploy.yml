@@ -60,20 +60,8 @@ jobs:
           LINE_CHANNEL_SECRET: ${{ secrets.LINE_CHANNEL_SECRET }}
           OAUTH_GITHUB_CLIENT_ID: ${{ vars.OAUTH_GITHUB_CLIENT_ID }}
           OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.OAUTH_GITHUB_CLIENT_SECRET }}
-        run: |
-          node --input-type=module <<'JS'
-          import { writeFileSync } from "node:fs";
-          const secrets = {};
-          for (const [id, secret] of [
-            ["LINE_CHANNEL_ID", "LINE_CHANNEL_SECRET"],
-            ["OAUTH_GITHUB_CLIENT_ID", "OAUTH_GITHUB_CLIENT_SECRET"],
-          ]) {
-            if (Boolean(process.env[id]) !== Boolean(process.env[secret]))
-              throw Error("Set " + id + " and " + secret + " together.");
-            if (process.env[secret]) secrets[secret] = process.env[secret];
-          }
-          writeFileSync(process.env.RUNNER_TEMP + "/worker-secrets.json", JSON.stringify(secrets), {mode:0o600});
-          JS
+          FIREBASE_GITHUB_ENABLED: ${{ vars.FIREBASE_GITHUB_ENABLED }}
+        run: node scripts/prepare-worker-secrets.mjs
       - name: Resolve D1 and R2 on the target account
         id: prepare
         env:

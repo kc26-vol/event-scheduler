@@ -2,6 +2,37 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { prepare } from "../scripts/prepare-cloudflare.mjs";
 import { seedAdminSQL, seedRemoteAdmin } from "../scripts/seed-admin.mjs";
+import { workerSecrets } from "../scripts/prepare-worker-secrets.mjs";
+
+test("deployment keeps GitHub available while switching providers", () => {
+  assert.throws(
+    () => workerSecrets({ FIREBASE_GITHUB_ENABLED: "1" }),
+    /GitHub sign-in is enabled/,
+  );
+  for (const incomplete of [
+    { OAUTH_GITHUB_CLIENT_ID: "test-id" },
+    { OAUTH_GITHUB_CLIENT_SECRET: "test-secret" },
+    { LINE_CHANNEL_ID: "test-id" },
+  ])
+    assert.throws(() => workerSecrets(incomplete), /together/);
+
+  assert.deepEqual(workerSecrets({}), {});
+  assert.deepEqual(workerSecrets({ FIREBASE_GITHUB_ENABLED: "0" }), {});
+  const credentials = {
+    LINE_CHANNEL_ID: "line-id",
+    LINE_CHANNEL_SECRET: "line-secret",
+    OAUTH_GITHUB_CLIENT_ID: "github-id",
+    OAUTH_GITHUB_CLIENT_SECRET: "github-secret",
+  };
+  for (const env of [
+    credentials,
+    { ...credentials, FIREBASE_GITHUB_ENABLED: "1" },
+  ])
+    assert.deepEqual(workerSecrets(env), {
+      LINE_CHANNEL_SECRET: "line-secret",
+      OAUTH_GITHUB_CLIENT_SECRET: "github-secret",
+    });
+});
 
 test("provision missing environment resources, then reuse their IDs on retry", async () => {
   const account = "a".repeat(32);
