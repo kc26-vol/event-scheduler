@@ -32,6 +32,7 @@ INSERT INTO staffs (id, name, headline, bio, slack_user_id) VALUES
   (3, '検証 春', '', '', ''),
   (4, '検証 海', '配信チーム', '', ''),
   (5, '検証 葵', '', '', 'U12345678');
+UPDATE staffs SET role='session' WHERE id=1;
 
 INSERT INTO login_accounts (id, email, role, registered, staff_id) VALUES
   (1, 'staff@example.test', 'staff', 1, 1),
