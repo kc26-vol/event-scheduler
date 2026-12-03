@@ -1,0 +1,104 @@
+import { compareScreenshot, expect, test } from "./fixture";
+
+test(
+  "staff home shows the profile and daily shift TODOs",
+  { tag: ["@desktop", "@mobile"] },
+  async ({ page }) => {
+    await page.goto("/");
+    const todos = page.getByRole("region", { name: "TODO一覧", exact: true });
+    const shifts = todos.getByRole("region", {
+      name: "シフト希望",
+      exact: true,
+    });
+    await expect(
+      todos.getByRole("link", { name: /プロフィール画像/ }),
+    ).toBeVisible();
+    await expect(
+      shifts.getByRole("link", { name: "シフト希望を登録する" }),
+    ).toHaveAttribute("href", "/shift-preferences?section=availability");
+    await expect(
+      shifts.getByRole("link", { name: /12月7日.*のシフト希望/ }),
+    ).toContainText("未登録");
+    await compareScreenshot(todos, "home-todos.png");
+  },
+);
+
+test(
+  "availability bars show answered days and the selected day's schedule",
+  { tag: "@mobile" },
+  async ({ page }) => {
+    await page.goto("/shift-preferences?section=availability");
+    const editor = page.getByRole("group", {
+      name: "日ごとの活動希望",
+      exact: true,
+    });
+    const days = editor.getByRole("region", { name: "日付別の希望時間帯" });
+    await expect(days.getByRole("button")).toHaveCount(4);
+    await days.getByRole("button", { name: /12月6日/ }).tap();
+    await editor.getByRole("radio", { name: "この日は参加しない" }).check();
+    await days.getByRole("button", { name: /12月7日/ }).tap();
+    await editor.getByRole("radio", { name: "時間帯を指定" }).check();
+    await editor.getByRole("combobox", { name: "開始の時" }).selectOption("09");
+    await editor.getByRole("combobox", { name: "開始の分" }).selectOption("00");
+    await editor.getByRole("combobox", { name: "終了の時" }).selectOption("10");
+    await editor.getByRole("combobox", { name: "終了の分" }).selectOption("00");
+    await expect(
+      days.getByRole("button", { name: /12月6日.*参加なし/ }),
+    ).toBeVisible();
+    await expect(
+      days.getByRole("button", { name: /12月8日.*未入力/ }),
+    ).toBeVisible();
+    const schedule = editor.getByRole("figure", {
+      name: /当日のスケジュール.*12月7日/,
+    });
+    for (const label of ["08:00", "18:00", "09:00–10:00"])
+      await expect(schedule.getByText(label, { exact: true })).toBeVisible();
+    await compareScreenshot(editor, "availability-bars.png");
+  },
+);
+
+test(
+  "the member directory pairs each name with its short profile",
+  { tag: "@desktop" },
+  async ({ page }) => {
+    await page.goto("/members");
+    const list = page.getByRole("list", { name: "メンバー一覧" });
+    const member = list.getByRole("link", { name: "検証 太郎" });
+    await expect(member).toHaveAccessibleDescription("会場案内チーム");
+    await expect(list.getByRole("listitem")).toHaveCount(5);
+    const avatar = list.getByRole("link", { name: "検証 海" }).locator("img");
+    await expect(avatar).toBeVisible();
+    await avatar.evaluate((image: HTMLImageElement) => image.decode());
+    await compareScreenshot(list, "member-directory.png");
+  },
+);
+
+test.describe("administrator", () => {
+  test.use({ storageState: ".e2e/admin.json" });
+  test(
+    "reception and period visibility have independent controls",
+    { tag: "@desktop" },
+    async ({ page }) => {
+      await page.goto("/settings");
+      const panel = page.getByRole("region", { name: "シフト希望の受付設定" });
+      const accepting = panel.getByRole("checkbox", {
+        name: "シフト希望を受け付ける",
+      });
+      const showPeriod = panel.getByRole("checkbox", {
+        name: "スタッフ画面に受付期間を表示する",
+      });
+      await expect(accepting).toBeChecked();
+      await expect(showPeriod).toBeVisible();
+      await expect(
+        panel.getByRole("button", { name: "受付設定を保存" }),
+      ).toBeDisabled();
+      await compareScreenshot(panel, "reception-settings.png");
+      const previousPeriod = await showPeriod.isChecked();
+      await accepting.uncheck();
+      await expect(showPeriod).toBeChecked({ checked: previousPeriod });
+      await expect(
+        panel.getByRole("button", { name: "受付設定を保存" }),
+      ).toBeEnabled();
+    },
+  );
+});
