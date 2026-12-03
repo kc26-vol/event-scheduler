@@ -113,6 +113,7 @@ export function view(rows: Rows) {
     (r) =>
       ({
         ...r,
+        bio: r.bio ?? "",
         emergency_contact: r.emergency_contact ?? "",
         role: String(r.role ?? "")
           .split(",")

@@ -1,0 +1,167 @@
+.panel {
+  --panel-gutter: clamp(1rem, 3vw, 1.5rem);
+  width: 100%;
+  max-width: 48rem;
+  padding: 0 var(--panel-gutter) var(--panel-gutter);
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.heading,
+.bioLabel,
+.identity,
+.photoActions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem 1rem;
+}
+.heading,
+.bioLabel {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.heading {
+  margin: 0 calc(-1 * var(--panel-gutter)) 1rem;
+  padding: 0.85rem var(--panel-gutter);
+  border-bottom: 1px solid var(--outline);
+  border-radius: 12px 12px 0 0;
+  background: var(--surface-tint);
+}
+.heading h2 {
+  margin: 0;
+}
+.heading a,
+.panel > p,
+.hint {
+  font-size: 0.9rem;
+}
+.hint {
+  margin: 0.35rem 0 1.25rem;
+  color: var(--muted);
+}
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  gap: 1.25rem;
+  border: 0;
+}
+.form {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.identity {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.photoControls {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+.name {
+  display: block;
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+}
+.photoActions {
+  flex-wrap: wrap;
+  gap: 0.3rem 0.8rem;
+  margin: 0.35rem 0;
+}
+.choose,
+.remove {
+  min-height: 40px;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.choose {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--outline-strong);
+  border-radius: 6px;
+  color: var(--primary-ink);
+  background: var(--surface);
+  overflow: hidden;
+}
+.choose:hover,
+.remove:hover {
+  background: var(--primary-soft);
+}
+.choose:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.choose input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  cursor: pointer;
+  opacity: 0;
+}
+.remove {
+  color: var(--primary-ink);
+  border: 0;
+  background: transparent;
+}
+.fields:disabled .choose {
+  opacity: 0.55;
+  cursor: default;
+}
+.bioLabel {
+  margin-bottom: 0.35rem;
+}
+.bioLabel label {
+  color: var(--text);
+  font-weight: 650;
+}
+.form textarea {
+  display: block;
+  resize: vertical;
+  line-height: 1.6;
+  min-height: 6.5rem;
+}
+.saved {
+  color: var(--success);
+  margin: 0;
+  font-size: 0.9rem;
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  font-size: 0.9rem;
+}
+.heading + .identity {
+  margin-top: 1rem;
+}
+.form [role="alert"] {
+  margin: 0;
+}
+.bio {
+  margin: 0.35rem 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 480px) {
+  .identity {
+    gap: 0.75rem;
+  }
+  .choose,
+  .remove {
+    min-height: 44px;
+  }
+}

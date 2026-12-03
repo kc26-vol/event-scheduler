@@ -24,6 +24,7 @@ export default async function Page({
   if (!account) redirect(reason ? "/login?error=" + reason : "/login");
   return (
     <AccountProfile
+      admin={account.role === "admin"}
       accountId={account.id}
       email={account.email}
       linked={await linkedProviders(env.DB, account.id)}

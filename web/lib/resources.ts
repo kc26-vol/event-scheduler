@@ -33,7 +33,7 @@ export const columns = {
   sessions:
     "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff category english_required group_id",
   staffs:
-    "name slack_name photo english_ok role max_hours experience_count emergency_contact",
+    "name slack_name photo bio english_ok role max_hours experience_count emergency_contact",
   lt_talks:
     "title speaker speaker_kana speaker_org speaker_title speaker_photo start_time end_time order is_representative",
   staff_skills_v2: "skill",
@@ -120,14 +120,17 @@ export async function bodyOf(req: Request): Promise<Record<string, any>> {
     return await req.json();
   return Object.fromEntries(await req.formData());
 }
-export async function upload(storage: R2Bucket, file: File) {
-  const ext = file.name.split(".").pop()?.toLowerCase();
+export async function upload(
+  storage: R2Bucket,
+  file: File,
+  ext = file.name.split(".").pop()?.toLowerCase(),
+) {
   check(
     ext && ["jpg", "jpeg", "png", "webp", "gif"].includes(ext),
     "画像形式が不正です",
   );
   const key = "uploads/" + crypto.randomUUID() + "." + ext;
-  await storage.put(key, file.stream(), {
+  await storage.put(key, file, {
     httpMetadata: { contentType: "image/" + (ext === "jpg" ? "jpeg" : ext) },
   });
   return "/" + key;

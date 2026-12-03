@@ -12,7 +12,10 @@ const providers = [
   ["github", "GitHub"],
 ] as const;
 
+import MemberProfileEditor from "./MemberProfileEditor";
+
 export default function AccountProfile({
+  admin,
   accountId,
   email,
   linked,
@@ -21,6 +24,7 @@ export default function AccountProfile({
   github,
   initialError,
 }: {
+  admin: boolean;
   accountId: number;
   email: string;
   linked: string[];
@@ -39,6 +43,7 @@ export default function AccountProfile({
         <h1>プロフィール設定</h1>
         <a href="/">マイページに戻る</a>
       </div>
+      <MemberProfileEditor isAdmin={admin} />
       <section aria-labelledby="login-methods">
         <h2 id="login-methods">ログイン方法</h2>
         <p>

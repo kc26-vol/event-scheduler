@@ -100,6 +100,7 @@ export interface Staff {
   name: string;
   slack_name: string;
   photo: string;
+  bio: string;
   english_ok: boolean;
   role: string[];
   max_hours: number;
@@ -109,6 +110,15 @@ export interface Staff {
   preferred_sessions: StaffPreferredSession[];
   availabilities: StaffAvailability[];
 }
+
+export type MemberProfile = Pick<Staff, "id" | "name" | "photo" | "bio">;
+export interface MemberProfileState {
+  member: MemberProfile | null;
+  version: string | null;
+  editable: boolean;
+}
+export const memberBioMaxLength = 800;
+export const memberPhotoMaxBytes = 2 * 1024 * 1024;
 
 export interface Assignment {
   id: number;

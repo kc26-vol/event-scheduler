@@ -1,5 +1,6 @@
 import { cookie, currentAccount, digest } from "./accounts";
 import { accountRoute, directoryRoute } from "./account-routes";
+import { memberProfileRoute } from "./member-profile";
 import { participantRead, participantRows } from "./visibility";
 import {
   check,
@@ -114,6 +115,8 @@ async function dispatch(
       });
     }
     check(prefix === "api", "Not found", 404);
+    if (area === "member-profile" && !parts.length)
+      return await memberProfileRoute(req, env, account);
     if (
       !parts.length &&
       (area === "shift-preferences" || area === "preference-window")
@@ -129,7 +132,9 @@ async function dispatch(
         const headers = {
           "X-Offline-Scope": digest("offline:" + cookie(req, "es_session")),
         };
-        return Response.json(view(participantRows(rows, null)), { headers });
+        return Response.json(view(participantRows(rows, null, false)), {
+          headers,
+        });
       }
       return Response.json(
         view(admin ? rows : participantRows(rows, account.staff_id)),

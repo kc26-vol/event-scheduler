@@ -49,6 +49,8 @@ export function emailAddress(input: unknown) {
 export const staffViewCookie = "es_staff_view";
 export const staffViewMarker = (req: Request) =>
   digest("staff-view:" + cookie(req, "es_session"));
+export const shiftPreviewMarker = (req: Request) =>
+  digest("shift-preview:" + cookie(req, "es_session"));
 
 export async function currentAccount(req: Request, env: Bindings) {
   const raw = cookie(req, "es_session");
@@ -63,11 +65,18 @@ export async function currentAccount(req: Request, env: Bindings) {
   if (!account) return null;
   const canSwitchView =
     env.DEVELOPMENT_ROLE_SWITCH === "1" && account.role === "admin";
-  const staffView =
-    canSwitchView && cookie(req, staffViewCookie) === staffViewMarker(req);
+  const marker = cookie(req, staffViewCookie);
+  const shiftPreview =
+    account.role === "admin" && marker === shiftPreviewMarker(req);
+  const staffView = canSwitchView && marker === staffViewMarker(req);
   return {
     ...account,
-    role: staffView ? ("staff" as const) : account.role,
+    role: staffView || shiftPreview ? ("staff" as const) : account.role,
+    previewMode: shiftPreview
+      ? ("shift" as const)
+      : staffView
+        ? ("staff" as const)
+        : null,
     canSwitchView,
   };
 }

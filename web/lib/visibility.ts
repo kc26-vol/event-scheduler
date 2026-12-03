@@ -19,7 +19,11 @@ export function participantRead(path: string[]) {
 }
 
 // Apply before building any nested schedule or assignment response.
-export function participantRows(rows: Rows, staffId: number | null): Rows {
+export function participantRows(
+  rows: Rows,
+  staffId: number | null,
+  includeBio = true,
+): Rows {
   return {
     ...rows,
     app_settings: [],
@@ -32,6 +36,7 @@ export function participantRows(rows: Rows, staffId: number | null): Rows {
             id: staff.id,
             name: staff.name,
             photo: staff.photo,
+            bio: includeBio ? (staff.bio ?? "") : "",
             role: staff.role,
           },
     ),
