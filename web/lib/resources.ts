@@ -199,6 +199,29 @@ function checkAdminPreferenceRanks(
     ranks.set(key, unchanged);
   }
 }
+function assignmentTargetDate(req: Request): string | null {
+  const dates = new URL(req.url).searchParams.getAll("target_date");
+  if (!dates.length) return null;
+  const [day] = dates;
+  const date = new Date(day + "T00:00:00Z");
+  check(
+    dates.length === 1 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+      Number.isFinite(date.getTime()) &&
+      date.toISOString().slice(0, 10) === day,
+    "対象日を確認してください",
+  );
+  return day;
+}
+
+function checkAssignmentDay(session: Session | undefined, targetDate: string) {
+  check(
+    session?.start_time.slice(0, 10) === targetDate,
+    "シフトの日程が変わりました。画面を更新して対象日を確認してください",
+    409,
+  );
+}
+
 export async function resources(
   req: Request,
   env: Bindings,
@@ -520,9 +543,15 @@ export async function resources(
       "Not found",
       404,
     );
+  const targetDate = table === "assignments" ? assignmentTargetDate(req) : null;
+  if (targetDate && record) {
+    const current = data.sessions.find((s) => s.id === record.session_id);
+    checkAssignmentDay(current, targetDate);
+  }
   if (method === "DELETE") {
     if (!part) {
       check(resource === "assignments", "Method not allowed", 405);
+      check(!targetDate, "日付指定で一括解除はできません");
       changes.push(db.prepare("DELETE FROM assignments"));
     } else {
       if (resource === "rooms")
@@ -666,6 +695,7 @@ export async function resources(
     const s = data.sessions.find((s) => s.id === merged.session_id),
       st = data.staffs.find((st) => st.id === merged.staff_id);
     check(s && st, "セッションまたはスタッフが見つかりません", 404);
+    if (targetDate) checkAssignmentDay(s, targetDate);
     check(
       !overlapsAllHands(s, data.sessions),
       "全員参加の時間には個別シフトを入れられません",
