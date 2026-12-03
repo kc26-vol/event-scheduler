@@ -9,6 +9,10 @@ import type {
   LTTalk,
 } from "./types";
 
+export type SchedulerMail = { from: string; subject: string; text: string } & (
+  { to: string } | { bcc: string[] }
+);
+
 export interface Bindings {
   DB: D1Database;
   STORAGE: R2Bucket;
@@ -18,12 +22,7 @@ export interface Bindings {
   APP_ORIGIN?: string;
   AUTH_EMAIL_FROM?: string;
   MAILER?: {
-    send(message: {
-      from: string;
-      to: string;
-      subject: string;
-      text: string;
-    }): Promise<unknown>;
+    send(message: SchedulerMail): Promise<unknown>;
   };
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_AUTH_DOMAIN?: string;

@@ -3,16 +3,20 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./client";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 import { Dialog } from "./Dialog";
+import AccountNotice from "./AccountNotice";
+import styles from "./AccountDirectory.module.css";
 
 type Member = {
   id: number;
   email: string;
+  emails: string[];
   role: "staff" | "admin";
   active: boolean;
   registered: boolean;
   staff_id: number | null;
 };
 type Staff = { id: number; name: string };
+type DirectoryEditor = "new" | { id: number; panel: "settings" | "emails" };
 
 export default function AccountDirectory({
   self,
@@ -28,7 +32,7 @@ export default function AccountDirectory({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
-  const [edit, setEdit] = useState<Member | "new" | null>(null);
+  const [edit, setEdit] = useState<DirectoryEditor | null>(null);
   const [search, setSearch] = useState("");
 
   async function load() {
@@ -39,8 +43,21 @@ export default function AccountDirectory({
   useEffect(() => {
     load().catch((error) => setError(error.message));
   }, []);
-  const selected = edit && edit !== "new" ? edit : null;
+  const selected =
+    edit && edit !== "new"
+      ? members.find((member) => member.id === edit.id)
+      : null;
   const editorTitle = selected ? selected.email + " の編集" : "登録対象の追加";
+  const changingEmails = edit && edit !== "new" && edit.panel === "emails";
+  const names = new Map<number | null, string>(
+    staff.map((person) => [person.id, person.name]),
+  );
+  const query = search.toLowerCase().trim();
+  const matching = members.filter((member) =>
+    [...member.emails, names.get(member.staff_id) ?? ""].some((value) =>
+      value.toLowerCase().includes(query),
+    ),
+  );
   function begin(value: typeof edit) {
     setEdit(value);
     setError("");
@@ -70,6 +87,10 @@ export default function AccountDirectory({
         await api("/api/accounts", "POST", {
           ...values,
           email: form.get("email"),
+          additionalEmails: String(form.get("additionalEmails") ?? "")
+            .split(",")
+            .map((address) => address.trim())
+            .filter(Boolean),
         });
       }
       await load().catch((error: Error) => setError(error.message));
@@ -86,6 +107,37 @@ export default function AccountDirectory({
     }
   }
 
+  async function changeEmail(method: "POST" | "DELETE", address: string) {
+    if (!selected || busy) return false;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    const email = address.trim().toLowerCase();
+    try {
+      await api("/api/accounts/" + selected.id + "/emails", method, { email });
+      setMembers((current) =>
+        current.map((member) => {
+          if (member.id !== selected.id) return member;
+          const others = member.emails.filter(
+            (item) => item !== member.email && item !== email,
+          );
+          if (method === "POST") others.push(email);
+          return { ...member, emails: [member.email, ...others.sort()] };
+        }),
+      );
+      await load().catch((error: Error) => setError(error.message));
+      setNotice(
+        email + (method === "POST" ? " を追加しました。" : " を削除しました。"),
+      );
+      return true;
+    } catch (error) {
+      setError((error as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main>
       {canSwitchView && <DevelopmentViewSwitch admin />}
@@ -94,13 +146,90 @@ export default function AccountDirectory({
         <a href="/">担当表に戻る</a>
       </div>
       <p>
-        スタッフと管理者のメールアドレスを登録します。各自が
+        1人につき1つのアカウントを登録します。本人には
         <a href="/login">ログインページ</a>
-        で登録済みのアドレスを入力し、届いたリンクを開くとログインできます。外部アカウントはプロフィール設定で連携できます。
+        を共有してください。別のメールアドレスは「メールを管理」で追加できます。外部アカウントは本人がプロフィール設定で連携できます。
       </p>
       {!edit && error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-      {edit && (
+      {!edit && notice && <p role="status">{notice}</p>}
+      {changingEmails && selected && (
+        <Dialog
+          title="メールアドレスの管理"
+          close={() => {
+            if (!busy) begin(null);
+          }}
+        >
+          <h2>メールアドレスの管理</h2>
+          <p>
+            <strong>{names.get(selected.staff_id) ?? selected.email}</strong>
+          </p>
+          <p>
+            どのアドレスでも同じアカウントにログインできます。お知らせは登録したすべてのアドレスに届きます。
+          </p>
+          <ul
+            className={styles.addressList}
+            aria-label="登録済みのメールアドレス"
+          >
+            {selected.emails.map((email) => (
+              <li key={email}>
+                <span>{email}</span>
+                {email === selected.email ? (
+                  <small>主アドレス</small>
+                ) : (
+                  <button
+                    type="button"
+                    className="light"
+                    disabled={busy}
+                    aria-label={email + " を削除"}
+                    onClick={() => void changeEmail("DELETE", email)}
+                  >
+                    削除
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              if (
+                await changeEmail(
+                  "POST",
+                  String(new FormData(form).get("email")),
+                )
+              )
+                form.reset();
+            }}
+          >
+            <label>
+              追加するメールアドレス
+              <input
+                name="email"
+                type="email"
+                required
+                autoComplete="off"
+                autoCapitalize="none"
+                disabled={busy}
+              />
+            </label>
+            {error && <p role="alert">{error}</p>}
+            {notice && <p role="status">{notice}</p>}
+            <div className="actions">
+              <button disabled={busy}>アドレスを追加</button>
+              <button
+                type="button"
+                className="light"
+                onClick={() => begin(null)}
+                disabled={busy}
+              >
+                閉じる
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+      {edit && !changingEmails && (
         <Dialog
           title={editorTitle}
           close={() => {
@@ -111,10 +240,32 @@ export default function AccountDirectory({
             <h2>{editorTitle}</h2>
             {error && <p role="alert">{error}</p>}
             {!selected && (
-              <label>
-                メールアドレス
-                <input name="email" type="email" required autoComplete="off" />
-              </label>
+              <>
+                <label>
+                  メールアドレス
+                  <input
+                    name="email"
+                    type="email"
+                    required
+                    autoComplete="off"
+                    autoCapitalize="none"
+                  />
+                </label>
+                <label>
+                  追加アドレス（任意）
+                  <input
+                    name="additionalEmails"
+                    type="email"
+                    multiple
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    aria-describedby="additional-email-hint"
+                  />
+                  <small id="additional-email-hint">
+                    本人の別のアドレスを入力します。複数ある場合は半角カンマで区切ってください。
+                  </small>
+                </label>
+              </>
             )}
             <label>
               権限
@@ -171,7 +322,7 @@ export default function AccountDirectory({
       )}
       <div className="filters">
         <label>
-          メールアドレスで検索
+          氏名・メールアドレスで検索
           <input
             type="search"
             value={search}
@@ -185,15 +336,27 @@ export default function AccountDirectory({
       {!ready ? (
         <p>読み込み中…</p>
       ) : (
-        <ul aria-label="アカウント一覧" style={{ padding: 0 }}>
-          {members
-            .filter((row) =>
-              row.email.toLowerCase().includes(search.trim().toLowerCase()),
-            )
-            .map((row) => (
+        <>
+          {!matching.length && (
+            <p>
+              {query
+                ? "一致するアカウントはありません。"
+                : "登録対象を追加してください。"}
+            </p>
+          )}
+          <ul aria-label="アカウント一覧" className={styles.members}>
+            {matching.map((row) => (
               <li key={row.id} className="row">
-                <div>
-                  <strong>{row.email}</strong> {row.id === self && "（自分）"}
+                <div className={styles.member}>
+                  <strong>{names.get(row.staff_id) ?? row.email}</strong>{" "}
+                  {row.id === self && "（自分）"}
+                  {row.emails
+                    .filter(
+                      (email) => row.staff_id !== null || email !== row.email,
+                    )
+                    .map((email) => (
+                      <small key={email}>{email}</small>
+                    ))}
                   <small>
                     {row.role === "admin" ? "管理者" : "スタッフ"} ·{" "}
                     {!row.active
@@ -201,24 +364,35 @@ export default function AccountDirectory({
                       : row.registered
                         ? "登録済み"
                         : "初回登録待ち"}
-                    {row.staff_id != null &&
-                      " · " +
-                        (staff.find((person) => person.id === row.staff_id)
-                          ?.name ?? "")}
                   </small>
                 </div>
-                <button
-                  type="button"
-                  className="light"
-                  disabled={busy}
-                  onClick={() => begin(row)}
-                  aria-label={row.email + " を編集"}
-                >
-                  編集
-                </button>
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="light"
+                    disabled={busy}
+                    onClick={() => begin({ id: row.id, panel: "settings" })}
+                    aria-label={row.email + " を編集"}
+                  >
+                    編集
+                  </button>
+                  <button
+                    type="button"
+                    className="light"
+                    disabled={busy}
+                    onClick={() => begin({ id: row.id, panel: "emails" })}
+                    aria-label={row.email + " のメールを管理"}
+                  >
+                    メールを管理
+                  </button>
+                  {Boolean(row.active) && (
+                    <AccountNotice accountId={row.id} emails={row.emails} />
+                  )}
+                </div>
               </li>
             ))}
-        </ul>
+          </ul>
+        </>
       )}
     </main>
   );

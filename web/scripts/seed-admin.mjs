@@ -39,7 +39,7 @@ async function seed(query, email) {
   const { meta } = await query(seedAdminSQL, [
     normalizeInitialAdminEmail(email),
   ]);
-  return meta.changes === 1;
+  return meta.changes > 0;
 }
 
 export function seedLocalAdmin(db, email) {

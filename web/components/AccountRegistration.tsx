@@ -37,7 +37,9 @@ export default function AccountRegistration({ busy, onBusyChange }: Props) {
 
   return (
     <form onSubmit={submit}>
-      <p>登録時に使用したメールアドレスにログインリンクを送信します。</p>
+      <p>
+        登録済みのメールアドレスを入力してください。そのアドレスにログインリンクが届きます。
+      </p>
       <label>
         メールアドレス
         <input

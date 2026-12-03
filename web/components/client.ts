@@ -1,5 +1,15 @@
 import type { Schedule } from "@/lib/db";
 import type { Session, Staff } from "@/lib/types";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    detail: string,
+  ) {
+    super(detail);
+  }
+}
+
 export async function api<T = any>(
   url: string,
   method = "GET",
@@ -22,7 +32,7 @@ export async function api<T = any>(
     try {
       detail = ((await r.json()) as { detail: string }).detail || detail;
     } catch {}
-    throw Error(detail);
+    throw new ApiError(r.status, detail);
   }
   return (r.status === 204 ? undefined : await r.json()) as T;
 }

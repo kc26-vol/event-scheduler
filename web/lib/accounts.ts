@@ -72,6 +72,20 @@ export async function currentAccount(req: Request, env: Bindings) {
   };
 }
 
+export async function accountEmails(
+  db: D1Database,
+  accountId: number,
+): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT e.email FROM login_account_emails e JOIN login_accounts a ON a.id=e.account_id
+     WHERE e.account_id=? ORDER BY (e.email=a.email) DESC,e.email`,
+    )
+    .bind(accountId)
+    .all<{ email: string }>();
+  return results.map(({ email }) => email);
+}
+
 export async function linkedProviders(db: D1Database, accountId: number) {
   const { results } = await db
     .prepare(
@@ -115,7 +129,7 @@ export async function redeemEmailLink(db: D1Database, link: string) {
     db.prepare("DELETE FROM login_sessions WHERE expires_at<=?").bind(stamp),
     db
       .prepare(
-        `INSERT INTO login_sessions(token_hash,account_id,expires_at) SELECT ?,a.id,? FROM login_links l
+        `INSERT INTO login_sessions(token_hash,account_id,expires_at,email) SELECT ?,a.id,?,l.email FROM login_links l
       JOIN login_accounts a ON a.id=l.account_id WHERE l.token_hash=? AND l.expires_at>? AND a.active=1`,
       )
       .bind(hash, stamp + sessionLifetime, digest(link), stamp),
