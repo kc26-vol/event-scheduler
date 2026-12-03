@@ -51,22 +51,60 @@ async function signInWithEmailLink(page, path, email) {
 
 async function verifyGithubButton(page, intent) {
   const returnTo = page.url();
+  const start = url + "/auth/github-start";
   const authorize = "https://github.com/login/oauth/authorize?**";
-  await page.route(authorize, (route) => route.fulfill({ body: "GitHub" }), {
-    times: 1,
-  });
+  const release = Promise.withResolvers();
+  const fulfilled = Promise.withResolvers();
+  let intercepted = false;
+  const holdAuthorization = async (route) => {
+    intercepted = true;
+    try {
+      await release.promise;
+      await route.fulfill({ body: "GitHub" });
+    } finally {
+      fulfilled.resolve();
+    }
+  };
+  let starts = 0;
+  const observe = (request) => {
+    if (request.url() === start && request.method() === "POST") starts++;
+  };
   const label = intent === "login" ? "GitHub でログイン" : "GitHub と連携する";
-  const [response] = await Promise.all([
-    page.waitForResponse(url + "/auth/github-start"),
-    page.getByRole("button", { name: label, exact: true }).click(),
-  ]);
-  assert.equal(response.status(), 200);
-  assert.equal(response.request().postDataJSON().intent, intent);
-  await page.waitForURL(authorize);
-  assert.equal(
-    new URL(page.url()).searchParams.get("redirect_uri"),
-    url + "/auth/github-callback",
-  );
+  const button = page.getByRole("button", { name: label, exact: true });
+  await button.scrollIntoViewIfNeeded();
+  const renderedButton = await button.elementHandle();
+  const box = await button.boundingBox();
+  assert.ok(box);
+  await page.route(authorize, holdAuthorization);
+  page.on("request", observe);
+  try {
+    const [response] = await Promise.all([
+      page.waitForResponse(start),
+      page.waitForRequest(authorize),
+      button.click({ noWaitAfter: true }),
+    ]);
+    assert.equal(response.status(), 200);
+    assert.equal(response.request().postDataJSON().intent, intent);
+    if (intent === "link") {
+      // A slow provider must not allow a second start while this form is visible.
+      // A fresh locator waits for the pending navigation. This handle belongs
+      // to the original document, which the user can still see and tap.
+      assert.ok(await renderedButton.evaluate((element) => element.disabled));
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    }
+    release.resolve();
+    await page.waitForURL(authorize);
+    assert.equal(starts, 1);
+    assert.equal(
+      new URL(page.url()).searchParams.get("redirect_uri"),
+      url + "/auth/github-callback",
+    );
+  } finally {
+    release.resolve();
+    if (intercepted) await fulfilled.promise;
+    page.off("request", observe);
+    await page.unroute(authorize, holdAuthorization);
+  }
   await page.goto(returnTo);
 }
 
@@ -286,6 +324,90 @@ async function verifyShiftPreview(page) {
   );
 }
 
+async function verifyProfileDraftNavigation(page, staffId) {
+  const profileUrl = page.url();
+  const view = page.getByRole("link", { name: "プロフィールを見る" });
+  const bio = page.getByRole("textbox", { name: "自己紹介", exact: true });
+  const save = page.getByRole("button", { name: "プロフィールを保存" });
+  const savedBio = await bio.inputValue();
+  const draftBio = "移動前の未保存の自己紹介";
+
+  async function dismissLeave(click) {
+    const prompt = page.waitForEvent("dialog").then(async (dialog) => {
+      assert.equal(dialog.type(), "beforeunload");
+      await dialog.dismiss();
+    });
+    await Promise.all([prompt, click()]);
+    assert.equal(page.url(), profileUrl);
+  }
+
+  await bio.fill(draftBio);
+  await dismissLeave(() => view.click({ noWaitAfter: true }));
+  assert.equal(await bio.inputValue(), draftBio);
+
+  const provider = page.getByRole("button", { name: "GitHub と連携する" });
+  const authorize = "https://github.com/login/oauth/authorize?**";
+  const localAuthorization = (route) => route.fulfill({ body: "GitHub" });
+  await page.route(authorize, localAuthorization);
+  try {
+    await dismissLeave(() => provider.click({ noWaitAfter: true }));
+    await page.getByRole("button", { name: "GitHub と連携する", disabled: false }).waitFor();
+  } finally {
+    await page.unroute(authorize, localAuthorization);
+  }
+  assert.equal(await bio.inputValue(), draftBio);
+  await bio.fill(savedBio);
+  assert.ok(await save.isDisabled());
+
+  await page.getByLabel("プロフィール写真を選択").setInputFiles({
+    name: "draft.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2X8AAAAASUVORK5CYII=", "base64"),
+  });
+  await dismissLeave(() => view.click({ noWaitAfter: true }));
+  await page.getByRole("button", { name: "選択を取り消す" }).click();
+  assert.ok(await save.isDisabled());
+  await view.click();
+  await page.waitForURL(url + "/members/" + staffId);
+  await page.goto(profileUrl);
+  assert.equal(await bio.inputValue(), savedBio);
+
+  await bio.fill("期限切れの編集内容");
+  const endpoint = url + "/api/member-profile";
+  await page.context().clearCookies({ name: "es_session" });
+  const dialogs = [];
+  let signIns = 0;
+  let reloads = 0;
+  const leave = async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.accept();
+  };
+  const observe = (request) => {
+    if (request.isNavigationRequest() && request.url() === url + "/login") signIns++;
+    if (request.url() === endpoint && request.method() === "GET") reloads++;
+  };
+  page.on("dialog", leave);
+  page.on("request", observe);
+  try {
+    const [denied] = await Promise.all([
+      page.waitForResponse((res) => res.url() === endpoint && res.request().method() === "PUT"),
+      save.click(),
+    ]);
+    assert.equal(denied.status(), 401);
+    await page.getByRole("textbox", { name: "メールアドレス", exact: true }).waitFor();
+    assert.equal(page.url(), url + "/login");
+    assert.equal(signIns, 1);
+    assert.equal(reloads, 0);
+    assert.ok(dialogs.length <= 1 && dialogs.every((type) => type === "beforeunload"));
+  } finally {
+    page.off("request", observe);
+    page.off("dialog", leave);
+  }
+  await signInWithEmailLink(page, "/login", "crew@example.test");
+  await page.goto(profileUrl);
+  assert.equal(await bio.inputValue(), savedBio);
+}
+
 async function verifyShiftPreferences(
   adminPage,
   staffPage,
@@ -316,6 +438,7 @@ async function verifyShiftPreferences(
   assert.equal(await portrait.getAttribute("href"), "/profile#member-photo");
   await bio.click();
   await staffPage.waitForURL(url + "/profile#member-bio");
+  await verifyProfileDraftNavigation(staffPage, staffId);
   await staffPage
     .getByRole("textbox", { name: "自己紹介", exact: true })
     .fill("当日は受付を担当します。");
