@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useState } from "react";
 import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import {
   activityTimestamp,
@@ -11,8 +11,10 @@ import {
   normalizeAvailabilityRanges,
   rangesOnDay,
   replaceDayRanges,
+  withinOneActivityDay,
   type DayAnswer,
 } from "@/lib/activity-timeline";
+import { eventDateTime } from "@/lib/event-time";
 import styles from "./Availability.module.css";
 import { AvailabilityClock } from "./AvailabilityClock";
 import { AvailabilityTimeline } from "./AvailabilityTimeline";
@@ -30,21 +32,31 @@ export function availabilityKey(range: AvailabilityRange) {
 }
 
 function rangeLabel(range: AvailabilityRange, days: ActivityDay[]) {
-  const japanLocal = (value: string) => {
-    const time = activityTimestamp(value);
-    return Number.isFinite(time)
-      ? new Date(time + 9 * 3_600_000).toISOString()
-      : value.replace(" ", "T");
-  };
-  const start = japanLocal(range.start_time);
-  const end = japanLocal(range.end_time);
+  const start = eventDateTime(range.start_time);
+  const end = eventDateTime(range.end_time);
+  const clock = (local: string) =>
+    local
+      .slice(11)
+      .replace(/\+09:00$/, "")
+      .replace(/\.0+$/, "")
+      .replace(/^(\d{2}:\d{2}):00$/, "$1");
   const day = start.slice(0, 10);
   const endDay = end.slice(0, 10);
+  const startClock = clock(start);
+  const endClock = clock(end);
+  let endLabel = endClock;
+  if (day !== endDay) {
+    const finishesAtMidnight = endClock === "00:00" && withinOneActivityDay(
+      activityTimestamp(range.start_time),
+      activityTimestamp(range.end_time),
+    );
+    endLabel = finishesAtMidnight ? "24:00" : `${eventDayLabel(endDay)} ${endClock}`;
+  }
   const startLabel = eventDayLabel(day);
   const activityDay = days.find((d) => d.date === day);
   const fullShift =
     activityDay && dayAnswer(activityDay, rangesOnDay(day, [range])) === "full";
-  const nonparticipating = isNonparticipatingDay(range);
+  const nonparticipating = startClock === "00:00" && endLabel === "24:00" && isNonparticipatingDay(range);
   const exclusion = range.kind === "unavailable" && !nonparticipating;
   const label = nonparticipating
     ? "この日は参加しない"
@@ -55,7 +67,7 @@ function rangeLabel(range: AvailabilityRange, days: ActivityDay[]) {
         : "活動可能";
   const times = nonparticipating
     ? startLabel
-    : `${startLabel} ${start.slice(11, 16)} 〜 ${endDay !== day ? eventDayLabel(endDay) + " " : ""}${end.slice(11, 16)}`;
+    : `${startLabel} ${startClock} 〜 ${endLabel}`;
   return { label, times, exclusion };
 }
 
@@ -284,7 +296,8 @@ export function AvailabilityInput({
       ? { ranges: updated, incompleteDays }
       : null;
   }, [drafts, ranges, days]);
-  useEffect(() => {
+  // Keep the submit button in sync with the clock fields before the browser paints.
+  useLayoutEffect(() => {
     onPendingChange?.(pending);
   }, [onPendingChange, pending]);
   const visibleRanges = pending?.ranges ?? ranges;
