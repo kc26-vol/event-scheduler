@@ -45,6 +45,13 @@ export interface LTTalk {
   is_representative: number;
 }
 
+export interface SessionSpeaker {
+  name: string;
+  role: "speaker" | "moderator";
+  profile_url: string;
+  photo_url: string;
+}
+
 export interface Session {
   id: number;
   title: string;
@@ -56,6 +63,7 @@ export interface Session {
   speaker_org: string;
   speaker_title: string;
   speaker_profile: string;
+  speakers?: SessionSpeaker[];
   start_time: string;
   end_time: string;
   room_id: number;

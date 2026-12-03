@@ -92,6 +92,8 @@ async function dispatch(
         const referenced = await env.DB.prepare(
           "SELECT 1 WHERE EXISTS(SELECT 1 FROM staffs WHERE photo=?1) " +
             "OR EXISTS(SELECT 1 FROM sessions WHERE speaker_photo=?1) " +
+            "OR EXISTS(SELECT 1 FROM sessions s, json_each(s.speakers_json) p " +
+            "WHERE json_extract(p.value,'$.photo_url')=?1) " +
             "OR EXISTS(SELECT 1 FROM lt_talks WHERE speaker_photo=?1) " +
             "OR EXISTS(SELECT 1 FROM venue_maps WHERE image=?1)",
         )

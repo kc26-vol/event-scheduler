@@ -92,13 +92,14 @@ export function view(rows: Rows) {
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
   const sessions: Session[] = rows.sessions
     .map(
-      (r) =>
+      ({ speakers_json, ...r }) =>
         ({
           ...r,
           start_time: String(r.start_time).replace(" ", "T"),
           end_time: String(r.end_time).replace(" ", "T"),
           room: roomMap.get(Number(r.room_id)) ?? null,
           english_required: !!r.english_required,
+          speakers: JSON.parse(String(speakers_json ?? "[]")),
           lt_talks: rows.lt_talks
             .filter((t) => t.session_id === r.id)
             .sort(

@@ -16,6 +16,7 @@ import {
 import { durationRange, fields } from "./resources";
 import { overlapsAllHands } from "./assign";
 import type { Session } from "./types";
+import { sessionSpeakers } from "./session-speakers";
 
 const safeImage = /^uploads\/[\w.-]+\.(jpg|jpeg|gif|webp|png)$/i;
 const maxBytes = 32 * 1024 * 1024;
@@ -57,6 +58,7 @@ export async function backup(env: Bindings, rows: Rows) {
       ...rows.staffs.map((r) => r.photo),
       ...rows.venue_maps.map((r) => r.image),
       ...rows.sessions.map((r) => r.speaker_photo),
+      ...d.sessions.flatMap((s) => (s.speakers ?? []).map((p) => p.photo_url)),
       ...rows.lt_talks.map((r) => r.speaker_photo),
     ].filter(Boolean),
   );
@@ -142,7 +144,10 @@ export async function restore(env: Bindings, file: File, revision: number) {
     for (const r of data[t] ?? []) add(t, r);
   for (const s of data.sessions) {
     durationRange(s);
-    add("sessions", s);
+    const speakers = sessionSpeakers(s.speakers ?? [], (path) =>
+      uploads.get(path),
+    );
+    add("sessions", s, { speakers_json: JSON.stringify(speakers) });
     for (const t of s.lt_talks ?? []) add("lt_talks", t, { session_id: s.id });
   }
   for (const s of data.staffs) {
@@ -202,6 +207,13 @@ export async function restore(env: Bindings, file: File, revision: number) {
     await env.STORAGE.put(
       key.slice(1),
       new Uint8Array(files[original.slice(1)]).buffer,
+      {
+        httpMetadata: {
+          contentType:
+            "image/" +
+            key.split(".").pop()!.toLowerCase().replace("jpg", "jpeg"),
+        },
+      },
     );
   // Old objects can still be referenced by published snapshots. Only switch rows once all new objects exist.
   await write(db, revision, changes);

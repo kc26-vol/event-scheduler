@@ -1,6 +1,10 @@
+from copy import deepcopy
+import json
+from zipfile import ZipFile
+
 import pytest
 
-from scripts.ossj_2026_program import program
+from scripts.ossj_2026_program import program, write_archive
 
 
 CALENDAR = r"""BEGIN:VCALENDAR
@@ -47,3 +51,30 @@ def test_public_agenda_imports_facts_with_jst_roles_and_no_staffing_assumptions(
 def test_agenda_update_between_downloads_does_not_silently_omit_events():
     with pytest.raises(ValueError, match="different events"):
         program(CALENDAR, LISTING.replace('id="abc123"', 'id="def456"'))
+
+
+def test_portraits_belong_to_the_named_profile_and_are_embedded_once(tmp_path):
+    anchor = '<a class="sched-avatar" href="moderator/first"><img src="//avatars.sched.co/a/b/1/avatar.jpg?9"></a>'
+    listing = LISTING.replace('<h2>', anchor + '<h2>', 1)
+    data = program(CALENDAR, listing)
+    speakers = data["sessions"][0]["speakers"]
+    assert speakers[0]["role"] == "moderator"
+    assert speakers[0]["profile_url"].endswith("/moderator/first")
+    assert speakers[0]["photo_url"] == "https://avatars.sched.co/a/b/1/avatar.jpg?9"
+    assert speakers[1]["photo_url"] == ""
+    data["sessions"].append({**deepcopy(data["sessions"][0]), "id": 2})
+    reads = []
+    def photo(url):
+        reads.append(url)
+        return bytes.fromhex("ffd8ffffd9")
+    path = tmp_path / "program.zip"
+    write_archive(path, data, photo)
+    with ZipFile(path) as archive:
+        sessions = json.loads(archive.read("data.json"))["sessions"]
+        key = sessions[0]["speakers"][0]["photo_url"]
+        assert sessions[1]["speakers"][0]["photo_url"] == key
+        assert len(archive.namelist()) == 2
+        assert archive.read(key[1:]).startswith(bytes.fromhex("ffd8ff"))
+        assert reads == [speakers[0]["photo_url"]]
+    with pytest.raises(ValueError, match="different profiles"):
+        program(CALENDAR, listing.replace('class="sched-avatar" href="moderator/first"', 'class="sched-avatar" href="speaker/second"'))

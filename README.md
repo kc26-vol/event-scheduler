@@ -25,10 +25,17 @@
 公式の合同プログラムから、日時（日本時間）・部屋・トラック・登壇者・各企画のリンクを収めた復元用 ZIP を生成できます。前日の受付、Automotive Linux Summit、Embedded Linux Conference Asia の企画も含みます。[Linux Foundation の公式日程](https://events.linuxfoundation.org/open-source-summit-japan/program/schedule/)・[合同プログラム](https://ossjapan2026.sched.com/)
 
 ```sh
-python3 scripts/ossj_2026_program.py backups/ossj-2026-program.zip
+uv run python scripts/ossj_2026_program.py backups/ossj-2026-program.zip
 ```
 
 管理者で「入出力」→「バックアップから復元」を開き、生成した ZIP を選択します。復元すると現在の企画・スタッフ・配置・イベント設定を置き換えるため、空のイベントへの初回投入に使用してください。公式日程に記載のない部屋の定員と必要スタッフ数は 0 で取り込みます。配置を始める前に必要人数を設定してください。日程を再取得する際は新しい出力ファイル名を指定します。
+
+ZIP には公式の登壇者プロフィールへのリンクと掲載写真が含まれます。すでに企画を登録したローカル環境へ写真を追加する場合は、新しく生成した ZIP を指定して次のコマンドを実行します。公式の企画リンクと登壇者表記が一致した予定だけを更新し、同じ写真は一度だけ保存します。
+
+```sh
+cd web
+node --import tsx scripts/import-ossj-speakers.ts ../backups/ossj-2026-program.zip
+```
 
 ### 主な機能
 

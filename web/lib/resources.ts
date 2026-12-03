@@ -218,6 +218,7 @@ export async function resources(
                   description,
                   notes,
                   lt_talks,
+                  speakers,
                   speaker_profile,
                   speaker_photo,
                   speaker_kana,
@@ -411,10 +412,13 @@ export async function resources(
       method === "PUT" && Array.isArray(body),
       "トーク一覧を指定してください",
     );
+    const representative =
+      body.filter((t) => t.is_representative).at(-1)?.speaker ?? "";
     await write(db, version, [
       db.prepare("DELETE FROM lt_talks WHERE session_id=?").bind(id),
       update(db, "sessions", id, {
-        speaker: body.filter((t) => t.is_representative).at(-1)?.speaker ?? "",
+        speaker: representative,
+        ...(record?.speaker !== representative && { speakers_json: "[]" }),
       }),
       ...body.map((t, i) =>
         insert(db, "lt_talks", {
@@ -520,6 +524,13 @@ export async function resources(
   if (mediaKey && body[mediaKey] instanceof File)
     body[mediaKey] = await upload(env.STORAGE, body[mediaKey]);
   const values = fields(table, body);
+  if (
+    table === "sessions" &&
+    record &&
+    "speaker" in values &&
+    values.speaker !== record.speaker
+  )
+    values.speakers_json = "[]";
   const merged = { ...record, ...values };
   if (table === "rooms")
     check(
