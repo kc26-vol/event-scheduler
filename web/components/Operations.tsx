@@ -34,7 +34,9 @@ export default function Operations(props: Props) {
     [result, setResult] = useState(""),
     [failure, setFailure] = useState(""),
     [date, setDate] = useState(""),
-    [selected, setSelected] = useState(0);
+    [selection, setSelection] = useState<{ day: string; id: number } | null>(
+      null,
+    );
   const dates = [
     ...new Set(data.sessions.map((s) => s.start_time.slice(0, 10))),
   ];
@@ -66,8 +68,13 @@ export default function Operations(props: Props) {
       const v = form(e);
       act(() => fn(v));
     };
-  const day = date || dates[0] || "",
-    session = data.sessions.find((s) => s.id === selected);
+  const day = dates.includes(date) ? date : (dates[0] ?? "");
+  const daySessions = data.sessions.filter((s) => s.start_time.startsWith(day));
+  const session =
+    selection?.day === day
+      ? daySessions.find((s) => s.id === selection.id)
+      : undefined;
+  const targetDateQuery = "?target_date=" + encodeURIComponent(day);
   return (
     <section className="operations">
       {failure && <p role="alert">{failure}</p>}
@@ -77,9 +84,7 @@ export default function Operations(props: Props) {
           <p>全員参加の時間には個別シフトを配置できません。</p>
           <form
             onSubmit={onForm(async (b) => {
-              const ids = data.sessions
-                .filter((s) => s.start_time.startsWith(day))
-                .map((s) => s.id);
+              const ids = daySessions.map((s) => s.id);
               if (!ids.length) throw Error("セッションがありません");
               const r = await api<ReturnType<typeof plan>["report"]>(
                 "/api/assignments/auto-assign",
@@ -106,7 +111,10 @@ export default function Operations(props: Props) {
               <select
                 required
                 value={day}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  setSelection(null);
+                }}
               >
                 {dates.map((d) => (
                   <option key={d}>{d}</option>
@@ -144,24 +152,26 @@ export default function Operations(props: Props) {
           <label>
             セッション
             <select
-              value={selected || ""}
-              onChange={(e) => setSelected(Number(e.target.value))}
+              value={session?.id ?? ""}
+              onChange={(e) =>
+                setSelection(
+                  e.target.value ? { day, id: Number(e.target.value) } : null,
+                )
+              }
             >
               <option value="">選択してください</option>
-              {data.sessions
-                .filter((s) => s.start_time.startsWith(day))
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {shortTime(s.start_time)} {s.title}
-                  </option>
-                ))}
+              {daySessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {shortTime(s.start_time)} {s.title}
+                </option>
+              ))}
             </select>
           </label>
           {session && (
             <>
               <ul>
                 {data.assignments
-                  .filter((a) => a.session_id === selected)
+                  .filter((a) => a.session_id === session.id)
                   .map((a) => (
                     <li key={a.id}>
                       {data.staffs.find((st) => st.id === a.staff_id)?.name}{" "}
@@ -169,7 +179,11 @@ export default function Operations(props: Props) {
                         className="light"
                         onClick={() =>
                           act(
-                            () => api("/api/assignments/" + a.id, "DELETE"),
+                            () =>
+                              api(
+                                "/api/assignments/" + a.id + targetDateQuery,
+                                "DELETE",
+                              ),
                             "配置を解除しました",
                           )
                         }
@@ -181,9 +195,9 @@ export default function Operations(props: Props) {
               </ul>
               <form
                 onSubmit={onForm((b) =>
-                  api("/api/assignments", "POST", {
+                  api("/api/assignments" + targetDateQuery, "POST", {
                     staff_id: Number(b.staff_id),
-                    session_id: selected,
+                    session_id: session.id,
                   }),
                 )}
               >

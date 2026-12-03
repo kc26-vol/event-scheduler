@@ -25,7 +25,7 @@ export async function api<T = any>(
   });
   if (r.status === 401) {
     location.assign("/login");
-    throw Error("ログインが必要です");
+    throw new ApiError(r.status, "ログインが必要です");
   }
   if (!r.ok) {
     let detail = r.statusText;
