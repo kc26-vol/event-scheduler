@@ -19,5 +19,5 @@
   "images": { "binding": "IMAGES" },
   "send_email": [{ "name": "MAILER" }],
   "triggers": { "crons": ["*/5 * * * *"] },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true, "redact_query_string": true }
 }

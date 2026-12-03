@@ -2,6 +2,37 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { prepare } from "../scripts/prepare-cloudflare.mjs";
 import { seedAdminSQL, seedRemoteAdmin } from "../scripts/seed-admin.mjs";
+import { workerSecrets } from "../scripts/prepare-worker-secrets.mjs";
+
+test("deployment keeps GitHub available while switching providers", () => {
+  assert.throws(
+    () => workerSecrets({ FIREBASE_GITHUB_ENABLED: "1" }),
+    /GitHub sign-in is enabled/,
+  );
+  for (const incomplete of [
+    { OAUTH_GITHUB_CLIENT_ID: "test-id" },
+    { OAUTH_GITHUB_CLIENT_SECRET: "test-secret" },
+    { LINE_CHANNEL_ID: "test-id" },
+  ])
+    assert.throws(() => workerSecrets(incomplete), /together/);
+
+  assert.deepEqual(workerSecrets({}), {});
+  assert.deepEqual(workerSecrets({ FIREBASE_GITHUB_ENABLED: "0" }), {});
+  const credentials = {
+    LINE_CHANNEL_ID: "line-id",
+    LINE_CHANNEL_SECRET: "line-secret",
+    OAUTH_GITHUB_CLIENT_ID: "github-id",
+    OAUTH_GITHUB_CLIENT_SECRET: "github-secret",
+  };
+  for (const env of [
+    credentials,
+    { ...credentials, FIREBASE_GITHUB_ENABLED: "1" },
+  ])
+    assert.deepEqual(workerSecrets(env), {
+      LINE_CHANNEL_SECRET: "line-secret",
+      OAUTH_GITHUB_CLIENT_SECRET: "github-secret",
+    });
+});
 
 test("provision missing environment resources, then reuse their IDs on retry", async () => {
   const account = "a".repeat(32);
@@ -42,13 +73,14 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       ? {
           AUTH_EMAIL_FROM: "staff@example.org",
           LINE_CHANNEL_ID: "1234",
+          OAUTH_GITHUB_CLIENT_ID: "test-client",
+          OAUTH_GITHUB_CLIENT_SECRET: "test-secret",
           APP_ORIGIN: "https://event.example.org/",
         }
       : {
           AUTH_EMAIL_FROM: "staff@example.org",
           FIREBASE_PROJECT_ID: "my-staging",
           FIREBASE_API_KEY: "web-key",
-          FIREBASE_GITHUB_ENABLED: "1",
         };
     const result = await prepare(
       "staging",
@@ -58,6 +90,7 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       auth,
     );
     assert.equal(result.config.account_id, account);
+    assert.equal(result.config.observability.redact_query_string, true);
     assert.equal(result.config.d1_databases[0].database_id, uuid);
     assert.equal(result.config.r2_buckets[0].bucket_name, name + "-storage");
     assert.equal(
@@ -76,9 +109,10 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       attempt ? undefined : "my-staging.firebaseapp.com",
     );
     assert.equal(
-      result.config.vars.FIREBASE_GITHUB_ENABLED,
-      attempt ? undefined : "1",
+      result.config.vars.OAUTH_GITHUB_CLIENT_ID,
+      attempt ? "test-client" : undefined,
     );
+    assert.equal(result.config.vars.OAUTH_GITHUB_CLIENT_SECRET, undefined);
     assert.equal(
       result.config.vars.LINE_CHANNEL_ID,
       attempt ? "1234" : undefined,
@@ -124,7 +158,7 @@ test("reject incomplete login settings before provisioning storage", async () =>
   await assert.rejects(run({}), /AUTH_EMAIL_FROM/);
   const sender = { AUTH_EMAIL_FROM: "from@example.org" };
   await assert.rejects(
-    run({ ...sender, FIREBASE_GITHUB_ENABLED: "1" }),
+    run({ ...sender, FIREBASE_AUTH_DOMAIN: "example.firebaseapp.com" }),
     /FIREBASE_PROJECT_ID/,
   );
   await assert.rejects(

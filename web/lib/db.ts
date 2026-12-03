@@ -28,7 +28,8 @@ export interface Bindings {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_AUTH_DOMAIN?: string;
   FIREBASE_API_KEY?: string;
-  FIREBASE_GITHUB_ENABLED?: string;
+  OAUTH_GITHUB_CLIENT_ID?: string;
+  OAUTH_GITHUB_CLIENT_SECRET?: string;
   LINE_CHANNEL_ID?: string;
   LINE_CHANNEL_SECRET?: string;
 }

@@ -4,12 +4,12 @@ import { setting } from "@/lib/auth";
 import { getProviderConfig } from "@/lib/provider-config";
 import { bindings } from "@/lib/runtime";
 import Login from "./Login";
-import { recoveryMessage, type LineReason } from "@/lib/line-feedback";
+import { recoveryMessage, type knownReason } from "@/lib/line-feedback";
 
 export default async function AccountProviderPage({
   reason,
 }: {
-  reason?: LineReason | "provider";
+  reason?: ReturnType<typeof knownReason>;
 }) {
   const env = bindings();
   const req = new Request("https://scheduler.local", {

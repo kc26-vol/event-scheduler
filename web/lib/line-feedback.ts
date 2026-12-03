@@ -20,9 +20,21 @@ const messages = {
     "ログイン時にイベントの準備に失敗しました。同じ LINE アカウントで再度ログインし、繰り返す場合は管理者にご連絡ください。",
   "line-internal":
     "サーバーで LINE ログインを完了できませんでした。しばらくしてやり直し、繰り返す場合は管理者にご連絡ください。",
+  "github-state":
+    "GitHub ログインを開始したブラウザで、もう一度お試しください。",
+  "github-denied": "GitHub で認証がキャンセルされました。",
+  "github-session":
+    "ログインし直して、プロフィール設定から GitHub を連携してください。",
+  "github-account":
+    "この GitHub アカウントでログインするには、登録済みのメールでログインしてプロフィール設定から連携してください。",
+  "github-conflict":
+    "この GitHub アカウントを連携できません。既に連携されているアカウントを確認してください。",
+  "github-provider":
+    "GitHub での認証を完了できませんでした。もう一度お試しください。",
   provider: "アカウント認証を完了できませんでした。もう一度お試しください。",
 };
-export type LineReason = Exclude<keyof typeof messages, "provider">;
+export type LineReason = Extract<keyof typeof messages, `line-${string}`>;
+export type GithubReason = Extract<keyof typeof messages, `github-${string}`>;
 export function knownReason(value: unknown): keyof typeof messages | undefined {
   return typeof value === "string" && Object.hasOwn(messages, value)
     ? (value as keyof typeof messages)
