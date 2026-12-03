@@ -66,7 +66,7 @@ export default function Operations(props: Props) {
       const v = form(e);
       act(() => fn(v));
     };
-  const day = date || dates[0] || "";
+  const day = dates.includes(date) ? date : (dates[0] ?? "");
   const daySessions = data.sessions.filter((s) => s.start_time.startsWith(day));
   const session = daySessions.find((s) => s.id === selected);
   return (
