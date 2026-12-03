@@ -37,5 +37,5 @@ export async function compareScreenshot(target: Locator, name: string) {
       scale: "css",
     });
   }
-  await expect(target).toHaveScreenshot(name);
+  await expect.soft(target).toHaveScreenshot(name);
 }

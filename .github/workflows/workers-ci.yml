@@ -107,6 +107,9 @@ jobs:
             web/test-results/**/home-todos-actual.png
             web/test-results/**/home-todos-diff.png
             web/test-results/**/home-todos-missing.png
+            web/test-results/**/availability-days-actual.png
+            web/test-results/**/availability-days-diff.png
+            web/test-results/**/availability-days-missing.png
             web/test-results/**/availability-bars-actual.png
             web/test-results/**/availability-bars-diff.png
             web/test-results/**/availability-bars-missing.png

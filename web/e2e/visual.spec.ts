@@ -53,7 +53,16 @@ test(
     });
     for (const label of ["08:00", "18:00", "09:00–10:00"])
       await expect(schedule.getByText(label, { exact: true })).toBeVisible();
-    await compareScreenshot(editor, "availability-bars.png");
+    await compareScreenshot(days, "availability-days.png");
+    await compareScreenshot(schedule, "availability-bars.png");
+    // Missing or changed baselines have already failed the comparison above.
+    if (test.info().errors.length === 0) {
+      await editor.getByRole("radio", { name: "終日活動可能" }).check();
+      await expect(
+        schedule.getByText("08:00–18:00", { exact: true }),
+      ).toBeVisible();
+      await expect(schedule).not.toHaveScreenshot("availability-bars.png");
+    }
   },
 );
 
