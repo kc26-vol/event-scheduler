@@ -132,6 +132,20 @@ export function normalizeAvailabilityRanges(ranges: AvailabilityRange[]) {
     : canonical;
 }
 
+// Positive answers restrict their own Japan calendar days. Days with no
+// positive answer remain open except for any explicit exclusions.
+export function assignmentExclusions(ranges: AvailabilityRange[]): Interval[] {
+  const available = ranges.filter((r) => r.kind !== "unavailable");
+  const answeredDays = mergeAvailabilityRanges(available.map(calendarCoverage));
+  return [
+    ...ranges.filter((r) => r.kind === "unavailable"),
+    ...subtractRanges(answeredDays, available),
+  ].map((r) => ({
+    start: activityTimestamp(r.start_time),
+    end: activityTimestamp(r.end_time),
+  }));
+}
+
 export function excludeAvailabilityRange(
   ranges: AvailabilityRange[],
   date: string,

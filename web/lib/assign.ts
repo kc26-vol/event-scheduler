@@ -1,9 +1,9 @@
 import { check, type Schedule } from "./db";
 import {
   activityTimestamp as time,
-  normalizeAvailabilityRanges,
+  assignmentExclusions,
 } from "./activity-timeline";
-import type { AvailabilityRange, Session, Staff } from "./types";
+import type { Session, Staff } from "./types";
 
 type Pair = { session_id: number; staff_id: number; role: string };
 type Options = {
@@ -44,28 +44,6 @@ function preferenceScore(priority: number) {
   return priority <= 5 ? 100 - (priority - 1) * 20 : 20 / (priority - 4);
 }
 
-function isAvailable(ranges: AvailabilityRange[], session: Session) {
-  const start = time(session.start_time),
-    end = time(session.end_time);
-  const hasAvailableRanges = ranges.some(
-    (range) => range.kind !== "unavailable",
-  );
-  return (
-    (!hasAvailableRanges ||
-      ranges.some(
-        (range) =>
-          range.kind !== "unavailable" &&
-          time(range.start_time) <= start &&
-          time(range.end_time) >= end,
-      )) &&
-    !ranges.some(
-      (range) =>
-        range.kind === "unavailable" &&
-        time(range.start_time) < end &&
-        start < time(range.end_time),
-    )
-  );
-}
 export function permittedRoles(
   data: Schedule,
   session: Session,
@@ -115,11 +93,8 @@ export function plan(
     data.sessions.filter((s) => overlapsAllHands(s, allHands)).map((s) => s.id),
   );
   const staff = new Map(data.staffs.map((s) => [s.id, s]));
-  const availability = new Map(
-    data.staffs.map((s) => [
-      s.id,
-      normalizeAvailabilityRanges(s.availabilities),
-    ]),
+  const unavailable = new Map(
+    data.staffs.map((s) => [s.id, assignmentExclusions(s.availabilities)]),
   );
   const existing = data.assignments.filter(
     (a) => options.fill_only || !targetIds.has(a.session_id),
@@ -144,11 +119,13 @@ export function plan(
   const travel = travelMinutes(config);
   function eligible(st: Staff, s: Session, ignore?: Session) {
     const duties = shifts.get(st.id)!.filter((v) => v !== ignore);
+    const start = time(s.start_time),
+      end = time(s.end_time);
     return (
       !reserved.has(s.id) &&
       !blocked.get(st.id)?.has(s.id) &&
       st.role.some((r) => permittedRoles(data, s, config).includes(r)) &&
-      isAvailable(availability.get(st.id)!, s) &&
+      !unavailable.get(st.id)!.some((r) => r.start < end && start < r.end) &&
       duties
         .filter((d) => day(d) === day(s))
         .reduce((ms, d) => ms + duration(d), duration(s)) /

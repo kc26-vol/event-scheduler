@@ -145,6 +145,47 @@ test("offset-aware imported ranges and local shifts use the same Japan time", ()
   ]);
 });
 
+test("unanswered days stay open beside overnight availability and explicit absences", () => {
+  const windows = [
+    ["2030-05-10T00:30", "2030-05-10T01:00", true],
+    ["2030-05-10T01:00", "2030-05-10T01:30", false],
+    ["2030-05-11T10:00", "2030-05-11T11:00", true],
+    ["2030-05-11T23:45", "2030-05-12T00:15", false],
+    ["2030-05-12T10:00", "2030-05-12T11:00", false],
+    ["2030-05-13T10:00", "2030-05-13T11:00", true],
+  ] as const;
+  const data = schedule(
+    windows.map(([start, end], i) =>
+      session(i + 1, "", "", { start_time: start, end_time: end }),
+    ),
+    [staff(1)],
+    {
+      staff_availabilities: [
+        // A historic UTC range extends across midnight in Japan (22:00–01:00).
+        {
+          staff_id: 1,
+          start_time: "2030-05-09T13:00Z",
+          end_time: "2030-05-09T16:00Z",
+        },
+        {
+          staff_id: 1,
+          start_time: "2030-05-12T00:00",
+          end_time: "2030-05-13T00:00",
+          kind: "unavailable",
+        },
+      ],
+      staff_preferred_sessions: [{ staff_id: 1, session_id: 3, priority: 1 }],
+    },
+  );
+  for (const [i, [start, , allowed]] of windows.entries()) {
+    assert.equal(
+      plan(data, {}, { session_ids: [i + 1] }).added.length,
+      Number(allowed),
+      start,
+    );
+  }
+});
+
 test("legacy lower-ranked preferences retain priority over unrequested shifts", () => {
   const data = schedule(
     [session(1, "09:00", "10:00")],
