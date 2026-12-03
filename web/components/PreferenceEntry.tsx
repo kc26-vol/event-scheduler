@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivityDay } from "@/lib/activity-days";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -196,6 +196,7 @@ type Draft = {
 
 function EntryForm({
   saved,
+  online,
   endpoint,
   step,
   sessions,
@@ -207,6 +208,7 @@ function EntryForm({
   onSessionDetails,
 }: {
   saved: ShiftPreferences;
+  online: boolean;
   endpoint: string;
   step: string;
   sessions: Session[];
@@ -227,17 +229,41 @@ function EntryForm({
     ranges: saved.availabilities,
   };
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [pendingTime, setPendingTime] = useState<PendingTimes | null>(null);
+  const [timeEdit, setTimeEdit] = useState<{
+    base: Draft;
+    pending: PendingTimes;
+  } | null>(null);
+  const pendingTime = timeEdit?.pending;
+  // Even a partially selected clock owns the snapshot the volunteer started editing.
+  const rememberTime = useCallback(
+    (pending: PendingTimes | null) => {
+      setTimeEdit((previous) => {
+        if (!pending) return null;
+        if (previous?.pending === pending) return previous;
+        return {
+          pending,
+          base: previous?.base ?? {
+            version: saved.version,
+            ranges: saved.availabilities,
+            choices: [],
+          },
+        };
+      });
+    },
+    [saved.version, saved.availabilities],
+  );
   const [timeEditorKey, setTimeEditorKey] = useState(0);
   const incompleteTime = !!pendingTime?.incompleteDays.length;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const stale = !!draft && draft.version !== saved.version;
-  const current = (saved.accepting && draft) || baseline;
-  const { choices, ranges } = current;
+  const editing = draft ?? timeEdit?.base;
+  const stale = !!editing && editing.version !== saved.version;
+  const current = editing ?? baseline;
+  const { ranges } = current;
+  const choices = saved.accepting ? current.choices : baseline.choices;
   const submissionRanges = pendingTime?.ranges ?? ranges;
-  const disabled = busy || stale;
+  const disabled = !online || busy || stale;
   const nextHref = next ? preferenceHref(next) : "/";
   const nextLabel = !next
     ? "マイページに戻る"
@@ -301,7 +327,7 @@ function EntryForm({
           : { preferences: choices }),
       });
       setDraft(null);
-      setPendingTime(null);
+      setTimeEdit(null);
       setTimeEditorKey((key) => key + 1);
       const refreshed = await reload();
       if (next && refreshed) {
@@ -357,8 +383,8 @@ function EntryForm({
       )}
       {availability ? (
         <>
-          {saved.accepting && (
-            <>
+          {(saved.accepting || editing) && (
+            <div hidden={!saved.accepting}>
               <p className={styles.hint}>
                 日付を選んで活動希望を入力し、最後に全日程をまとめて登録してください（日本時間）。空欄の日は「指定なし」で登録されます。
               </p>
@@ -368,17 +394,17 @@ function EntryForm({
                 registered={done}
                 showRangeDetails
                 ranges={ranges}
-                disabled={disabled}
-                onPendingChange={setPendingTime}
+                disabled={disabled || !saved.accepting}
+                onPendingChange={rememberTime}
                 onApply={(ranges) => update({ ranges })}
               />
-            </>
+            </div>
           )}
           {!saved.accepting && (
             <AvailabilityInput
               key="read-only"
               days={eventDates}
-              ranges={ranges}
+              ranges={baseline.ranges}
               registered={done}
               showRangeDetails
             />
@@ -474,6 +500,8 @@ function EntryForm({
             className="light"
             onClick={() => {
               setDraft(null);
+              setTimeEdit(null);
+              setTimeEditorKey((key) => key + 1);
               setError("");
             }}
           >
@@ -491,6 +519,7 @@ function EntryForm({
 
 export function PreferenceEntry({
   saved,
+  online,
   activityDays,
   endpoint,
   sessions,
@@ -498,6 +527,7 @@ export function PreferenceEntry({
   onSessionDetails,
 }: {
   saved: ShiftPreferences;
+  online: boolean;
   activityDays: ActivityDay[];
   endpoint: string;
   sessions: Session[];
@@ -557,6 +587,7 @@ export function PreferenceEntry({
       {steps.includes(step) ? (
         <EntryForm
           key={step}
+          online={online}
           endpoint={endpoint}
           saved={saved}
           sessions={eligible}

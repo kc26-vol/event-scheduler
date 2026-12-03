@@ -323,6 +323,39 @@ test("simultaneous submissions by different people succeed; concurrent edits to 
   assert.deepEqual((await read(bob)).sessionIds, [2]);
 });
 
+test("two availability editors cannot overwrite the answer accepted from the same version", async (t) => {
+  const { alice, setWindow, read, save, db } = await fixture(t);
+  await setWindow(open);
+  const { version } = await read(alice);
+  const alternatives = ["09", "13"].map((hour) => [
+    {
+      start_time: `2026-12-07T${hour}:00`,
+      end_time: `2026-12-07T${hour}:50`,
+      kind: "available" as const,
+    },
+  ]);
+  const attempts = await Promise.all(
+    alternatives.map((availabilities) =>
+      save(alice, { version, complete: "availability", availabilities }),
+    ),
+  );
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [204, 409]);
+  const accepted = alternatives[attempts.findIndex((r) => r.status === 204)];
+  const latest = await read(alice);
+  assert.deepEqual(latest.availabilities, accepted);
+  assert.equal(latest.completion.availability, true);
+  assert.deepEqual(
+    (
+      await db
+        .prepare(
+          "SELECT start_time,end_time,kind FROM staff_availabilities WHERE staff_id=1",
+        )
+        .all()
+    ).results,
+    accepted,
+  );
+});
+
 test("stopping acceptance during a save rolls back additions, removals and the revision together", async (t) => {
   const { db, alice, setWindow, read, save } = await fixture(t);
   await setWindow(open);

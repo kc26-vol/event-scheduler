@@ -121,6 +121,88 @@ const secondEventDay = "2026-08-02";
 const firstDayPath = "/shift-preferences?day=" + firstEventDay;
 const secondDayPath = "/shift-preferences?day=" + secondEventDay;
 
+async function verifyPreferenceDrafts(page, date) {
+  const endpoint = new URL("/api/shift-preferences?view=live", page.url()).href;
+  const original = await page.evaluate(
+    async (url) => (await fetch(url)).json(),
+    endpoint,
+  );
+  let snapshot = original;
+  const dayLabel = new Intl.DateTimeFormat("ja-JP", {
+    month: "long",
+    day: "numeric",
+    timeZone: "Asia/Tokyo",
+  }).format(new Date(date + "T12:00:00+09:00"));
+  const day = page.getByRole("button", { name: new RegExp(dayLabel) });
+  const start = page.getByRole("combobox", { name: "開始の時", exact: true });
+  const save = page.getByRole("button", {
+    name: "希望時間帯を登録",
+    exact: true,
+  });
+  const intercept = (route) => route.fulfill({ json: snapshot });
+  const refresh = () =>
+    Promise.all([
+      page.waitForResponse((response) => response.url() === endpoint),
+      page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      ),
+    ]);
+
+  await day.click();
+  await page.getByRole("radio", { name: "時間帯を指定" }).check();
+  await start.selectOption("09");
+  await page.context().setOffline(true);
+  const offline = page.getByText(/オフラインです。入力内容/);
+  await offline.waitFor();
+  assert.equal(await start.inputValue(), "09");
+  assert.ok(await save.isDisabled());
+  await page.context().setOffline(false);
+  await offline.waitFor({ state: "hidden" });
+  assert.equal(await start.inputValue(), "09");
+
+  await page.route(endpoint, intercept);
+  try {
+    snapshot = { ...original, accepting: false };
+    await refresh();
+    await page.getByText("受付停止中", { exact: true }).waitFor();
+    assert.equal(await save.count(), 0);
+    assert.match(await day.getAttribute("aria-label"), /未入力/);
+    snapshot = original;
+    await refresh();
+    await start.waitFor();
+    assert.equal(await start.inputValue(), "09");
+    await page.getByRole("radio", { name: "この日は参加しない" }).check();
+    await page.getByRole("status").filter({ hasText: "未保存" }).waitFor();
+
+    snapshot = {
+      ...original,
+      version: original.version + "-new",
+      availabilities: [
+        {
+          kind: "available",
+          start_time: date + "T13:00",
+          end_time: date + "T14:00",
+        },
+      ],
+    };
+    await refresh();
+    await page
+      .getByRole("alert")
+      .filter({ hasText: "保存内容が更新されました" })
+      .waitFor();
+    assert.ok(await save.isDisabled());
+    await page.getByRole("button", { name: "最新の内容を表示" }).click();
+    await page.getByRole("button", { name: /活動可能 13:00–14:00/ }).waitFor();
+    assert.equal(await page.getByText("未保存", { exact: true }).count(), 0);
+  } finally {
+    await page.unroute(endpoint, intercept);
+    await refresh();
+  }
+  await page
+    .getByRole("button", { name: new RegExp(dayLabel + ".*未入力") })
+    .waitFor();
+}
+
 async function submitPreferenceTask(page, name, nextPath) {
   const [response] = await Promise.all([
     page.waitForResponse(
@@ -391,6 +473,7 @@ async function verifyShiftPreferences(
     assert.equal(await detailBar.count(), 1);
   }
   await dayRow(firstEventDay).waitFor();
+  await verifyPreferenceDrafts(staffPage, firstEventDay);
   await assertSimpleEntry(staffPage);
   assert.equal(await detailBar.count(), 0);
   assert.equal(
@@ -621,6 +704,14 @@ async function verifyShiftPreferences(
     await staffPage.getByLabel("Openingの優先順位").inputValue(),
     "2",
   );
+  await staffPage.context().setOffline(true);
+  const offlineDraft = staffPage.getByText(/オフラインです。入力内容/);
+  await offlineDraft.waitFor();
+  assert.ok(await opening.isChecked());
+  assert.ok(await staffPage.getByRole("button", { name: /希望を登録/ }).isDisabled());
+  await staffPage.context().setOffline(false);
+  await offlineDraft.waitFor({ state: "hidden" });
+  assert.equal(await staffPage.getByLabel("Workshopの優先順位").inputValue(), "1");
   await submitPreferenceTask(staffPage, /希望を登録/, secondDayPath);
   assert.equal(await currentSessionDay.getAttribute("href"), secondDayPath);
   await staffPage.goto(url + "/");

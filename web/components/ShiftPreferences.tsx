@@ -356,11 +356,16 @@ export function MyShiftPreferences({
     error,
   } = useRemoteValue<ShiftPreferences>(endpoint, online);
   useWindowStatus(reload, online);
-  if (!online)
+  if (!online && !saved)
     return <p>シフト希望の確認・入力にはインターネット接続が必要です。</p>;
   return (
     <div className="shift-preference-page">
-      <LoadError message={error} retry={() => window.location.reload()}/>
+      {!online && (
+        <p role="status">
+          オフラインです。入力内容はこの画面に保持されています。接続が戻ると保存できます。
+        </p>
+      )}
+      <LoadError message={error} retry={reload}/>
       {!saved && !error && <p>シフト希望を読み込み中…</p>}
       {saved && (
         <>
@@ -374,6 +379,7 @@ export function MyShiftPreferences({
           </section>
           {saved.staffId !== null || saved.preview ? (
             <PreferenceEntry
+              online={online}
               onSessionDetails={onSessionDetails}
               activityDays={days}
               endpoint={endpoint}
