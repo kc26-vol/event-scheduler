@@ -1,3 +1,8 @@
+import {
+  completionDayPairs,
+  legacyCompletionDays,
+} from "./preference-completion";
+import { eventDaySql } from "./event-time";
 import { cookie, digest, token } from "./accounts";
 import { normalizeAvailabilityRanges } from "./activity-timeline";
 import { canRequestSession } from "./preference-days";
@@ -16,11 +21,14 @@ type PreviewAnswers = Pick<
   "completion" | "preferences" | "availabilities"
 > & {
   attempt: string;
+  dayBasis?: "jst";
+  legacyDays?: string[];
 };
 
 export function newShiftPreview(): string {
   return JSON.stringify({
     attempt: token(),
+    dayBasis: "jst",
     completion: { availability: false, sessionDays: [] },
     preferences: [],
     availabilities: [],
@@ -61,7 +69,36 @@ export async function previewPreferences(
   check(raw, changed, 409);
   const answers: PreviewAnswers = JSON.parse(raw);
   const accepting = mode === "shift" || settings.accepting;
-  const version = digest(raw);
+  let version = digest(raw);
+  const legacyDays =
+    answers.dayBasis === "jst"
+      ? (answers.legacyDays ?? [])
+      : answers.completion.sessionDays;
+  let orphanedDays: string[] = [];
+  if (legacyDays.length) {
+    const selected = answers.preferences.map(
+      (preference) => preference.session_id,
+    );
+    const pairs = await db
+      .prepare(completionDayPairs("SELECT value FROM json_each(?)"))
+      .bind(JSON.stringify(selected))
+      .first<string>("pairs");
+    const { mapped, orphaned } = legacyCompletionDays(
+      legacyDays,
+      JSON.parse(pairs!),
+    );
+    const confirmed =
+      answers.dayBasis === "jst" ? answers.completion.sessionDays : [];
+    answers.completion.sessionDays = [
+      ...new Set([...confirmed, ...mapped.map(([, japan]) => japan)]),
+    ].sort();
+    answers.legacyDays = legacyDays.filter(
+      (day) => !mapped.some(([original]) => original === day),
+    );
+    orphanedDays = orphaned;
+    version = digest(JSON.stringify([raw, pairs]));
+  }
+  answers.dayBasis = "jst";
   if (request.method === "GET")
     return Response.json({
       accepting,
@@ -73,7 +110,12 @@ export async function previewPreferences(
       version,
       preferences: answers.preferences,
       availabilities: normalizeAvailabilityRanges(answers.availabilities),
-      completion: answers.completion,
+      completion: {
+        ...answers.completion,
+        sessionDays: [
+          ...new Set([...answers.completion.sessionDays, ...orphanedDays]),
+        ].sort(),
+      },
       sessionIds: answers.preferences.map((p) => p.session_id),
     } satisfies ShiftPreferences);
 
@@ -95,7 +137,7 @@ export async function previewPreferences(
     const picks = readPreferences(input, saved);
     const { results } = await db
       .prepare(
-        "SELECT id, required_staff FROM sessions WHERE substr(start_time,1,10)=?",
+        `SELECT id, required_staff FROM sessions WHERE ${eventDaySql("start_time")}=?`,
       )
       .bind(section)
       .all<{ id: number; required_staff: number }>();
@@ -119,6 +161,8 @@ export async function previewPreferences(
     answers.completion.sessionDays = [
       ...new Set([...answers.completion.sessionDays, section]),
     ].sort();
+    if (answers.legacyDays)
+      answers.legacyDays = answers.legacyDays.filter((day) => day !== section);
   }
   const saved = await db
     .prepare(
