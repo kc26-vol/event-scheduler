@@ -30,7 +30,6 @@
 .detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  container: activity-editor / inline-size;
   gap: 12px;
   background: var(--surface-tint);
   border: 1px solid var(--outline);
@@ -111,15 +110,11 @@
 }
 .times {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   align-items: end;
+  width: 100%;
   gap: 10px;
   max-width: 32rem;
-}
-.times > span {
-  align-self: end;
-  line-height: 44px;
-  color: var(--muted);
 }
 .clock {
   min-width: 0;
@@ -146,15 +141,6 @@
   font-size: 1rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-}
-@container activity-editor (max-width: 24rem) {
-  .times {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.6rem;
-  }
-  .times > span {
-    display: none;
-  }
 }
 .useHours,
 .reset {

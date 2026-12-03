@@ -476,7 +476,6 @@ export function AvailabilityInput({
                       });
                     }}
                   />
-                  <span aria-hidden="true">–</span>
                   <AvailabilityClock
                     label="終了"
                     value={end}

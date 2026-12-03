@@ -533,6 +533,13 @@ async function verifyShiftPreferences(
   assert.ok(await endTime.hour.isDisabled());
   await startTime.minute.selectOption("00");
   await endTime.select("10:00");
+  const clockBounds = await staffPage.locator("select[aria-label]").evaluateAll(
+    (fields) => fields.map((field) => {
+      const { width, height } = field.getBoundingClientRect();
+      return width > 0 && height >= 44;
+    }),
+  );
+  assert.deepEqual(clockBounds, [true, true, true, true], "Editing a valid range must keep all four clock controls visible");
   await startTime.select("13:00");
   assert.equal(await endTime.value(), "");
   assert.equal(await startTime.minute.locator('option[value="05"]').count(), 0);
