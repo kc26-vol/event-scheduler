@@ -1,4 +1,4 @@
-import type { Session, SessionGroup } from "./types";
+import { sessionKind, type Session, type SessionGroup } from "./types";
 import { activityTimestamp } from "./activity-timeline";
 
 const dateLabel = new Intl.DateTimeFormat("ja-JP", {
@@ -49,7 +49,7 @@ type DayGroup = Pick<
 >;
 
 type DaySession = Pick<Session, "start_time" | "end_time"> &
-  Partial<Pick<Session, "category" | "title">>;
+  Partial<Pick<Session, "category" | "title" | "kind">>;
 
 function milestones(group: DayGroup): ActivityScheduleItem[] {
   if (!group.activity_milestones) return [];
@@ -106,7 +106,7 @@ export function activityDays(
     conferenceDates.includes(date),
   );
   const dates = conference ? conferenceDates : [...scheduled].sort();
-  const operations = sessions.filter((s) => s.category === "volunteer-ops");
+  const operations = sessions.filter((s) => sessionKind(s) === "volunteer");
   return dates.map((date, i) => {
     const dayGroups = groups.filter((g) => g.date === date);
     const group =

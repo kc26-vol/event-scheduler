@@ -190,6 +190,7 @@ export async function publishing(
       room_id: s.room_id,
       room_name: s.room?.name || "",
       category: s.category,
+      kind: s.kind,
       group_id: s.group_id,
       lt_talks: s.lt_talks,
     }));

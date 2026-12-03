@@ -58,7 +58,20 @@ export interface SessionSpeaker {
   photo_url: string;
 }
 
+export type SessionKind = "program" | "volunteer";
+
+export function sessionKind(session: {
+  kind?: unknown;
+  category?: unknown;
+}): SessionKind {
+  if (session.kind === "program" || session.kind === "volunteer")
+    return session.kind;
+  return session.category === "volunteer-ops" ? "volunteer" : "program";
+}
+
 export interface Session {
+  /** Old offline snapshots can predate the explicit program/volunteer classification. */
+  kind?: SessionKind;
   id: number;
   title: string;
   description: string;
