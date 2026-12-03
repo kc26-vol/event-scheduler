@@ -48,7 +48,7 @@ export function MemberDirectory({
     searchableName(member.name).includes(query),
   );
   return (
-    <div className={styles.directory}>
+    <div>
       <div className={styles.tools}>
         <label className={styles.search}>
           メンバーを検索
