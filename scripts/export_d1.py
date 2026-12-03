@@ -26,8 +26,17 @@ def export(source: Path, output: Path) -> None:
             if not old:
                 raise ValueError(f"Missing required table {table} in the source SQLite archive.")
             columns = [r[1] for r in target.execute(f'PRAGMA table_info("{table}")') if r[1] in old]
-            names = ", ".join(f'"{c}"' for c in columns)
-            for row in reader.execute(f'SELECT {names} FROM "{table}"'):
+            expressions = {c: f'"{c}"' for c in columns}
+            if table == "sessions":
+                # Data is inserted after migrations, so apply their legacy-row defaults here too.
+                inferred = ("CASE WHEN category='volunteer-ops' THEN 'volunteer' ELSE 'program' END"
+                            if "category" in old else "'program'")
+                expressions["kind"] = f'COALESCE("kind", {inferred})' if "kind" in old else inferred
+                if "required_staff" in old:
+                    expressions["required_staff"] = 'COALESCE("required_staff", 0)'
+            names = ", ".join(f'"{c}"' for c in expressions)
+            selection = ", ".join(expressions.values())
+            for row in reader.execute(f'SELECT {selection} FROM "{table}"'):
                 # Encode text as UTF-8 hex to preserve multiline text, NUL and quotes.
                 values = [f"CAST(X'{v.encode().hex()}' AS TEXT)" if isinstance(v, str)
                           else reader.execute("SELECT quote(?)", (v,)).fetchone()[0] for v in row]

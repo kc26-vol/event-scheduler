@@ -170,6 +170,15 @@ test("legacy session writers retain their default count and all-hands option, wh
   assert.equal(slot.kind, "volunteer");
   assert.equal(slot.required_staff, 1);
   assert.equal(
+    (await saved({ ...old, required_staff: null })).required_staff,
+    0,
+  );
+  const edited = await call(sessions + "/" + slot.id, "PUT", {
+    required_staff: null,
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(((await edited.json()) as Session).required_staff, 0);
+  assert.equal(
     (await saved({ ...old, required_staff: -1 })).required_staff,
     -1,
   );
@@ -315,7 +324,11 @@ test("existing event rows and old archives classify only the known volunteer cat
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,7,2)",
     ),
     env.DB.prepare("INSERT INTO assignments(staff_id,session_id) VALUES(1,8)"),
+    env.DB.prepare("UPDATE sessions SET required_staff=NULL WHERE id=7"),
   ]);
+  const legacyRows = (await snapshot(env.DB)).rows;
+  assert.equal(legacyRows.sessions[0].required_staff, null);
+  const legacyArchive = await backup(env, legacyRows);
   await applyMigration(env.DB, migration);
   const verify = async (kinds: string[]) => {
     const { rows } = await snapshot(env.DB);
@@ -327,9 +340,19 @@ test("existing event rows and old archives classify only the known volunteer cat
       rows.sessions.map((s) => s.id),
       [7, 8],
     );
+    assert.deepEqual(
+      rows.sessions.map((s) => s.required_staff),
+      [0, 1],
+    );
     assert.equal(rows.staff_preferred_sessions[0].session_id, 7);
     assert.equal(rows.assignments[0].session_id, 8);
   };
+  await verify(["program", "volunteer"]);
+  await restore(
+    env,
+    new File([new Uint8Array(legacyArchive).buffer], "legacy.zip"),
+    (await snapshot(env.DB)).version,
+  );
   await verify(["program", "volunteer"]);
   const current = await snapshot(env.DB);
   const bytes = await backup(env, current.rows);
@@ -345,6 +368,8 @@ test("existing event rows and old archives classify only the known volunteer cat
   await load();
   await verify(["volunteer", "program"]);
   for (const row of json.sessions) delete row.kind;
+  json.sessions[0].required_staff = null;
+  delete json.sessions[1].required_staff;
   await load();
   await verify(["program", "volunteer"]);
 });

@@ -166,6 +166,9 @@ export async function restore(env: Bindings, file: File, revision: number) {
   ] as const)
     for (const r of data[t] ?? []) add(t, r);
   for (const s of data.sessions) {
+    // Legacy SQL and ZIP archives can contain an explicit NULL. Missing
+    // counts retain the original database default of one person.
+    if (s.required_staff === null) s.required_staff = 0;
     durationRange(s);
     const speakers = sessionSpeakers(s.speakers ?? [], (path) =>
       uploads.get(path),

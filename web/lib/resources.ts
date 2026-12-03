@@ -711,6 +711,13 @@ export async function resources(
         : null;
   if (mediaKey && body[mediaKey] instanceof File)
     body[mediaKey] = await upload(env.STORAGE, body[mediaKey]);
+  // Earlier untyped session forms treated an explicit JSON null as zero.
+  if (
+    table === "sessions" &&
+    body.kind === undefined &&
+    body.required_staff === null
+  )
+    body.required_staff = 0;
   const values = fields(table, body);
   if (
     table === "sessions" &&
