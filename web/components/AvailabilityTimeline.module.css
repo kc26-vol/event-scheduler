@@ -1,4 +1,5 @@
 .timeline {
+  container: activity-timeline / inline-size;
   --date-column: 6.3rem;
   --row-padding: 0.85rem;
   min-width: 0;
@@ -188,5 +189,31 @@ button.row:hover {
   }
   .note i {
     width: 0.42rem;
+  }
+}
+
+@container activity-timeline (max-width: 16rem) {
+  .axis,
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 8px;
+  }
+  .axis > span:first-child {
+    display: none;
+  }
+  .date {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+  }
+  .hours {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@container activity-timeline (max-width: 12rem) {
+  .ticks > span:nth-child(even) {
+    display: none;
   }
 }
