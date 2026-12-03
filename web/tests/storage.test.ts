@@ -95,9 +95,18 @@ test("authenticated D1 lifecycle, scheduling boundaries, atomic restore and priv
     (await call("api/session-groups", "POST", activity)).status,
     201,
   );
-  await env.DB.prepare(
-    "INSERT INTO staff_preference_completions(staff_id,task) VALUES(1,'availability'),(1,'2026-08-01')",
-  ).run();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO staff_preference_completions(staff_id,task) VALUES(1,'availability'),(1,'2026-08-01')",
+    ),
+    env.DB
+      .prepare(`INSERT INTO staff_availabilities(staff_id,kind,start_time,end_time) VALUES
+      (1,'available','2026-08-01T07:15','2026-08-01T19:15'),
+      (1,'unavailable','2026-08-02T00:00','2026-08-03T00:00')`),
+    env.DB
+      .prepare(`INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES
+      (1,1,2),(1,2,1),(1,3,1)`),
+  ]);
   const snap = await snapshot(env.DB);
   assert.equal(
     snap.rows.sessions.find((s) => s.id === 1)?.speaker,
@@ -149,6 +158,14 @@ test("authenticated D1 lifecycle, scheduling boundaries, atomic restore and priv
   assert.deepEqual(
     restored.rows.staff_preference_completions,
     snap.rows.staff_preference_completions,
+  );
+  assert.deepEqual(
+    restored.rows.staff_availabilities,
+    snap.rows.staff_availabilities,
+  );
+  assert.deepEqual(
+    restored.rows.staff_preferred_sessions,
+    snap.rows.staff_preferred_sessions,
   );
   const config = await call("api/public-api/settings", "PUT", {
     enabled: true,

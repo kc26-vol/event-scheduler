@@ -216,11 +216,75 @@ async function verifyShiftPreferences(
   await staffPage
     .getByRole("textbox", { name: "自己紹介", exact: true })
     .fill("当日は受付を担当します。");
+  const githubField = staffPage.getByRole("textbox", {
+    name: "GitHub",
+    exact: true,
+  });
+  const shareGithub = staffPage.getByRole("switch", {
+    name: "GitHubをメンバーに表示",
+  });
+  const shareLinkedin = staffPage.getByRole("switch", {
+    name: "LinkedInをメンバーに表示",
+  });
+  assert.ok(await shareGithub.isDisabled());
+  await githubField.fill("@crew-smoke");
+  await staffPage
+    .getByRole("textbox", { name: "LinkedIn", exact: true })
+    .fill("crew-private-smoke");
+  await shareGithub.check();
+  assert.equal(await shareLinkedin.isChecked(), false);
   await staffPage.getByRole("button", { name: "プロフィールを保存" }).click();
   await staffPage
     .getByRole("status")
     .filter({ hasText: "プロフィールを保存しました。" })
     .waitFor();
+  await staffPage.reload();
+  await shareGithub.waitFor();
+  assert.equal(await githubField.inputValue(), "https://github.com/crew-smoke");
+  assert.ok(await shareGithub.isChecked());
+  assert.equal(await shareLinkedin.isChecked(), false);
+
+  await adminPage
+    .getByRole("button", { name: "スタッフ表示に切り替える" })
+    .click();
+  await adminPage
+    .getByRole("button", { name: "管理者表示に切り替える" })
+    .waitFor();
+  await adminPage.goto(url + "/members");
+  await adminPage
+    .getByRole("searchbox", { name: "メンバーを検索" })
+    .fill("Crew");
+  await adminPage.getByRole("link", { name: "Crew", exact: true }).click();
+  await adminPage.waitForURL(url + "/members/" + staffId);
+  const sharedGithub = adminPage.getByRole("link", {
+    name: "GitHubプロフィール",
+    exact: true,
+  });
+  await sharedGithub.waitFor();
+  assert.equal(
+    await sharedGithub.getAttribute("href"),
+    "https://github.com/crew-smoke",
+  );
+  assert.equal(
+    await adminPage.getByRole("link", { name: "LinkedInプロフィール" }).count(),
+    0,
+  );
+
+  await shareGithub.uncheck();
+  await staffPage.getByRole("button", { name: "プロフィールを保存" }).click();
+  await staffPage
+    .getByRole("status")
+    .filter({ hasText: "プロフィールを保存しました。" })
+    .waitFor();
+  await adminPage.reload();
+  await adminPage
+    .getByRole("heading", { name: "Crew", level: 2, exact: true })
+    .waitFor();
+  assert.equal(await sharedGithub.count(), 0);
+  await adminPage
+    .getByRole("button", { name: "管理者表示に切り替える" })
+    .click();
+  await adminPage.getByRole("link", { name: "アカウント管理" }).waitFor();
   await staffPage.goto(url + "/");
   await bio.getByText("登録済み", { exact: true }).waitFor();
   await portrait.getByText("登録済み", { exact: true }).waitFor();
