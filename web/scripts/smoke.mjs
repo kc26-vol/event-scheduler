@@ -1230,7 +1230,29 @@ try {
       await verifyGithubButton(page, "link");
       const guarded = await context.request.get(url + "/api/accounts");
       assert.equal(guarded.status(), 403);
-      await verifyShiftPreferences(adminPage, page, who.id, session.id);
+      const browserErrors = [];
+      const captureError = (error) => browserErrors.push(error.message);
+      page.on("pageerror", captureError);
+      try {
+        await verifyShiftPreferences(adminPage, page, who.id, session.id);
+        assert.deepEqual(browserErrors, [], "Uncaught shift preference errors");
+      } catch (error) {
+        // These pages run only against the synthetic Worker fixture.
+        console.error("Shift preference screen at failure", {
+          path: new URL(page.url()).pathname,
+          heading: await page.locator("h1").allTextContents(),
+          activeDays: await page
+            .getByRole("button", { expanded: true })
+            .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))),
+          controls: await page
+            .getByRole("combobox")
+            .evaluateAll((fields) => fields.map((field) => field.getAttribute("aria-label"))),
+          browserErrors,
+        });
+        throw error;
+      } finally {
+        page.off("pageerror", captureError);
+      }
       await adminContext.close();
       await page
         .getByRole("link", { name: "全体スケジュール", exact: true })
