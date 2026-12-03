@@ -1308,6 +1308,11 @@ try {
     });
     return response;
   }
+  for (const provider of ["github", "line"]) {
+    const callback = await call("/auth/" + provider + "-callback");
+    assert.equal(callback.status, 303);
+    assert.equal(callback.headers.get("Referrer-Policy"), "no-referrer");
+  }
   assert.equal((await call("/api/workspace")).status, 401);
   const home = await call("/");
   assert.ok([302, 307].includes(home.status));

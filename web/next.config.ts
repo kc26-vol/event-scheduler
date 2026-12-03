@@ -18,6 +18,10 @@ const config: NextConfig = {
           },
         ],
       },
+      {
+        source: "/auth/:provider(github|line)-callback",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
     ];
   },
 };
