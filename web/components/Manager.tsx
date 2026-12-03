@@ -3,10 +3,14 @@ import { StaffExclusions, AdminPreferenceEditor } from "./ShiftPreferences";
 import { activityDays } from "@/lib/activity-days";
 import { AvailabilityInput } from "./Availability";
 import { Dialog } from "./Dialog";
-import { useState, type ReactNode } from "react";
+import { VenueLabel } from "./VenueLabel";
+import CompactSessionTable from "./CompactSessionTable";
+import styles from "./CompactSessionTable.module.css";
+import { sessionKind, type Session } from "@/lib/types";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import type { Schedule } from "@/lib/db";
-import { api, shortTime, type Task } from "./client";
+import { api, type Task } from "./client";
 
 type Field = [key: string, label: string, type?: string];
 const forms: Record<string, Field[]> = {
@@ -51,7 +55,6 @@ const forms: Record<string, Field[]> = {
     ["room_id", "部屋", "room"],
     ["group_id", "グループ", "group"],
     ["category", "カテゴリ", "category"],
-    ["required_staff", "必要人数（全員は -1）", "number"],
     ["english_required", "英語対応", "checkbox"],
     ["description", "説明", "textarea"],
     ["notes", "メモ", "textarea"],
@@ -71,7 +74,6 @@ const defaults: Record<string, unknown> = {
   experience_count: 0,
   role: "session",
   category: "general",
-  required_staff: 1,
 };
 type Editor = Record<string, any>;
 const dynamicCats = [
@@ -115,7 +117,17 @@ export default function Manager({
   const [edit, setEdit] = useState<Editor | null>(null),
     [query, setQuery] = useState(""),
     [pending, setPending] = useState(0),
-    [extra, setExtra] = useState<Editor | null>(null);
+    [extra, setExtra] = useState<Editor | null>(null),
+    [actionsRow, setActionsRow] = useState<Session | null>(null),
+    [selectedIds, setSelectedIds] = useState<number[]>([]),
+    [sessionWritten, setSessionWritten] = useState(false);
+  const sessionSaving = useRef(false);
+  const initialSessionFields = useRef<FormData | null>(null);
+  // Compare against what the original controls displayed, including empty selects,
+  // unchecked boxes and timestamps whose stored seconds are hidden by the form.
+  const captureSessionFields = useCallback((form: HTMLFormElement | null) => {
+    initialSessionFields.current = form ? new FormData(form) : null;
+  }, []);
   const busy = pending > 0;
   const dialogTask: Task = async (operation, message) => {
     setPending((count) => count + 1);
@@ -126,18 +138,27 @@ export default function Manager({
     }
   };
   const prefix = "/api/" + resource;
-  const rows = lists[resource].filter(
-    (r) =>
-      (parts.length === 1 ||
-        (parts[0] === "groups"
-          ? r.group_id === Number(parts[1])
-          : r.category === (parts[0] === "overall" ? "overall" : parts[1]))) &&
-      String(r.name || r.title || r.label)
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
+  const sessions =
+    resource === "sessions"
+      ? data.sessions.filter((s) => {
+          if (parts.length === 1) return sessionKind(s) === "program";
+          return parts[0] === "groups"
+            ? s.group_id === Number(parts[1])
+            : s.category === (parts[0] === "overall" ? "overall" : parts[1]);
+        })
+      : [];
+  const rows =
+    resource === "sessions"
+      ? []
+      : lists[resource].filter((r) =>
+          String(r.name || r.title || r.label)
+            .toLowerCase()
+            .includes(query.toLowerCase()),
+        );
   function start(r?: Editor) {
     clearFeedback();
+    sessionSaving.current = false;
+    setSessionWritten(false);
     const initial: Editor = { ...defaults, ...r };
     if (!r && parts.length > 1) {
       if (parts[0] === "groups") initial.group_id = Number(parts[1]);
@@ -147,6 +168,7 @@ export default function Manager({
       initial.skills = r.skills
         .map((s: { skill: string }) => s.skill)
         .join(",");
+    setActionsRow(null);
     setEdit(initial);
     setExtra(null);
   }
@@ -158,25 +180,34 @@ export default function Manager({
   }
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!edit || busy) return;
+    if (!edit || busy || sessionSaving.current || sessionWritten) return;
     const form = new FormData(e.currentTarget);
-    const good = await dialogTask(async () => {
-      const body: Editor = {};
-      for (const [k, , t] of forms[resource]) {
-        const v = form.get(k);
-        // Leaving the displayed minute untouched also preserves any original seconds and offset.
-        if (
-          t === "datetime-local" &&
-          edit.id &&
-          v === String(edit[k]).slice(0, 16)
-        )
-          continue;
-        if (t === "file") {
-          if (v instanceof File && v.size && k !== "photo") body[k] = v;
-          continue;
-        }
-        body[k] = t === "checkbox" ? form.has(k) : v;
+    const body: Editor = {};
+    if (resource === "sessions" && !edit.id) {
+      body.kind = "program";
+      body.required_staff = 0;
+    }
+    for (const [k, , t] of forms[resource]) {
+      const v = form.get(k);
+      if (t === "file") {
+        if (v instanceof File && v.size && k !== "photo") body[k] = v;
+        continue;
       }
+      if (
+        resource === "sessions" &&
+        edit.id &&
+        v === initialSessionFields.current?.get(k)
+      )
+        continue;
+      body[k] = t === "checkbox" ? form.has(k) : v;
+    }
+    if (resource === "sessions" && !Object.keys(body).length) {
+      closeDialog();
+      return;
+    }
+    if (resource === "sessions") sessionSaving.current = true;
+    let wroteSession = false;
+    const good = await dialogTask(async () => {
       if (resource === "staffs") {
         body.role = String(body.role)
           .split(",")
@@ -198,6 +229,10 @@ export default function Manager({
         edit.id ? "PUT" : "POST",
         payload,
       );
+      if (resource === "sessions") {
+        wroteSession = true;
+        setSessionWritten(true);
+      }
       const photo = form.get("photo");
       if (resource === "staffs" && photo instanceof File && photo.size) {
         const f = new FormData();
@@ -205,37 +240,88 @@ export default function Manager({
         await api(prefix + "/" + row.id + "/photo", "POST", f);
       }
     });
+    // An acknowledged write stays locked even when the following workspace read failed.
+    if (!wroteSession) sessionSaving.current = false;
     if (good) setEdit(null);
+  }
+  async function reloadSavedSession() {
+    if (busy) return;
+    if (await dialogTask(async () => {}, "最新の一覧を読み込みました"))
+      setEdit(null);
   }
   return (
     <section>
-      {!edit && !extra && feedback}
-      <div className="filters">
-        <label>
-          検索
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        <button onClick={() => start()}>新規登録</button>
-      </div>
+      {!edit && !extra && !actionsRow && feedback}
+      {resource === "sessions" ? (
+        <CompactSessionTable
+          key={path}
+          rows={sessions}
+          onOpen={start}
+          selectedIds={selectedIds}
+          onSelectionChange={parts.length === 1 ? setSelectedIds : undefined}
+          toolbarAction={
+            <button type="button" onClick={() => start()}>
+              セッションを登録
+            </button>
+          }
+          selectionActions={(ids) => (
+            <a href={"/staffing?session_ids=" + ids.join(",")}>
+              選択したセッションの人数を設定
+            </a>
+          )}
+          rowAction={(row) => (
+            <button
+              type="button"
+              className={styles.moreButton}
+              aria-label={row.title + "のその他の操作"}
+              aria-haspopup="dialog"
+              onClick={() => {
+                clearFeedback();
+                setActionsRow(row);
+              }}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <circle cx="4" cy="10" r="1.5" />
+                <circle cx="10" cy="10" r="1.5" />
+                <circle cx="16" cy="10" r="1.5" />
+              </svg>
+            </button>
+          )}
+        />
+      ) : (
+        <div className="filters">
+          <label>
+            検索
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <button onClick={() => start()}>新規登録</button>
+        </div>
+      )}
       {rows.map((r) => (
         <article className="row" key={r.id}>
           <div>
             {r.photo && <img className="avatar" src={r.photo} alt="" />}
-            <strong>{r.name || r.title || r.label}</strong>
+            <strong>
+              {resource === "rooms" ? (
+                <VenueLabel room={{ id: r.id, name: r.name }} />
+              ) : (
+                r.name || r.title || r.label
+              )}
+            </strong>
             <small>
-              {resource === "sessions"
-                ? r.start_time.slice(0, 10) +
-                  " " +
-                  shortTime(r.start_time) +
-                  " · " +
-                  (r.room?.name || "")
-                : resource === "rooms"
-                  ? r.floor + "階 · 定員 " + r.capacity
-                  : r.date || r.slack_name || r.key || ""}
+              {resource === "rooms"
+                ? r.floor + "階 · 定員 " + r.capacity
+                : r.date || r.slack_name || r.key || ""}
             </small>
           </div>
           <div className="actions">
@@ -269,7 +355,7 @@ export default function Manager({
               </>
             )}
             {resource === "staffs" && <a href={"/staffs/" + r.id}>担当表</a>}
-            {(resource === "sessions" || resource === "staffs") && (
+            {resource === "staffs" && (
               <button
                 className="light"
                 onClick={() => {
@@ -278,9 +364,7 @@ export default function Manager({
                   setEdit(null);
                 }}
               >
-                {resource === "staffs"
-                  ? "希望・活動時間・配置制限"
-                  : "個別トーク"}
+                希望・活動時間・配置制限
               </button>
             )}
             {r.name !== "全体" && (
@@ -309,12 +393,67 @@ export default function Manager({
           </div>
         </article>
       ))}
-      {!rows.length && <p>登録がありません。</p>}
+      {resource !== "sessions" && !rows.length && <p>登録がありません。</p>}
+      {actionsRow && (
+        <Dialog
+          title={actionsRow.title + "の操作"}
+          close={() => setActionsRow(null)}
+        >
+          <h2>{actionsRow.title}</h2>
+          <div className="actions">
+            <button type="button" onClick={() => start(actionsRow)}>
+              編集
+            </button>
+            <a className="button light" href={"/sessions/" + actionsRow.id}>
+              詳細を開く
+            </a>
+            <button
+              type="button"
+              className="light"
+              onClick={() => {
+                setExtra(actionsRow);
+                setActionsRow(null);
+              }}
+            >
+              個別トーク
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                if (!confirm(actionsRow.title + " を削除しますか？")) return;
+                const id = actionsRow.id;
+                setActionsRow(null);
+                void task(
+                  () => api("/api/sessions/" + id, "DELETE"),
+                  "削除しました",
+                );
+              }}
+            >
+              削除
+            </button>
+            <button
+              type="button"
+              className="light"
+              onClick={() => setActionsRow(null)}
+            >
+              閉じる
+            </button>
+          </div>
+        </Dialog>
+      )}
       {edit && (
         <Dialog close={closeDialog} title={edit.id ? "編集" : "新規登録"}>
-          <form key={edit.id ?? "new"} onSubmit={save}>
+          <form
+            key={edit.id ?? "new"}
+            onSubmit={save}
+            ref={resource === "sessions" ? captureSessionFields : undefined}
+          >
             <h2>{edit.id ? "編集" : "新規登録"}</h2>
-            <div className="formgrid">
+            <div
+              className="formgrid"
+              inert={resource === "sessions" && (busy || sessionWritten)}
+            >
               {forms[resource].map(([k, label, t]) => {
                 const value = edit[k] ?? "";
                 const options =
@@ -327,9 +466,16 @@ export default function Manager({
                         ]
                       : t === "category"
                         ? [
-                            ...dynamicCats,
-                            ...data.categories.map((c) => c.key),
-                          ].map((c) => [c, c])
+                            ...new Set([
+                              ...dynamicCats,
+                              ...data.categories.map((c) => c.key),
+                              ...(value ? [String(value)] : []),
+                            ]),
+                          ].map((c) => [
+                            c,
+                            data.categories.find((item) => item.key === c)
+                              ?.label || c,
+                          ])
                         : null;
                 return (
                   <label key={k}>
@@ -379,8 +525,21 @@ export default function Manager({
                 );
               })}
             </div>
+            {sessionWritten && !busy && (
+              <p>保存しました。一覧を再読み込みしてください。</p>
+            )}
             <div className="actions">
-              <button disabled={busy}>保存</button>
+              {sessionWritten ? (
+                <button
+                  type="button"
+                  onClick={reloadSavedSession}
+                  disabled={busy}
+                >
+                  一覧を再読み込み
+                </button>
+              ) : (
+                <button disabled={busy}>保存</button>
+              )}
               <button
                 type="button"
                 className="light"

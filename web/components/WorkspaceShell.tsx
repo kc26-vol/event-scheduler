@@ -5,6 +5,12 @@ import { participantPage } from "@/lib/visibility";
 import { Dialog } from "./Dialog";
 import WorkspaceIcon, { type WorkspaceSymbol } from "./WorkspaceIcon";
 
+export const sessionAdminPages = [
+  ["/sessions", "セッション情報"],
+  ["/staffing", "必要人数"],
+  ["/volunteer-shifts", "運営シフト枠"],
+] as const;
+
 export const workspaceLinks = [
   ["/", "マイページ", "home"],
   ["/profile", "プロフィール設定", "profile"],
@@ -13,7 +19,7 @@ export const workspaceLinks = [
   ["/members", "メンバー一覧", "members"],
   ["/staff-detail", "スタッフ別担当", "staff"],
   ["/venue", "会場案内", "pin"],
-  ["/sessions", "セッション管理", "sessions"],
+  ["/sessions", "セッション・シフト枠管理", "sessions"],
   ["/staffs", "スタッフ管理", "members"],
   ["/rooms", "部屋管理", "door"],
   ["/venue-maps", "会場地図管理", "map"],
@@ -122,9 +128,11 @@ export function WorkspaceShell({
     ? "/schedule"
     : /^\/staffs\/\d+$/.test(path)
       ? "/staff-detail"
-      : path.startsWith("/members/")
-        ? "/members"
-        : path;
+      : sessionAdminPages.some(([url]) => url === path)
+        ? "/sessions"
+        : path.startsWith("/members/")
+          ? "/members"
+          : path;
   const navigation = (
     <nav className="workspace-nav" aria-label="メインナビゲーション">
       {workspaceLinks

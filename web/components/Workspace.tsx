@@ -1,4 +1,6 @@
 "use client";
+
+import { VenueLabel } from "./VenueLabel";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Handoff, Timetable, VolunteerSchedule } from "./Schedule";
 import type { Schedule } from "@/lib/db";
@@ -13,11 +15,14 @@ import {
 } from "./client";
 import { Dialog } from "./Dialog";
 import Manager from "./Manager";
+import StaffingManager from "./StaffingManager";
+import { SessionAdminNav } from "./SessionAdminNav";
 import { MyShiftPreferences, ShiftPreferenceSummary } from "./ShiftPreferences";
 import Operations from "./Operations";
 import { activityDays, eventDayLabel } from "@/lib/activity-days";
 import {
   WorkspaceShell,
+  sessionAdminPages,
   workspaceLinks,
   useWorkspaceConnection,
 } from "./WorkspaceShell";
@@ -104,7 +109,10 @@ export default function Workspace({
             ? viewer
             : staffId),
     );
+  const sessionAdmin = sessionAdminPages.find(([url]) => url === path);
+  const staffing = path === "/staffing" || path === "/volunteer-shifts";
   const titleOf =
+    sessionAdmin?.[1] ??
     workspaceLinks.find(([p]) => p === path)?.[1] ??
     (bits[0] === "sessions"
       ? "セッション詳細"
@@ -154,6 +162,7 @@ export default function Workspace({
         .includes(query),
   );
   const management =
+    staffing ||
     [
       "/staffs",
       "/rooms",
@@ -246,9 +255,24 @@ export default function Workspace({
           }
         />
       )}
+      {sessionAdmin && admin && <SessionAdminNav path={path} />}
       {(!ready || !management) && feedback}
       {!ready ? (
         <p>読み込み中…</p>
+      ) : staffing ? (
+        <>
+          <StaffingManager
+            key={path}
+            path={path}
+            data={data}
+            task={task}
+            feedback={feedback}
+            clearFeedback={clearFeedback}
+          />
+          <p>
+            <a href="/algorithm">スタッフの配置へ進む</a>
+          </p>
+        </>
       ) : management ? (
         <Manager
           path={path}
@@ -393,10 +417,15 @@ export default function Workspace({
                     {s.title}
                   </button>
                   <p>
-                    {s.speaker} ·{" "}
-                    <a href={"/rooms/" + s.room_id + "/roster"}>
-                      {s.room?.name}
-                    </a>
+                    {s.speaker}
+                    {s.room && (
+                      <>
+                        {s.speaker && " · "}
+                        <a href={"/rooms/" + s.room_id + "/roster"}>
+                          <VenueLabel room={s.room} />
+                        </a>
+                      </>
+                    )}
                   </p>
                   {(personal || bits[2] === "roster") && (
                     <Handoff data={data} session={s} />

@@ -1,5 +1,7 @@
 "use client";
 
+import { VenueLabel } from "./VenueLabel";
+
 import { useState } from "react";
 import { activityTimestamp } from "@/lib/activity-timeline";
 import type { Schedule } from "@/lib/db";
@@ -181,7 +183,7 @@ export function SessionDetail({
             <dt>会場</dt>
             <dd>
               <a href={`/rooms/${session.room.id}/roster`}>
-                {session.room.name}
+                <VenueLabel room={session.room} />
               </a>
             </dd>
           </div>

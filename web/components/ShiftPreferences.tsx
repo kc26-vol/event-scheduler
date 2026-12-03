@@ -1,5 +1,7 @@
 "use client";
 
+import { VenueLabel } from "./VenueLabel";
+
 import {useCallback, useEffect, useRef, useState} from "react";
 import type {
   PreferenceSettings,
@@ -102,7 +104,7 @@ function SessionChoices({
               {s.title}
               <small>
                 {s.start_time.slice(0, 10)} {shortTime(s.start_time)}–
-                {shortTime(s.end_time)} {s.room?.name}
+                {shortTime(s.end_time)} {s.room && <VenueLabel room={s.room} />}
               </small>
             </span>
           </label>

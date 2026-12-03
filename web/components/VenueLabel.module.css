@@ -1,0 +1,46 @@
+.label {
+  padding-inline: 0.36em;
+  border-radius: 0.28em;
+  color: hsl(var(--venue-hue) 52% 25%);
+  background: hsl(var(--venue-hue) 64% 94%);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  overflow-wrap: anywhere;
+}
+
+.label::before {
+  content: "";
+  display: inline-block;
+  width: 0.48em;
+  height: 0.48em;
+  margin-inline-end: 0.32em;
+  vertical-align: 0.07em;
+  border-radius: 50%;
+  background: hsl(var(--venue-hue) 58% 35%);
+}
+
+.compact {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.compact::before {
+  flex: none;
+  margin-inline-end: 0.26em;
+}
+
+.compact .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .label::before {
+    background: CanvasText;
+  }
+}

@@ -81,7 +81,10 @@ export default function Operations(props: Props) {
       {path === "/algorithm" && (
         <>
           <h2>日程ごとの自動配置</h2>
-          <p>全員参加の時間には個別シフトを配置できません。</p>
+          <p>
+            全員参加の時間には個別シフトを配置できません。{" "}
+            <a href="/staffing">配置前に必要人数を確認する</a>
+          </p>
           <form
             onSubmit={onForm(async (b) => {
               const ids = daySessions.map((s) => s.id);
@@ -146,7 +149,7 @@ export default function Operations(props: Props) {
               })
             }
           >
-            必要人数を計算
+            同時に必要なスタッフ数を計算
           </button>
           <h2>手動配置</h2>
           <label>
@@ -527,7 +530,13 @@ export default function Operations(props: Props) {
             <>
               <h2>スタッフを配置する</h2>
               <p>
-                部屋、セッション、スタッフを登録し、スタッフのロール・希望・活動時間を設定します。自動配置では対象日を選んで実行します。時間の重複・移動時間・1日の最大稼働時間を確認しながら、担当の希望と負担を考慮します。
+                <a href="/sessions">セッション情報</a>を登録し、
+                <a href="/staffing">各セッションの必要人数</a>
+                を設定します。受付や会場誘導は
+                <a href="/volunteer-shifts">運営シフト枠</a>
+                に登録します。人数が決まったら、
+                <a href="/algorithm">スタッフの配置</a>
+                で対象日を選び、希望や活動時間をもとに担当者を割り当てます。
               </p>
               <h2>公開とバックアップ</h2>
               <p>

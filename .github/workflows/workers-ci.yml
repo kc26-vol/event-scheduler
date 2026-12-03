@@ -121,3 +121,9 @@ jobs:
             web/test-results/**/reception-settings-actual.png
             web/test-results/**/reception-settings-diff.png
             web/test-results/**/reception-settings-missing.png
+            web/test-results/**/admin-session-table-actual.png
+            web/test-results/**/admin-session-table-diff.png
+            web/test-results/**/admin-session-table-missing.png
+            web/test-results/**/admin-volunteer-shifts-actual.png
+            web/test-results/**/admin-volunteer-shifts-diff.png
+            web/test-results/**/admin-volunteer-shifts-missing.png
