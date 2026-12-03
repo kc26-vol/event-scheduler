@@ -54,9 +54,16 @@ async function verifyGithubButton(page, intent) {
   const start = url + "/auth/github-start";
   const authorize = "https://github.com/login/oauth/authorize?**";
   const release = Promise.withResolvers();
+  const fulfilled = Promise.withResolvers();
+  let intercepted = false;
   const holdAuthorization = async (route) => {
-    await release.promise;
-    await route.fulfill({ body: "GitHub" });
+    intercepted = true;
+    try {
+      await release.promise;
+      await route.fulfill({ body: "GitHub" });
+    } finally {
+      fulfilled.resolve();
+    }
   };
   let starts = 0;
   const observe = (request) => {
@@ -65,6 +72,7 @@ async function verifyGithubButton(page, intent) {
   const label = intent === "login" ? "GitHub でログイン" : "GitHub と連携する";
   const button = page.getByRole("button", { name: label, exact: true });
   await button.scrollIntoViewIfNeeded();
+  const renderedButton = await button.elementHandle();
   const box = await button.boundingBox();
   assert.ok(box);
   await page.route(authorize, holdAuthorization);
@@ -79,7 +87,9 @@ async function verifyGithubButton(page, intent) {
     assert.equal(response.request().postDataJSON().intent, intent);
     if (intent === "link") {
       // A slow provider must not allow a second start while this form is visible.
-      assert.ok(await button.isDisabled());
+      // A fresh locator waits for the pending navigation. This handle belongs
+      // to the original document, which the user can still see and tap.
+      assert.ok(await renderedButton.evaluate((element) => element.disabled));
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     }
     release.resolve();
@@ -91,6 +101,7 @@ async function verifyGithubButton(page, intent) {
     );
   } finally {
     release.resolve();
+    if (intercepted) await fulfilled.promise;
     page.off("request", observe);
     await page.unroute(authorize, holdAuthorization);
   }
