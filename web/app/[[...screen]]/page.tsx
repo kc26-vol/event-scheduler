@@ -1,7 +1,6 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { bindings } from "@/lib/runtime";
-import { setting } from "@/lib/auth";
+import { bindings, siteTitle } from "@/lib/runtime";
 import { currentAccount } from "@/lib/accounts";
 import { participantPage } from "@/lib/visibility";
 import Workspace from "@/components/Workspace";
@@ -40,7 +39,7 @@ export default async function Page({
       canSwitchView={account.canSwitchView}
       staffId={account.staff_id}
       offlineShell={offlineShell}
-      title={(await setting(env.DB, "app_title")) || "Event Scheduler"}
+      title={await siteTitle()}
     />
   );
 }

@@ -8,6 +8,7 @@ import {
   type Bindings,
 } from "./db";
 import { equal } from "./auth";
+import { DEFAULT_SITE_TITLE } from "./site-title";
 
 export async function publishing(
   req: Request,
@@ -192,7 +193,7 @@ export async function publishing(
     };
     const data = JSON.stringify({
       ...payload,
-      event_title: cfg.app_title || "Event Scheduler",
+      event_title: cfg.app_title?.trim() || DEFAULT_SITE_TITLE,
       groups: d.groups,
       rooms: d.rooms.filter((r) => r.name !== "全体"),
       categories: d.categories,

@@ -24,6 +24,7 @@ import {
 } from "./shift-preferences";
 import { participantRows } from "./visibility";
 import type { Session } from "./types";
+import { DEFAULT_SITE_TITLE } from "./site-title";
 export const columns = {
   rooms: "name capacity floor",
   categories: "key label color order",
@@ -43,7 +44,7 @@ export const columns = {
   app_settings: "key value",
 } as const;
 export const readonlySettings = {
-  app_title: "Event Scheduler",
+  app_title: DEFAULT_SITE_TITLE,
   allow_overlap: "0",
   session_categories: "",
   custom_roles: "",
