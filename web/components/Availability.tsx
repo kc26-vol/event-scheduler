@@ -44,18 +44,19 @@ function rangeLabel(range: AvailabilityRange, days: ActivityDay[]) {
   const activityDay = days.find((d) => d.date === day);
   const fullShift =
     activityDay && dayAnswer(activityDay, rangesOnDay(day, [range])) === "full";
-  const label = isNonparticipatingDay(range)
+  const nonparticipating = isNonparticipatingDay(range);
+  const exclusion = range.kind === "unavailable" && !nonparticipating;
+  const label = nonparticipating
     ? "この日は参加しない"
-    : range.kind === "unavailable"
-      ? "活動可能時間の指定なし"
+    : exclusion
+      ? "除外している時間"
       : fullShift
         ? "終日活動可能"
         : "活動可能";
-  const times =
-    range.kind === "unavailable"
-      ? startLabel
-      : `${startLabel} ${start.slice(11, 16)} 〜 ${endDay !== day ? eventDayLabel(endDay) + " " : ""}${end.slice(11, 16)}`;
-  return { label, times };
+  const times = nonparticipating
+    ? startLabel
+    : `${startLabel} ${start.slice(11, 16)} 〜 ${endDay !== day ? eventDayLabel(endDay) + " " : ""}${end.slice(11, 16)}`;
+  return { label, times, exclusion };
 }
 
 export function AvailabilityList({
@@ -74,7 +75,7 @@ export function AvailabilityList({
   return (
     <ul className="availability-list">
       {ranges.map((range, index) => {
-        const { label, times } = rangeLabel(range, days);
+        const { label, times, exclusion } = rangeLabel(range, days);
         return (
           <li key={availabilityKey(range) + index}>
             <span className="availability-tag" data-kind={range.kind}>
@@ -86,10 +87,14 @@ export function AvailabilityList({
                 type="button"
                 className="light"
                 disabled={disabled}
-                aria-label={`${times}の${label}を削除`}
+                aria-label={
+                  exclusion
+                    ? `${times}の除外を解除`
+                    : `${times}の${label}を削除`
+                }
                 onClick={() => onRemove(range)}
               >
-                削除
+                {exclusion ? "除外を解除" : "削除"}
               </button>
             )}
           </li>
@@ -284,9 +289,6 @@ export function AvailabilityInput({
   }, [onPendingChange, pending]);
   const visibleRanges = pending?.ranges ?? ranges;
 
-  const details = visibleRanges.filter(
-    (r) => r.kind === "available" || isNonparticipatingDay(r),
-  );
   async function removeRange(removed: AvailabilityRange) {
     if (!onApply) return;
     const start = activityTimestamp(removed.start_time);
@@ -553,12 +555,12 @@ export function AvailabilityInput({
           )}
         </div>
       )}
-      {showRangeDetails && details.length > 0 && (
+      {showRangeDetails && visibleRanges.length > 0 && (
         <details className={styles.rangeDetails}>
-          <summary>時間帯の明細（{details.length}件）</summary>
+          <summary>時間帯の明細（{visibleRanges.length}件）</summary>
           <AvailabilityList
             days={days}
-            ranges={details}
+            ranges={visibleRanges}
             disabled={disabled}
             onRemove={onApply ? removeRange : undefined}
           />
