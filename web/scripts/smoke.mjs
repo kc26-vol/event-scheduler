@@ -912,6 +912,13 @@ async function verifyShiftPreferences(
   await endTime.hour.selectOption("24");
   assert.equal(await endTime.value(), "24:00");
   assert.ok(await endTime.minute.isDisabled());
+  const midnightDetails = staffPage.getByText("時間帯の明細（1件）", { exact: true });
+  await midnightDetails.click();
+  await staffPage
+    .locator(".availability-list")
+    .getByText(/13:00 〜 24:00$/)
+    .waitFor();
+  await midnightDetails.click();
   await endTime.hour.selectOption("13");
   assert.equal(await endTime.minute.locator('option[value="00"]').count(), 0);
   assert.equal(await endTime.minute.locator('option[value="10"]').count(), 1);
