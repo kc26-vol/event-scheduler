@@ -35,6 +35,7 @@
 .axis span {
   position: absolute;
   transform: translateX(-50%);
+  white-space: nowrap;
 }
 .axis span:first-child {
   transform: none;

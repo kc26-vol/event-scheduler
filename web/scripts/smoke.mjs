@@ -809,6 +809,27 @@ async function verifyShiftPreferences(
   await startTime.select("10:00");
   await chooseActivityDay(secondEventDay);
   await detailBar.getByText("07:15", { exact: true }).waitFor();
+  const endTickFits = await detailBar
+    .getByText("24時", { exact: true })
+    .evaluate((label) => {
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      const glyphs = [...text.getClientRects()];
+      const axisBottom = label.parentElement.getBoundingClientRect().bottom;
+      return (
+        glyphs.length > 0 &&
+        glyphs.every(
+          (rect) =>
+            rect.top < glyphs[0].bottom &&
+            rect.bottom > glyphs[0].top &&
+            rect.bottom <= axisBottom + 1,
+        )
+      );
+    });
+  assert.ok(
+    endTickFits,
+    "The whole 24時 label must fit on one line above the schedule bar",
+  );
   await detailBar.getByText("19:15", { exact: true }).waitFor();
   await detailBar.getByText(/予定の内訳/).click();
   await detailBar.getByText(/受付終了/).waitFor();
