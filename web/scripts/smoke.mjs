@@ -369,6 +369,21 @@ async function verifyExpiredEdit(page, baseline) {
     .waitFor();
   assert.equal(await opening.isChecked(), false);
   assert.equal(await page.getByLabel("Workshopの優先順位").inputValue(), "1");
+
+  // A history-cache restore revalidates the session with a full page load.
+  // Test that path only after the answer has been saved.
+  await Promise.all([
+    page.waitForEvent("domcontentloaded"),
+    page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+    ),
+  ]);
+  await page
+    .getByRole("checkbox", { name: /Workshop/, checked: true })
+    .waitFor();
+  assert.equal(await opening.isChecked(), false);
+  assert.equal(await page.getByLabel("Workshopの優先順位").inputValue(), "1");
+  assert.deepEqual(await savedAnswers(page), baseline);
 }
 
 async function verifyMobileReception(adminPage, staffPage, openingId) {
@@ -401,17 +416,15 @@ async function verifyMobileReception(adminPage, staffPage, openingId) {
     assert.equal(saved.showPeriod, showPeriod);
     assert.equal(saved.opensAt, original.opensAt);
     assert.equal(saved.closesAt, original.closesAt);
-    // Exercise the existing back/forward-cache restoration listener without
-    // depending on whether this Chromium build chooses to cache the page.
+    // The volunteer kept this form open while the administrator changed settings.
+    await staffPage.bringToFront();
     const [refresh] = await Promise.all([
       staffPage.waitForResponse(
         (res) =>
           res.url() === livePreferencesUrl && res.request().method() === "GET",
       ),
       staffPage.evaluate(() =>
-        window.dispatchEvent(
-          new PageTransitionEvent("pageshow", { persisted: true }),
-        ),
+        document.dispatchEvent(new Event("visibilitychange")),
       ),
     ]);
     assert.equal(refresh.status(), 200);
