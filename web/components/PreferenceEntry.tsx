@@ -19,7 +19,7 @@ import {
   availabilityKey,
   eventDayLabel,
 } from "./Availability";
-import { api, shortTime } from "./client";
+import { api, ApiError, shortTime } from "./client";
 import styles from "./PreferenceEntry.module.css";
 
 function ShiftDetailsButton({
@@ -341,7 +341,8 @@ function EntryForm({
       );
     } catch (e) {
       setError((e as Error).message);
-      await reload();
+      // An expired session is already navigating to the login form.
+      if (!(e instanceof ApiError && e.status === 401)) await reload();
     } finally {
       setBusy(false);
     }
