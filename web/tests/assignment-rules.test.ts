@@ -73,6 +73,47 @@ test("fill-only keeps existing staff, fills each opening once, and is idempotent
   assert.deepEqual(plan(data, {}, fill).added, []);
 });
 
+test("planning consecutive days keeps the previous day's shifts and resets daily hours", () => {
+  const days = [date, "2030-05-11"];
+  const data = schedule(
+    [
+      session(1, "09:00", "10:00"),
+      session(2, "09:00", "10:00", {
+        start_time: days[1] + "T09:00",
+        end_time: days[1] + "T10:00",
+      }),
+      session(3, "11:00", "12:00", { category: "desk" }),
+      session(4, "10:45", "11:15", { required_staff: -1 }),
+    ],
+    [staff(1, { max_hours: 1 }), staff(2, { role: "desk" })],
+    { categories: [{ id: 1, key: "desk" }] },
+  );
+
+  for (const [index, target_date] of days.entries()) {
+    const result = plan(data, {}, { target_date });
+    // The desk volunteer is idle, so only the all-hands overlap blocks this slot.
+    assert.deepEqual(
+      result.report.understaffed.map(({ session_id, assigned }) => [
+        session_id,
+        assigned,
+      ]),
+      index === 0 ? [[3, 0]] : [],
+    );
+    data.assignments = [
+      ...data.assignments.filter((a) => !result.remove.includes(a.session_id)),
+      ...result.added.map((a) => ({ ...a, id: a.session_id })),
+    ];
+    // Both shifts last one hour. The same volunteer may reach the cap on each day.
+    assert.deepEqual(
+      data.assignments.map(({ session_id, staff_id }) => [session_id, staff_id]),
+      index === 0 ? [[1, 1]] : [[1, 1], [2, 1]],
+    );
+    const refill = plan(data, {}, { target_date, fill_only: true });
+    assert.deepEqual(refill.remove, []);
+    assert.deepEqual(refill.added, []);
+  }
+});
+
 test("ranking honors the highest-priority eligible preference, including linked roles", () => {
   const data = schedule(
     [session(1, "09:00", "10:00", { category: "desk" })],
