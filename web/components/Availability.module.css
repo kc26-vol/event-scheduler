@@ -117,7 +117,6 @@
   max-width: 32rem;
 }
 .clock {
-  container: activity-clock / inline-size;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -227,7 +226,7 @@
   font-size: 0.76rem;
 }
 
-@container activity-clock (max-width: 8rem) {
+@container (max-width: calc(8rem + 26px)) {
   .clockParts {
     grid-template-columns: minmax(0, 1fr);
   }

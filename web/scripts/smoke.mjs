@@ -935,50 +935,6 @@ async function verifyShiftPreferences(
   await startTime.select("10:30");
   await endTime.select("11:20");
   await detailBar.getByText("09:00–11:20", { exact: true }).waitFor();
-  if ((await dayRow(firstEventDay).count()) !== 1) {
-    // Probe the existing synthetic fixture without scrolling or changing its inputs.
-    const domTimeline = staffPage.locator('section[aria-label="日付別の希望時間帯"]');
-    const original = await domTimeline.evaluate((element) => element.style.containerType);
-    async function timelineGeometry() {
-      const accessibleBefore = await timeline.getByRole("button").count();
-      const geometry = await domTimeline.evaluate((element) => {
-        function measure(node) {
-          const rect = node.getBoundingClientRect();
-          const css = getComputedStyle(node);
-          return {
-            top: Math.round(rect.top), bottom: Math.round(rect.bottom),
-            width: Math.round(rect.width), height: Math.round(rect.height),
-            hidden: node.hidden, inert: node.inert, ariaHidden: node.getAttribute("aria-hidden") === "true",
-            display: css.display, visibility: css.visibility, contentVisibility: css.contentVisibility,
-            containerType: css.containerType, contain: css.contain,
-          };
-        }
-        const rows = [...element.querySelectorAll("li > button")];
-        const ancestors = [];
-        for (let node = rows[0] ?? element; node; node = node.parentElement) ancestors.push(measure(node));
-        return {
-          viewport: [window.innerWidth, window.innerHeight], position: [scrollX, scrollY],
-          rowCount: rows.length, expanded: rows.filter((row) => row.getAttribute("aria-expanded") === "true").length,
-          rows: rows.map(measure), ancestors,
-        };
-      });
-      return { accessibleBefore, accessibleAfter: await timeline.getByRole("button").count(), ...geometry };
-    }
-    async function setContainerType(value) {
-      await domTimeline.evaluate(async (element, type) => {
-        element.style.containerType = type;
-        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      }, value);
-    }
-    const before = await timelineGeometry();
-    try {
-      await setContainerType("normal");
-      console.error("Synthetic timeline geometry", JSON.stringify({ before, normal: await timelineGeometry() }));
-    } finally {
-      await setContainerType(original);
-    }
-    throw new Error("The selected day disappeared from the accessible timeline after editing its hours.");
-  }
   assert.match(
     await dayRow(firstEventDay).getAttribute("aria-label"),
     /活動可能 09:00–11:20/,

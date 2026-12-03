@@ -1,5 +1,4 @@
 .timeline {
-  container: activity-timeline / inline-size;
   --date-column: 6.3rem;
   --row-padding: 0.85rem;
   min-width: 0;
@@ -192,7 +191,7 @@ button.row:hover {
   }
 }
 
-@container activity-timeline (max-width: 16rem) {
+@container (max-width: 16rem) {
   .axis,
   .row {
     grid-template-columns: minmax(0, 1fr);
@@ -212,7 +211,7 @@ button.row:hover {
     overflow-wrap: anywhere;
   }
 }
-@container activity-timeline (max-width: 12rem) {
+@container (max-width: 12rem) {
   .ticks > span:nth-child(even) {
     display: none;
   }
