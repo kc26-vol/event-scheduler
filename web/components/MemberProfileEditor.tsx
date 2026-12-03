@@ -70,6 +70,16 @@ function Editor({
   }
 
   useEffect(() => {
+    if (!changed) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [changed]);
+
+  useEffect(() => {
     return () => {
       if (selected) URL.revokeObjectURL(selected.url);
     };
