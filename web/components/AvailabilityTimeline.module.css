@@ -190,3 +190,29 @@ button.row:hover {
     width: 0.42rem;
   }
 }
+
+@container (max-width: 16rem) {
+  .axis,
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 8px;
+  }
+  .axis > span:first-child {
+    display: none;
+  }
+  .date {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+  }
+  .hours {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@container (max-width: 12rem) {
+  .ticks > span:nth-child(even) {
+    display: none;
+  }
+}
