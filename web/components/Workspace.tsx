@@ -435,6 +435,9 @@ export default function Workspace({
             session={detail}
             admin={admin}
             variant="dialog"
+            returnToPreferences={
+              path === "/shift-preferences" ? () => setDetail(null) : undefined
+            }
           />
         </Dialog>
       )}

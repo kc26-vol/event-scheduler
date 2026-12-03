@@ -588,6 +588,14 @@ async function verifyShiftPreferences(
   await opening.check();
   await workshop.check();
   await staffPage.getByLabel("Workshopの優先順位").selectOption("1");
+  const openingDetails = staffPage.getByRole("button", { name: "Openingの詳細" });
+  await openingDetails.click();
+  const sessionDetails = staffPage.getByRole("dialog", { name: "Opening" });
+  await sessionDetails.getByRole("button", { name: "シフト希望の入力に戻る" }).click();
+  await sessionDetails.waitFor({ state: "detached" });
+  assert.ok(await openingDetails.evaluate((el) => el === document.activeElement));
+  assert.ok(await opening.isChecked());
+  assert.equal(await currentSessionDay.getAttribute("href"), firstDayPath);
   assert.equal(
     await staffPage.getByLabel("Openingの優先順位").inputValue(),
     "2",

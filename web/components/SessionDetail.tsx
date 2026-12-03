@@ -115,11 +115,13 @@ export function SessionDetail({
   session,
   admin,
   variant,
+  returnToPreferences,
 }: {
   data: Schedule;
   session: Session;
   admin: boolean;
   variant: "page" | "dialog";
+  returnToPreferences?: () => void;
 }) {
   const { source, text } = sessionOverview(session.description || "");
   const category = data.categories.find(
@@ -285,7 +287,11 @@ export function SessionDetail({
         </section>
       )}
       <div className={styles.navigation}>
-        {variant === "dialog" ? (
+        {returnToPreferences ? (
+          <button type="button" className="light" onClick={returnToPreferences}>
+            シフト希望の入力に戻る
+          </button>
+        ) : variant === "dialog" ? (
           <a href={`/sessions/${session.id}`}>
             個別ページで開く <span aria-hidden="true">→</span>
           </a>
