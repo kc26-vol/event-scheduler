@@ -21,11 +21,21 @@ jobs:
       WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Test the schedule importer
+        working-directory: .
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.11.3
+          uv run --locked python -m pytest -q tests/test_ossj_program.py
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:worker
@@ -43,3 +53,67 @@ jobs:
           name: worker-bundle
           path: ${{ runner.temp }}/worker-bundle.tgz
           retention-days: 1
+
+  visual:
+    name: Compare volunteer screens
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9
+      options: --ipc=host
+    defaults:
+      run:
+        working-directory: web
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Check pinned browsers and Japanese typeface
+        run: |
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const { chromium, webkit } = require("@playwright/test");
+
+          assert.equal(require("@playwright/test/package.json").version, "1.65.1");
+          for (const browser of [chromium, webkit]) {
+            fs.accessSync(browser.executablePath(), fs.constants.X_OK);
+          }
+          JS
+          japanese_font=$(dpkg-query -L fonts-ipafont-gothic | grep -E '\.(ttf|otf)$' | head -n 1)
+          test -s "$japanese_font"
+      - run: npm run build:worker
+      - name: Compare screenshots using the local synthetic roster
+        id: compare
+        run: ./node_modules/.bin/playwright test --update-snapshots=none --trace=off
+      - name: Upload synthetic screenshot differences
+        if: failure() && steps.compare.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-screen-differences
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            web/test-results/**/home-todos-actual.png
+            web/test-results/**/home-todos-diff.png
+            web/test-results/**/home-todos-missing.png
+            web/test-results/**/availability-bars-actual.png
+            web/test-results/**/availability-bars-diff.png
+            web/test-results/**/availability-bars-missing.png
+            web/test-results/**/member-directory-actual.png
+            web/test-results/**/member-directory-diff.png
+            web/test-results/**/member-directory-missing.png
+            web/test-results/**/reception-settings-actual.png
+            web/test-results/**/reception-settings-diff.png
+            web/test-results/**/reception-settings-missing.png

@@ -119,6 +119,12 @@ INITIAL_ADMIN_EMAIL=admin@example.test make dev
 | `make preview` | 本番形式のバンドルをビルドし、ローカル Worker で確認 |
 | `make deploy ENV=staging` | GitHub Actions から staging をデプロイ |
 
+### ブラウザテストと画面比較
+
+PR の「Workers checks」は、仮の名簿と空の D1・R2 でスタッフと管理者の操作を確認します。スマホ幅では Chromium と iPhone 設定の WebKit を使います。画面比較は Linux、ブラウザ、日本語フォントを固定して実行します。
+
+意図したデザイン変更で比較に失敗したら、実行結果の `synthetic-screen-differences` から実画像と差分を確認します。承認する実画像だけを `web/e2e/__screenshots__/<project>/` の同名の基準画像と置き換え、PR に追加して再実行してください。名簿やブラウザのログイン状態は Git 管理外です。
+
 ## デプロイとデータ復元
 
 `main` の Worker・ワークフロー変更は staging に、GitHub Release の公開時は production にデプロイされます。各環境は専用の Worker・D1・R2 を使用します。Cloudflare と GitHub の設定、保存済みの SQLite・アップロードの取り込み、Worker の切り戻し手順は[デプロイガイド](.github/workflows/README.md)を参照してください。
