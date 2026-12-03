@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { Staff, StaffPreferredSession } from "../lib/types";
 import type {
-  PreferenceWindow,
+  PreferenceSettings,
   ShiftPreferences,
 } from "../lib/shift-preferences";
 import { scheduler, loginFixture, request } from "./scheduler-fixture";
@@ -10,17 +10,10 @@ import { scheduler, loginFixture, request } from "./scheduler-fixture";
 const staffPath = "/api/shift-preferences";
 const windowPath = "/api/preference-window";
 const open = {
+  accepting: true,
   opensAt: "2000-01-01T00:00:00.000Z",
   closesAt: "2999-01-01T00:00:00.000Z",
 };
-
-function withoutServerClock<T extends PreferenceWindow>({
-  serverNow,
-  ...data
-}: T) {
-  assert.equal(new Date(serverNow).toISOString(), serverNow);
-  return data;
-}
 
 async function fixture(t: TestContext) {
   const env = await scheduler(t);
@@ -46,7 +39,7 @@ async function fixture(t: TestContext) {
   async function readWindow() {
     const response = await request(env, windowPath, "GET", undefined, admin);
     assert.equal(response.status, 200);
-    return response.json<PreferenceWindow>();
+    return response.json<PreferenceSettings>();
   }
   async function setWindow(body: unknown, cookie = admin) {
     const previous = await readWindow();
@@ -56,8 +49,7 @@ async function fixture(t: TestContext) {
       "PUT",
       typeof body === "object" && body !== null
         ? {
-            previousOpensAt: previous.opensAt,
-            previousClosesAt: previous.closesAt,
+            ...previous,
             ...body,
           }
         : body,
@@ -85,8 +77,8 @@ async function fixture(t: TestContext) {
   };
 }
 
-test("only an admin may configure a valid submission period; saved choices remain readable outside it", async (t) => {
-  const { env, db, admin, alice, unlinked, setWindow, read, save } =
+test("admins configure acceptance and period display independently", async (t) => {
+  const { env, alice, unlinked, readWindow, setWindow, read, save } =
     await fixture(t);
   assert.equal((await request(env, staffPath)).status, 401);
   assert.equal((await request(env, staffPath, "PUT", {})).status, 401);
@@ -95,20 +87,9 @@ test("only an admin may configure a valid submission period; saved choices remai
     403,
   );
   assert.equal((await setWindow(open, alice)).status, 403);
-  assert.deepEqual(
-    withoutServerClock(
-      await (
-        await request(env, windowPath, "GET", undefined, admin)
-      ).json<PreferenceWindow>(),
-    ),
-    {
-      opensAt: null,
-      closesAt: null,
-      status: "unconfigured",
-    },
-  );
   const initial = await read(alice);
-  assert.equal(initial.status, "unconfigured");
+  assert.equal(initial.accepting, false);
+  assert.equal(initial.opensAt, null);
   assert.equal(
     (await save(alice, { version: initial.version, sessionIds: [1] })).status,
     409,
@@ -118,32 +99,28 @@ test("only an admin may configure a valid submission period; saved choices remai
     { opensAt: open.closesAt, closesAt: open.opensAt },
     { ...open, opensAt: "2000-02-31T00:00:00Z" },
     { ...open, closesAt: "2999-01-01T00:00:00" },
-    { ...open, opensAt: open.closesAt },
+    { ...open, opensAt: null },
+    { ...open, accepting: "true" },
   ]) {
     assert.equal((await setWindow(bad)).status, 400);
   }
+
+  const upcoming = {
+    opensAt: "2998-01-01T00:00:00.000Z",
+    closesAt: open.closesAt,
+  };
+  assert.equal((await setWindow(upcoming)).status, 200);
+  const announced = await read(alice);
+  assert.equal(announced.accepting, false);
+  assert.equal(announced.opensAt, upcoming.opensAt);
   assert.equal(
-    (
-      await setWindow({
-        opensAt: "2998-01-01T00:00:00Z",
-        closesAt: open.closesAt,
-      })
-    ).status,
-    200,
-  );
-  const upcoming = await read(alice);
-  assert.equal(upcoming.status, "upcoming");
-  assert.equal(
-    (await save(alice, { version: upcoming.version, sessionIds: [1] })).status,
+    (await save(alice, { version: announced.version, sessionIds: [1] })).status,
     409,
   );
-  assert.deepEqual(
-    withoutServerClock(await (await setWindow(open)).json<PreferenceWindow>()),
-    {
-      ...open,
-      status: "open",
-    },
-  );
+
+  assert.equal((await setWindow({ accepting: true })).status, 200);
+  const ready = await read(alice);
+  assert.equal(ready.accepting, true);
   const noStaff = await read(unlinked);
   assert.equal(noStaff.staffId, null);
   assert.equal(
@@ -151,69 +128,66 @@ test("only an admin may configure a valid submission period; saved choices remai
       .status,
     403,
   );
-  const ready = await read(alice);
   assert.equal(
     (await save(alice, { version: ready.version, sessionIds: [1] })).status,
     204,
   );
-  const afterSave = await read(alice);
-  assert.deepEqual(afterSave.sessionIds, [1]);
-  await db
-    .prepare(
-      `UPDATE app_settings SET value=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    WHERE key='shift_preferences_close_at'`,
-    )
-    .run();
-  const closed = await read(alice);
-  assert.equal(closed.status, "closed");
-  assert.deepEqual(closed.sessionIds, [1]);
+
+  const past = { opensAt: open.opensAt, closesAt: "2001-01-01T00:00:00.000Z" };
+  assert.equal((await setWindow({ ...past, showPeriod: false })).status, 200);
+  const hidden = await read(alice);
+  assert.equal(hidden.accepting, true);
+  assert.equal(hidden.opensAt, null);
+  assert.equal(hidden.closesAt, null);
+  assert.equal((await readWindow()).closesAt, past.closesAt);
   assert.equal(
-    (await save(alice, { version: afterSave.version, sessionIds: [] })).status,
-    409,
+    (await save(alice, { version: hidden.version, sessionIds: [1, 2] })).status,
+    204,
   );
+
+  assert.equal(
+    (await setWindow({ accepting: false, showPeriod: true })).status,
+    200,
+  );
+  const closed = await read(alice);
+  assert.equal(closed.accepting, false);
+  assert.equal(closed.closesAt, past.closesAt);
+  assert.deepEqual(closed.sessionIds, [1, 2]);
   assert.equal(
     (await save(alice, { version: closed.version, sessionIds: [] })).status,
     409,
   );
-  assert.deepEqual((await read(alice)).sessionIds, [1]);
-  assert.equal((await setWindow(open)).status, 200);
   assert.equal(
-    (
-      await save(alice, {
-        version: (await read(alice)).version,
-        sessionIds: [],
-      })
-    ).status,
+    (await setWindow({ accepting: true, opensAt: null, closesAt: null }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await save(alice, { version: closed.version, sessionIds: [] })).status,
     204,
   );
-  assert.deepEqual((await read(alice)).sessionIds, []);
 });
 
-test("a stale admin form cannot reopen a shortened window; a freshly loaded form can reopen it", async (t) => {
+test("a stale admin form cannot override the current acceptance state", async (t) => {
   const { env, db, admin, alice, readWindow, setWindow, read, save } =
     await fixture(t);
   const put = (body: unknown) => request(env, windowPath, "PUT", body, admin);
-  assert.equal((await put(open)).status, 400);
-  assert.equal((await put({ ...open, previousOpensAt: null })).status, 400);
+  assert.equal((await put({ ...open, showPeriod: true })).status, 400);
   assert.equal((await setWindow(open)).status, 200);
   const baseline = await readWindow();
-  const closed = { ...open, closesAt: "2001-01-01T00:00:00.000Z" };
-  assert.equal((await setWindow(closed)).status, 200);
+  assert.equal((await setWindow({ accepting: false })).status, 200);
   const revision = () =>
     db
       .prepare("SELECT version FROM scheduler_revision WHERE id=1")
       .first("version");
   const afterClose = await revision();
-  const stale = await put({
-    opensAt: "1999-01-01T00:00:00.000Z",
-    closesAt: baseline.closesAt,
-    previousOpensAt: baseline.opensAt,
-    previousClosesAt: baseline.closesAt,
-  });
-  assert.equal(stale.status, 409);
+  assert.equal(
+    (await put({ ...baseline, opensAt: "1999-01-01T00:00:00.000Z" })).status,
+    409,
+  );
   assert.equal(await revision(), afterClose);
   const fresh = await readWindow();
-  assert.deepEqual(withoutServerClock(fresh), { ...closed, status: "closed" });
+  assert.equal(fresh.accepting, false);
   assert.equal(
     (
       await save(alice, {
@@ -223,12 +197,7 @@ test("a stale admin form cannot reopen a shortened window; a freshly loaded form
     ).status,
     409,
   );
-  const reopened = await put({
-    ...open,
-    previousOpensAt: fresh.opensAt,
-    previousClosesAt: fresh.closesAt,
-  });
-  assert.equal(reopened.status, 200);
+  assert.equal((await put({ ...fresh, accepting: true })).status, 200);
   assert.equal(
     (
       await save(alice, {
@@ -240,7 +209,7 @@ test("a stale admin form cannot reopen a shortened window; a freshly loaded form
   );
 });
 
-test("users choose assignable sessions for themselves while preserving unaffected priority and row IDs", async (t) => {
+test("users choose sessions before or after staffing levels are set for themselves while preserving unaffected priority and row IDs", async (t) => {
   const { db, alice, bob, setWindow, read, save } = await fixture(t);
   await db
     .prepare(
@@ -260,7 +229,6 @@ test("users choose assignable sessions for themselves while preserving unaffecte
     ["1"],
     [1, 1],
     [999],
-    [1, 4],
     [1, 5],
   ]) {
     assert.equal(
@@ -284,7 +252,7 @@ test("users choose assignable sessions for themselves while preserving unaffecte
   );
   assert.deepEqual((await read(bob)).sessionIds, [2]);
   assert.equal(
-    (await save(alice, { version: initial.version, sessionIds: [2, 1, 3] }))
+    (await save(alice, { version: initial.version, sessionIds: [2, 1, 3, 4] }))
       .status,
     204,
   );
@@ -304,6 +272,7 @@ test("users choose assignable sessions for themselves while preserving unaffecte
       { session_id: 1, priority: 3 },
       { session_id: 2, priority: 1 },
       { session_id: 3, priority: 1 },
+      { session_id: 4, priority: 1 },
     ],
   );
   assert.equal(
@@ -315,7 +284,7 @@ test("users choose assignable sessions for themselves while preserving unaffecte
     80,
   );
   // An administrator can change a session's staffing needs after an earlier selection.
-  await db.prepare("UPDATE sessions SET required_staff=0 WHERE id=1").run();
+  await db.prepare("UPDATE sessions SET required_staff=-1 WHERE id=1").run();
   assert.equal(
     (
       await save(alice, {
@@ -354,7 +323,40 @@ test("simultaneous submissions by different people succeed; concurrent edits to 
   assert.deepEqual((await read(bob)).sessionIds, [2]);
 });
 
-test("if the deadline is reached during a save, D1 rolls back additions, removals and the revision together", async (t) => {
+test("two availability editors cannot overwrite the answer accepted from the same version", async (t) => {
+  const { alice, setWindow, read, save, db } = await fixture(t);
+  await setWindow(open);
+  const { version } = await read(alice);
+  const alternatives = ["09", "13"].map((hour) => [
+    {
+      start_time: `2026-12-07T${hour}:00`,
+      end_time: `2026-12-07T${hour}:50`,
+      kind: "available" as const,
+    },
+  ]);
+  const attempts = await Promise.all(
+    alternatives.map((availabilities) =>
+      save(alice, { version, complete: "availability", availabilities }),
+    ),
+  );
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [204, 409]);
+  const accepted = alternatives[attempts.findIndex((r) => r.status === 204)];
+  const latest = await read(alice);
+  assert.deepEqual(latest.availabilities, accepted);
+  assert.equal(latest.completion.availability, true);
+  assert.deepEqual(
+    (
+      await db
+        .prepare(
+          "SELECT start_time,end_time,kind FROM staff_availabilities WHERE staff_id=1",
+        )
+        .all()
+    ).results,
+    accepted,
+  );
+});
+
+test("stopping acceptance during a save rolls back additions, removals and the revision together", async (t) => {
   const { db, alice, setWindow, read, save } = await fixture(t);
   await setWindow(open);
   await db
@@ -368,26 +370,22 @@ test("if the deadline is reached during a save, D1 rolls back additions, removal
       .prepare("SELECT version FROM scheduler_revision WHERE id=1")
       .first("version");
   const initialRevision = await revision();
-  // Set the end of the window to the database clock between the mutation and the commit guard.
+  // Stop acceptance between the mutation and the commit guard.
   await db
     .prepare(
       `CREATE TRIGGER close_during_save AFTER INSERT ON staff_preferred_sessions
-    BEGIN UPDATE app_settings SET value=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      WHERE key='shift_preferences_close_at'; END`,
+    BEGIN UPDATE app_settings SET value='0' WHERE key='shift_preferences_accepting'; END`,
     )
     .run();
   assert.equal(
     (await save(alice, { version: before.version, sessionIds: [2] })).status,
     409,
   );
-  assert.deepEqual(
-    withoutServerClock(await read(alice)),
-    withoutServerClock(before),
-  );
+  assert.deepEqual(await read(alice), before);
   assert.equal(await revision(), initialRevision);
 });
 
-test("the same window governs the admin preference editor and profile replacement, independently of profile-only edits", async (t) => {
+test("the same acceptance setting governs the admin preference editor and profile replacement, independently of profile-only edits", async (t) => {
   const { env, admin, alice, setWindow, read } = await fixture(t);
   const profile = "/api/staffs/1";
   const child = profile + "/preferred-sessions";
@@ -397,7 +395,13 @@ test("the same window governs the admin preference editor and profile replacemen
     request(env, child + "/" + id, "DELETE", undefined, admin);
   const edit = (body: unknown) => request(env, profile, "PUT", body, admin);
   // Preserve the existing admin-only workflow for events without a configured period.
-  const original = await post(1);
+  assert.equal((await post(5)).status, 400);
+  assert.equal(
+    (await edit({ preferred_sessions: [{ session_id: 5, priority: 1 }] }))
+      .status,
+    400,
+  );
+  const original = await post(4);
   assert.equal(original.status, 201);
   const firstId = (await original.json<StaffPreferredSession>()).id;
   assert.equal((await remove(firstId)).status, 204);
@@ -417,7 +421,10 @@ test("the same window governs the admin preference editor and profile replacemen
     { opensAt: "2998-01-01T00:00:00Z", closesAt: open.closesAt },
     { opensAt: open.opensAt, closesAt: "2001-01-01T00:00:00Z" },
   ]) {
-    assert.equal((await setWindow(period)).status, 200);
+    assert.equal(
+      (await setWindow({ ...period, accepting: false })).status,
+      200,
+    );
     assert.equal((await post(2)).status, 409);
     assert.equal((await remove(savedId)).status, 409);
     assert.equal(
@@ -436,4 +443,352 @@ test("the same window governs the admin preference editor and profile replacemen
   ).json<Staff>();
   assert.equal(result.name, "Updated name");
   assert.deepEqual(result.preferred_sessions, snapshot.preferred_sessions);
+});
+
+test("old overlaps are merged and exclusions subtracted on both read and save", async (t) => {
+  const { db, alice, read, save, setWindow } = await fixture(t);
+  await setWindow(open);
+  await db
+    .prepare(
+      `INSERT INTO staff_availabilities(staff_id,start_time,end_time,kind) VALUES
+    (1,'2026-12-07T11:00','2026-12-07T17:10','available'),
+    (1,'2026-12-07T02:00','2026-12-07T11:20','available'),
+    (1,'2026-12-07T12:00','2026-12-07T13:00','unavailable'),
+    (1,'2026-12-07T12:00','2026-12-07T13:00','unavailable')`,
+    )
+    .run();
+  const before = await read(alice);
+  assert.deepEqual(before.availabilities, [
+    {
+      start_time: "2026-12-07T02:00",
+      end_time: "2026-12-07T12:00",
+      kind: "available",
+    },
+    {
+      start_time: "2026-12-07T13:00",
+      end_time: "2026-12-07T17:10",
+      kind: "available",
+    },
+  ]);
+  assert.equal(
+    (
+      await save(alice, {
+        version: before.version,
+        complete: "availability",
+        availabilities: [
+          ...before.availabilities,
+          {
+            start_time: "2026-12-07T17:10",
+            end_time: "2026-12-07T18:00",
+            kind: "available",
+          },
+        ],
+      })
+    ).status,
+    204,
+  );
+  const after = await read(alice);
+  assert.equal(after.availabilities[1].end_time, "2026-12-07T18:00");
+  assert.deepEqual(
+    (
+      await db
+        .prepare(
+          "SELECT start_time,end_time,kind FROM staff_availabilities WHERE staff_id=1 ORDER BY start_time",
+        )
+        .all()
+    ).results,
+    after.availabilities,
+  );
+});
+
+test("staff can save priorities and time ranges together while preserving legacy rows", async (t) => {
+  const { db, alice, bob, setWindow, read, save } = await fixture(t);
+  await db.batch([
+    db.prepare(
+      "INSERT INTO staff_preferred_sessions(id,staff_id,session_id,priority) VALUES(80,1,1,3)",
+    ),
+    db.prepare(`INSERT INTO staff_availabilities(id,staff_id,start_time,end_time)
+      VALUES(40,1,'2026-12-02 09:00:00','2026-12-02 17:00:00')`),
+  ]);
+  await setWindow(open);
+  const before = await read(alice);
+  assert.deepEqual(before.preferences, [{ session_id: 1, priority: 3 }]);
+  assert.deepEqual(before.availabilities, [
+    {
+      start_time: "2026-12-02 09:00:00",
+      end_time: "2026-12-02 17:00:00",
+      kind: "available",
+    },
+  ]);
+  const unavailable = {
+    start_time: "2026-12-02T12:00",
+    end_time: "2026-12-02T13:00",
+    kind: "unavailable",
+  };
+  const submission = {
+    version: before.version,
+    preferences: [{ session_id: 1, priority: 2 }],
+    availabilities: [...before.availabilities, unavailable],
+  };
+  assert.equal(
+    (
+      await save(alice, {
+        ...submission,
+        availabilities: [{ ...unavailable, end_time: "2026-02-30T13:00" }],
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual(await read(alice), before);
+  assert.equal((await save(alice, submission)).status, 204);
+  const after = await read(alice);
+  assert.deepEqual(after.preferences, submission.preferences);
+  assert.deepEqual(after.availabilities, [
+    { ...before.availabilities[0], end_time: unavailable.start_time },
+    { ...before.availabilities[0], start_time: unavailable.end_time },
+  ]);
+  assert.equal(
+    await db
+      .prepare("SELECT id FROM staff_preferred_sessions WHERE staff_id=1")
+      .first("id"),
+    80,
+  );
+  assert.equal(
+    await db
+      .prepare(
+        "SELECT COUNT(*) FROM staff_availabilities WHERE staff_id=1 AND kind='unavailable'",
+      )
+      .first("COUNT(*)"),
+    0,
+  );
+  assert.deepEqual((await read(bob)).availabilities, []);
+  assert.equal(
+    (await save(alice, { ...submission, availabilities: [] })).status,
+    409,
+  );
+  assert.equal(
+    (
+      await save(alice, {
+        ...submission,
+        version: after.version,
+        availabilities: [],
+      })
+    ).status,
+    204,
+  );
+  assert.deepEqual((await read(alice)).availabilities, []);
+});
+
+test("admin additions and replacements share daily rank rules and retain legacy ties", async (t) => {
+  const { env, db, admin, alice, read } = await fixture(t);
+  await db.batch([
+    db.prepare(
+      "UPDATE sessions SET start_time='2030-05-10T'||start_time WHERE id IN (1,2,3)",
+    ),
+    db.prepare(
+      "UPDATE sessions SET start_time='2030-05-11T'||start_time WHERE id=4",
+    ),
+    db.prepare(
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1),(1,2,1)",
+    ),
+  ]);
+  const edit = (preferences: { session_id: number; priority: number }[]) =>
+    request(
+      env,
+      "/api/staffs/1",
+      "PUT",
+      { preferred_sessions: preferences },
+      admin,
+    );
+  const add = (session_id: number, priority: number) =>
+    request(
+      env,
+      "/api/staffs/1/preferred-sessions",
+      "POST",
+      { session_id, priority },
+      admin,
+    );
+  assert.equal((await add(3, 1)).status, 409);
+  assert.equal((await add(3, 0)).status, 400);
+  assert.equal((await add(4, 1)).status, 201);
+  const original = (await read(alice)).preferences;
+  assert.deepEqual(original, [
+    { session_id: 1, priority: 1 },
+    { session_id: 2, priority: 1 },
+    { session_id: 4, priority: 1 },
+  ]);
+  assert.equal((await edit(original)).status, 200);
+  assert.equal(
+    (await edit([{ session_id: 3, priority: 1 }, ...original])).status,
+    409,
+  );
+  assert.equal(
+    (await edit([...original, { session_id: 3, priority: -1 }])).status,
+    400,
+  );
+  assert.deepEqual((await read(alice)).preferences, original);
+  assert.equal((await add(3, 2)).status, 201);
+});
+
+test("staff ranks are unique within each day and can be reused on other days", async (t) => {
+  const { db, alice, setWindow, read, save } = await fixture(t);
+  await db.batch([
+    db.prepare(
+      `UPDATE sessions SET start_time='2030-05-10T'||start_time WHERE id IN (1,2)`,
+    ),
+    db.prepare(
+      `UPDATE sessions SET start_time='2030-05-11T'||start_time WHERE id=3`,
+    ),
+    db.prepare(
+      `INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1),(1,2,1)`,
+    ),
+  ]);
+  await setWindow(open);
+  const legacy = await read(alice);
+  const next = [...legacy.preferences, { session_id: 3, priority: 1 }];
+  assert.equal(
+    (await save(alice, { version: legacy.version, preferences: next })).status,
+    204,
+  );
+  let saved = await read(alice);
+  assert.deepEqual(saved.preferences, next);
+
+  const ranked = [
+    { session_id: 1, priority: 2 },
+    { session_id: 2, priority: 1 },
+    { session_id: 3, priority: 1 },
+  ];
+  assert.equal(
+    (await save(alice, { version: saved.version, preferences: ranked })).status,
+    204,
+  );
+  saved = await read(alice);
+  assert.deepEqual(saved.preferences, ranked);
+
+  assert.equal(
+    (
+      await save(alice, {
+        version: saved.version,
+        preferences: ranked.map((p) => ({ ...p, priority: 1 })),
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual((await read(alice)).preferences, ranked);
+});
+
+test("staff complete time ranges and each date independently, including explicit empty replies", async (t) => {
+  const { db, alice, bob, read, save, setWindow } = await fixture(t);
+  const first = "2030-05-10",
+    second = "2030-05-11";
+  await db.batch([
+    db
+      .prepare(
+        "UPDATE sessions SET start_time=?||'T'||start_time WHERE id IN (1,2)",
+      )
+      .bind(first),
+    db
+      .prepare("UPDATE sessions SET start_time=?||'T'||start_time WHERE id=3")
+      .bind(second),
+    db.prepare(
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,2,1),(1,3,3)",
+    ),
+  ]);
+  await setWindow(open);
+  const original = await read(alice);
+  assert.deepEqual(original.completion, {
+    availability: false,
+    sessionDays: [],
+  });
+  for (const invalid of [
+    { complete: "2030-05-12", preferences: [] },
+    { complete: "2030-02-30", preferences: [] },
+    { complete: first, preferences: [{ session_id: 3, priority: 1 }] },
+    { complete: first, preferences: [], availabilities: [] },
+    { complete: first, sessionIds: [2] },
+    { complete: first },
+    { complete: "availability" },
+    { complete: "availability", availabilities: [], staffId: 2 },
+  ]) {
+    assert.equal(
+      (await save(alice, { ...invalid, version: original.version })).status,
+      400,
+    );
+  }
+  assert.deepEqual(await read(alice), original);
+
+  const dayReply = {
+    version: original.version,
+    complete: first,
+    preferences: [{ session_id: 1, priority: 1 }],
+  };
+  assert.equal((await save(alice, dayReply)).status, 204);
+  const afterDay = await read(alice);
+  assert.deepEqual(afterDay.completion, {
+    availability: false,
+    sessionDays: [first],
+  });
+  assert.deepEqual(
+    afterDay.preferences.sort((a, b) => a.session_id - b.session_id),
+    [
+      { session_id: 1, priority: 1 },
+      { session_id: 3, priority: 3 },
+    ],
+  );
+  assert.equal(
+    (
+      await save(alice, {
+        version: original.version,
+        complete: "availability",
+        availabilities: [],
+      })
+    ).status,
+    409,
+  );
+
+  assert.equal(
+    (
+      await save(alice, {
+        version: afterDay.version,
+        complete: "availability",
+        availabilities: [],
+      })
+    ).status,
+    204,
+  );
+  const afterTime = await read(alice);
+  assert.deepEqual(afterTime.completion, {
+    availability: true,
+    sessionDays: [first],
+  });
+  assert.notEqual(afterTime.version, afterDay.version);
+  assert.equal(
+    (
+      await save(alice, {
+        version: afterTime.version,
+        complete: second,
+        preferences: [],
+      })
+    ).status,
+    204,
+  );
+  const done = await read(alice);
+  assert.deepEqual(done.completion, {
+    availability: true,
+    sessionDays: [first, second],
+  });
+  assert.deepEqual(done.preferences, [{ session_id: 1, priority: 1 }]);
+  assert.deepEqual((await read(bob)).completion, original.completion);
+  await setWindow({ accepting: false });
+  assert.equal(
+    (
+      await save(alice, {
+        version: done.version,
+        complete: first,
+        preferences: [],
+      })
+    ).status,
+    409,
+  );
+  assert.deepEqual((await read(alice)).completion, done.completion);
 });

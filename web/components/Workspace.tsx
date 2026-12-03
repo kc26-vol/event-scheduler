@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback, useRef } from "react";
-import { Handoff, Timetable } from "./Schedule";
+import { Handoff, Timetable, VolunteerSchedule } from "./Schedule";
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
 import {
@@ -13,33 +13,20 @@ import {
 } from "./client";
 import { Dialog } from "./Dialog";
 import Manager from "./Manager";
-import { MyShiftPreferences } from "./ShiftPreferences";
+import { MyShiftPreferences, ShiftPreferenceSummary } from "./ShiftPreferences";
 import Operations from "./Operations";
-import { participantPage } from "@/lib/visibility";
+import { activityDays, eventDayLabel } from "@/lib/activity-days";
+import {
+  WorkspaceShell,
+  workspaceLinks,
+  useWorkspaceConnection,
+} from "./WorkspaceShell";
+import { MemberDirectory, MemberProfile } from "./MemberDirectory";
+import { SessionDetail } from "./SessionDetail";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
+import homeStyles from "./DashboardHome.module.css";
+import { HomeTodos } from "./HomeTodos";
 
-const links = [
-  ["/", "マイページ"],
-  ["/profile", "プロフィール設定"],
-  ["/schedule", "全体スケジュール"],
-  ["/staff-detail", "スタッフ別担当"],
-  ["/venue", "会場案内"],
-  ["/sessions", "セッション管理"],
-  ["/staffs", "スタッフ管理"],
-  ["/rooms", "部屋管理"],
-  ["/venue-maps", "会場地図管理"],
-  ["/groups", "グループ"],
-  ["/categories", "カテゴリ"],
-  ["/overall/manage", "全体活動の管理"],
-  ["/overall/assign", "全体活動の配置"],
-  ["/algorithm", "自動配置"],
-  ["/export", "入出力"],
-  ["/backup", "自動バックアップ"],
-  ["/public-api", "公開 API"],
-  ["/settings", "設定"],
-  ["/accounts", "アカウント管理"],
-  ["/help", "ヘルプ"],
-];
 export default function Workspace({
   path: initialPath,
   title,
@@ -47,6 +34,7 @@ export default function Workspace({
   staffId,
   offlineShell,
   canSwitchView,
+  previewMode,
 }: {
   path: string;
   title: string;
@@ -54,29 +42,20 @@ export default function Workspace({
   staffId: number | null;
   offlineShell: boolean;
   canSwitchView: boolean;
+  previewMode: "staff" | "shift" | null;
 }) {
   const [path, setPath] = useState(initialPath),
     [viewer, setViewer] = useState(0);
+  const preferenceEndpoint =
+    "/api/shift-preferences?view=" + (previewMode ?? "live");
   const searchInput = useRef<HTMLInputElement>(null);
   const [data, setData] = useState<Schedule>(empty),
     [ready, setReady] = useState(false),
     [notice, setNotice] = useState(""),
     [err, setErr] = useState(""),
-    [menu, setMenu] = useState(false),
     [date, setDate] = useState(""),
     [search, setSearch] = useState(""),
-    [detail, setDetail] = useState<Session | null>(null),
-    [online, setOnline] = useState(true);
-  useEffect(() => {
-    if (!menu) return;
-    const mobile = window.matchMedia("(max-width: 760px)");
-    const closeOnDesktop = () => {
-      if (!mobile.matches) setMenu(false);
-    };
-    closeOnDesktop();
-    mobile.addEventListener("change", closeOnDesktop);
-    return () => mobile.removeEventListener("change", closeOnDesktop);
-  }, [menu]);
+    [detail, setDetail] = useState<Session | null>(null);
   const load = useCallback(async () => {
     const next = await api<Schedule>(
       offlineShell ? "/api/offline" : "/api/workspace",
@@ -84,6 +63,10 @@ export default function Workspace({
     setData(next);
     setReady(true);
   }, [offlineShell]);
+  const refresh = useCallback(() => {
+    void load().catch((e) => setErr(e.message));
+  }, [load]);
+  const online = useWorkspaceConnection(refresh);
   useEffect(() => {
     setPath(window.location.pathname);
     load().catch((e) => setErr(e.message));
@@ -91,33 +74,6 @@ export default function Workspace({
       navigator.serviceWorker.ready
         .then((reg) => reg.active?.postMessage("save-schedule"))
         .catch(() => {});
-    let running = true;
-    const sync = async () => {
-      let connected = false;
-      if (navigator.onLine) {
-        try {
-          connected = (
-            await fetch("/api/health", {
-              cache: "no-store",
-              signal: AbortSignal.timeout(5000),
-            })
-          ).ok;
-        } catch {}
-      }
-      if (!running) return;
-      setOnline(connected);
-      if (connected) load().catch((e) => setErr(e.message));
-    };
-    const interval = window.setInterval(sync, 30000);
-    setOnline(navigator.onLine);
-    window.addEventListener("online", sync);
-    window.addEventListener("offline", sync);
-    return () => {
-      running = false;
-      window.clearInterval(interval);
-      window.removeEventListener("online", sync);
-      window.removeEventListener("offline", sync);
-    };
   }, [load]);
   function clearFeedback() {
     setErr("");
@@ -149,15 +105,28 @@ export default function Workspace({
             : staffId),
     );
   const titleOf =
-    links.find(([p]) => p === path)?.[1] ??
-    (bits[2] === "roster"
-      ? "場所ごとの担当表"
-      : bits[0] === "staffs"
-        ? viewing?.name
-        : "セッション");
+    workspaceLinks.find(([p]) => p === path)?.[1] ??
+    (bits[0] === "sessions"
+      ? "セッション詳細"
+      : bits[0] === "members"
+        ? "メンバープロフィール"
+        : bits[2] === "roster"
+          ? "場所ごとの担当表"
+          : bits[0] === "staffs"
+            ? viewing?.name
+            : "セッション");
+  const volunteerDays =
+    path === "/schedule" || path === "/"
+      ? activityDays(data.sessions, data.groups).filter(
+          (day) => day.volunteerHours || day.meetingPlace || day.notes,
+        )
+      : [];
   const dates = [
-    ...new Set(data.sessions.map((s) => s.start_time.slice(0, 10))),
-  ];
+    ...new Set([
+      ...data.sessions.map((s) => s.start_time.slice(0, 10)),
+      ...(path === "/schedule" ? volunteerDays.map((day) => day.date) : []),
+    ]),
+  ].sort();
   const scoped = data.sessions.filter(
     (s) =>
       !isScoped ||
@@ -165,12 +134,18 @@ export default function Workspace({
         ? s.group_id === id
         : s.category === (bits[0] === "overall" ? "overall" : bits[1])),
   );
+  const sessionPage = bits[0] === "sessions" && bits.length === 2;
+  const viewedSession = sessionPage
+    ? data.sessions.find((s) => s.id === id)
+    : undefined;
   const personal =
     ["/", "/staff-detail"].includes(path) || (bits[0] === "staffs" && !!id);
   const awaitingStaff = path === "/staff-detail" && !viewing;
   const query = search.trim().toLowerCase();
   const filtered = Boolean(date || query);
-  const displayed = (personal ? sessionsFor(data, viewing) : scoped).filter(
+  const listedSessions = personal ? sessionsFor(data, viewing) : scoped;
+  const emptyHome = path === "/" && !listedSessions.length;
+  const displayed = listedSessions.filter(
     (s) =>
       (!date || s.start_time.startsWith(date)) &&
       (!id || bits[2] !== "roster" || s.room_id === id) &&
@@ -202,258 +177,270 @@ export default function Workspace({
     "/algorithm",
     "/help",
   ].includes(path);
-  const closeMenu = () => setMenu(false);
-  const navigation = (
-    <nav aria-label="メインナビゲーション">
-      {links
-        .filter(
-          ([p]) =>
-            (admin || participantPage(p)) &&
-            !(offlineShell && p === "/profile"),
-        )
-        .map(([p, label]) => (
-          <a
-            key={p}
-            aria-current={path === p ? "page" : undefined}
-            href={p}
-            onClick={closeMenu}
-          >
-            {label}
-          </a>
-        ))}
-      <a href="/auth/logout" onClick={closeMenu}>
-        ログアウト
-      </a>
-    </nav>
-  );
   return (
-    <div className="shell">
-      <header>
-        <button
-          type="button"
-          className="menu"
-          onClick={(event) => {
-            event.currentTarget.focus();
-            setMenu(true);
-          }}
-          aria-expanded={menu}
-          aria-haspopup="dialog"
-          aria-label="メニュー"
-        >
-          ☰
-        </button>
-        <a className="brand" href="/">
-          {title}
-        </a>
-        <span className="status">{online ? "オンライン" : "オフライン"}</span>
-      </header>
-      <aside>{navigation}</aside>
-      {menu && (
+    <WorkspaceShell
+      path={path}
+      title={title}
+      heading={titleOf || "スタッフ別担当"}
+      onRefresh={() => task(load, "更新しました")}
+      admin={admin}
+      online={online}
+      offlineShell={offlineShell}
+    >
+      {path === "/" && ready && !offlineShell && online && (
+        <div className={homeStyles.overview}>
+          <HomeTodos
+            member={previewMode ? undefined : viewing}
+            preview={!!previewMode}
+          >
+            <ShiftPreferenceSummary
+              admin={admin}
+              online={online}
+              sessions={data.sessions}
+              endpoint={preferenceEndpoint}
+            />
+          </HomeTodos>
+          {volunteerDays.length > 0 && (
+            <section
+              className={homeStyles.agenda}
+              aria-labelledby="home-agenda"
+            >
+              <h2 id="home-agenda">活動日程</h2>
+              <ul>
+                {volunteerDays.map(
+                  ({ date, label, volunteerHours, meetingPlace }) => (
+                    <li key={date}>
+                      <time dateTime={date} aria-label={eventDayLabel(date)}>
+                        <span>{Number(date.slice(5, 7))}月</span>
+                        <strong>{date.slice(8, 10)}</strong>
+                      </time>
+                      <div>
+                        <strong>{label}</strong>
+                        {volunteerHours ? (
+                          <p>
+                            <span>{volunteerHours.start} 集合</span>
+                            <span>{volunteerHours.end} 解散予定</span>
+                          </p>
+                        ) : meetingPlace ? (
+                          <p>集合場所　{meetingPlace}</p>
+                        ) : null}
+                      </div>
+                    </li>
+                  ),
+                )}
+              </ul>
+              <a href="/schedule#volunteer-schedule">
+                全体スケジュールを見る <span aria-hidden="true">→</span>
+              </a>
+            </section>
+          )}
+        </div>
+      )}
+      {(admin || previewMode) && !offlineShell && (
+        <DevelopmentViewSwitch
+          admin={admin}
+          canSwitchView={canSwitchView}
+          previewMode={previewMode}
+          showShiftPreview={
+            !(path === "/" && admin && staffId === null && online && ready)
+          }
+        />
+      )}
+      {(!ready || !management) && feedback}
+      {!ready ? (
+        <p>読み込み中…</p>
+      ) : management ? (
+        <Manager
+          path={path}
+          data={data}
+          task={task}
+          feedback={feedback}
+          clearFeedback={clearFeedback}
+        />
+      ) : sessionPage ? (
+        viewedSession ? (
+          <SessionDetail
+            data={data}
+            session={viewedSession}
+            admin={admin}
+            variant="page"
+          />
+        ) : (
+          <p>
+            セッションが見つかりません。{" "}
+            <a href="/schedule">全体スケジュールへ</a>
+          </p>
+        )
+      ) : bits[0] === "members" ? (
+        id ? (
+          <MemberProfile
+            member={data.staffs.find((s) => s.id === id)}
+            ownStaffId={previewMode ? null : staffId}
+          />
+        ) : (
+          <MemberDirectory
+            members={data.staffs}
+            ownStaffId={previewMode ? null : staffId}
+          />
+        )
+      ) : ops ? (
+        <Operations path={path} data={data} task={task} admin={admin} />
+      ) : path === "/shift-preferences" ? (
+        <MyShiftPreferences
+          onSessionDetails={setDetail}
+          days={activityDays(data.sessions, data.groups)}
+          sessions={data.sessions}
+          online={online && !offlineShell}
+          endpoint={preferenceEndpoint}
+        />
+      ) : path === "/venue" ? (
+        <section>
+          {data.maps.map((m) => (
+            <figure key={m.id}>
+              <figcaption>{m.title}</figcaption>
+              <img src={m.image} alt={m.title} />
+            </figure>
+          ))}
+          {!data.maps.length && <p>会場地図はまだ登録されていません。</p>}
+        </section>
+      ) : (
+        <>
+          {path === "/" && !emptyHome && <h2>自分の担当</h2>}
+          {emptyHome && (offlineShell || !online) && (
+            <p>保存されている担当はありません。</p>
+          )}
+          {path === "/staff-detail" &&
+            (data.staffs.length ? (
+              <label>
+                表示するスタッフ
+                <select
+                  value={viewing?.id ?? ""}
+                  onChange={(e) => setViewer(Number(e.target.value))}
+                >
+                  <option value="">選択してください</option>
+                  {data.staffs.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p>スタッフはまだ登録されていません。</p>
+            ))}
+          {!awaitingStaff && !emptyHome && (
+            <div className="filters">
+              <label>
+                日程
+                <select value={date} onChange={(e) => setDate(e.target.value)}>
+                  <option value="">すべて</option>
+                  {dates.map((d) => (
+                    <option key={d}>{d}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                検索
+                <input
+                  ref={searchInput}
+                  type="search"
+                  placeholder="セッション・部屋・登壇者"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </label>
+              {filtered && (
+                <button
+                  type="button"
+                  className="light"
+                  onClick={() => {
+                    setDate("");
+                    setSearch("");
+                    searchInput.current?.focus();
+                  }}
+                >
+                  絞り込みを解除
+                </button>
+              )}
+            </div>
+          )}
+          {bits[2] === "assign" || path === "/overall/assign" ? (
+            <Operations
+              admin={admin}
+              path="/algorithm"
+              data={{ ...data, sessions: scoped }}
+              task={task}
+            />
+          ) : null}
+          {path === "/schedule" && (
+            <VolunteerSchedule
+              days={volunteerDays.filter((day) => !date || day.date === date)}
+            />
+          )}
+          {path === "/schedule" && displayed.length > 0 ? (
+            <Timetable data={data} sessions={displayed} open={setDetail} />
+          ) : (
+            displayed.map((s) => (
+              <article className="shift" key={s.id}>
+                <time>
+                  {s.start_time.slice(0, 10)}
+                  <strong>
+                    {shortTime(s.start_time)} – {shortTime(s.end_time)}
+                  </strong>
+                </time>
+                <div>
+                  <button className="titlebutton" onClick={() => setDetail(s)}>
+                    {s.title}
+                  </button>
+                  <p>
+                    {s.speaker} ·{" "}
+                    <a href={"/rooms/" + s.room_id + "/roster"}>
+                      {s.room?.name}
+                    </a>
+                  </p>
+                  {(personal || bits[2] === "roster") && (
+                    <Handoff data={data} session={s} />
+                  )}
+                  <div className="chips">
+                    {staffFor(data, s).map((st) => (
+                      <a key={st.id} href={"/staffs/" + st.id}>
+                        {st.name}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              </article>
+            ))
+          )}
+          {!awaitingStaff && !emptyHome && !displayed.length && (
+            <p>
+              {filtered
+                ? "条件に一致するセッションはありません。"
+                : "該当する担当・セッションはありません。"}
+            </p>
+          )}
+        </>
+      )}
+      {detail && (
         <Dialog
-          title="メニュー"
-          close={closeMenu}
-          className="mobile-navigation"
+          close={() => setDetail(null)}
+          title={detail.title}
           dismissOnBackdrop
         >
-          <button type="button" className="light" onClick={closeMenu}>
-            メニューを閉じる
+          <button className="light right" onClick={() => setDetail(null)}>
+            閉じる
           </button>
-          {navigation}
+          <SessionDetail
+            data={data}
+            session={detail}
+            admin={admin}
+            variant="dialog"
+            returnToPreferences={
+              path === "/shift-preferences" ? () => setDetail(null) : undefined
+            }
+          />
         </Dialog>
       )}
-      <main>
-        {canSwitchView && !offlineShell && (
-          <DevelopmentViewSwitch admin={admin} />
-        )}
-        <div className="pageheading">
-          <h1>{titleOf}</h1>
-          <button className="light" onClick={() => task(load, "更新しました")}>
-            更新
-          </button>
-        </div>
-        {(!ready || !management) && feedback}
-        {!ready ? (
-          <p>読み込み中…</p>
-        ) : management ? (
-          <Manager
-            path={path}
-            data={data}
-            task={task}
-            feedback={feedback}
-            clearFeedback={clearFeedback}
-          />
-        ) : ops ? (
-          <Operations path={path} data={data} task={task} admin={admin} />
-        ) : path === "/venue" ? (
-          <section>
-            {data.maps.map((m) => (
-              <figure key={m.id}>
-                <figcaption>{m.title}</figcaption>
-                <img src={m.image} alt={m.title} />
-              </figure>
-            ))}
-            {!data.maps.length && <p>会場地図はまだ登録されていません。</p>}
-          </section>
-        ) : (
-          <>
-            {path === "/" && staffId === null && (
-              <p>
-                自分の担当の確認やシフト希望の入力には、管理者にスタッフ情報との紐付けを依頼してください。
-              </p>
-            )}
-            {path === "/" && !offlineShell && staffId !== null && (
-              <MyShiftPreferences sessions={data.sessions} online={online} />
-            )}
-            {path === "/" && <h2>自分の担当</h2>}
-            {path === "/staff-detail" &&
-              (data.staffs.length ? (
-                <label>
-                  表示するスタッフ
-                  <select
-                    value={viewing?.id ?? ""}
-                    onChange={(e) => setViewer(Number(e.target.value))}
-                  >
-                    <option value="">選択してください</option>
-                    {data.staffs.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        {st.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <p>スタッフはまだ登録されていません。</p>
-              ))}
-            {!awaitingStaff && (
-              <div className="filters">
-                <label>
-                  日程
-                  <select
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                  >
-                    <option value="">すべて</option>
-                    {dates.map((d) => (
-                      <option key={d}>{d}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  検索
-                  <input
-                    ref={searchInput}
-                    type="search"
-                    placeholder="セッション・部屋・登壇者"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </label>
-                {filtered && (
-                  <button
-                    type="button"
-                    className="light"
-                    onClick={() => {
-                      setDate("");
-                      setSearch("");
-                      searchInput.current?.focus();
-                    }}
-                  >
-                    絞り込みを解除
-                  </button>
-                )}
-              </div>
-            )}
-            {bits[2] === "assign" || path === "/overall/assign" ? (
-              <Operations
-                admin={admin}
-                path="/algorithm"
-                data={{ ...data, sessions: scoped }}
-                task={task}
-              />
-            ) : null}
-            {path === "/schedule" && displayed.length > 0 ? (
-              <Timetable data={data} sessions={displayed} open={setDetail} />
-            ) : (
-              displayed.map((s) => (
-                <article className="shift" key={s.id}>
-                  <time>
-                    {s.start_time.slice(0, 10)}
-                    <strong>
-                      {shortTime(s.start_time)} – {shortTime(s.end_time)}
-                    </strong>
-                  </time>
-                  <div>
-                    <button
-                      className="titlebutton"
-                      onClick={() => setDetail(s)}
-                    >
-                      {s.title}
-                    </button>
-                    <p>
-                      {s.speaker} ·{" "}
-                      <a href={"/rooms/" + s.room_id + "/roster"}>
-                        {s.room?.name}
-                      </a>
-                    </p>
-                    {(personal || bits[2] === "roster") && (
-                      <Handoff data={data} session={s} />
-                    )}
-                    <div className="chips">
-                      {staffFor(data, s).map((st) => (
-                        <a key={st.id} href={"/staffs/" + st.id}>
-                          {st.name}
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                </article>
-              ))
-            )}
-            {!awaitingStaff && !displayed.length && (
-              <p>
-                {filtered
-                  ? "条件に一致するセッションはありません。"
-                  : "該当する担当・セッションはありません。"}
-              </p>
-            )}
-          </>
-        )}
-        {detail && (
-          <Dialog
-            close={() => setDetail(null)}
-            title={detail.title}
-            dismissOnBackdrop
-          >
-            <button className="light right" onClick={() => setDetail(null)}>
-              閉じる
-            </button>
-            <h2>{detail.title}</h2>
-            <p>
-              {detail.start_time.replace("T", " ")} –{" "}
-              {shortTime(detail.end_time)} · {detail.room?.name}
-            </p>
-            <p>{detail.description}</p>
-            <p>
-              {detail.speaker} {detail.speaker_org}
-            </p>
-            <p>{detail.speaker_profile}</p>
-            {detail.speaker_photo && (
-              <img
-                className="avatar"
-                src={detail.speaker_photo}
-                alt={detail.speaker}
-              />
-            )}
-            <p>{detail.notes}</p>
-            <Handoff data={data} session={detail} />
-            {detail.lt_talks.map((t) => (
-              <p key={t.id}>
-                {t.start_time} {t.title} · {t.speaker}
-              </p>
-            ))}
-          </Dialog>
-        )}
-      </main>
-    </div>
+    </WorkspaceShell>
   );
 }

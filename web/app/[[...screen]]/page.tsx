@@ -1,7 +1,6 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { bindings } from "@/lib/runtime";
-import { setting } from "@/lib/auth";
+import { bindings, siteTitle } from "@/lib/runtime";
 import { currentAccount } from "@/lib/accounts";
 import { participantPage } from "@/lib/visibility";
 import Workspace from "@/components/Workspace";
@@ -15,7 +14,7 @@ export default async function Page({
 }) {
   const path = "/" + ((await params).screen ?? []).join("/");
   if (
-    !/^\/(|schedule|staff-detail|venue|staffs(?:\/\d+)?|rooms(?:\/\d+\/roster)?|venue-maps|sessions|categories|groups|(?:groups\/\d+|categories\/[\w-]+|overall)\/(?:manage|assign)|algorithm|settings|backup|export|public-api|help)$/.test(
+    !/^\/(|shift-preferences|schedule|staff-detail|venue|members(?:\/[1-9]\d*)?|staffs(?:\/\d+)?|rooms(?:\/\d+\/roster)?|venue-maps|sessions(?:\/[1-9]\d*)?|categories|groups|(?:groups\/\d+|categories\/[\w-]+|overall)\/(?:manage|assign)|algorithm|settings|backup|export|public-api|help)$/.test(
       path,
     )
   )
@@ -38,9 +37,10 @@ export default async function Page({
       path={path}
       admin={admin}
       canSwitchView={account.canSwitchView}
+      previewMode={account.previewMode}
       staffId={account.staff_id}
       offlineShell={offlineShell}
-      title={(await setting(env.DB, "app_title")) || "Event Scheduler"}
+      title={await siteTitle()}
     />
   );
 }

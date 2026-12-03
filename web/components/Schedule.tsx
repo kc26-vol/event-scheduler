@@ -1,6 +1,15 @@
 import type { Schedule } from "@/lib/db";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import type { Session } from "@/lib/types";
 import { shortTime, staffFor } from "./client";
+import styles from "./VolunteerSchedule.module.css";
 
 function team(data: Schedule, session: Session) {
   if (session.required_staff === -1) return "全員";
@@ -45,6 +54,141 @@ export function Handoff({
   );
 }
 
+export function VolunteerSchedule({ days }: { days: ActivityDay[] }) {
+  if (!days.length) return null;
+  const commonPlace = days.every(
+    (day) => day.meetingPlace === days[0].meetingPlace,
+  )
+    ? days[0].meetingPlace
+    : "";
+  return (
+    <section className={styles.schedule} aria-labelledby="volunteer-schedule">
+      <div className={styles.heading}>
+        <h2 id="volunteer-schedule">ボランティア活動予定</h2>
+        {commonPlace && <p>集合場所　{commonPlace}</p>}
+      </div>
+      <dl className={styles.days}>
+        {days.map(({ date, label, volunteerHours, meetingPlace, notes }) => (
+          <div className={styles.day} key={date}>
+            <dt>
+              <time dateTime={date}>{eventDayLabel(date)}</time>
+              <small>{label}</small>
+            </dt>
+            <dd>
+              {volunteerHours && (
+                <p className={styles.hours}>
+                  <span>
+                    集合{" "}
+                    <time dateTime={volunteerHours.start}>
+                      {volunteerHours.start}
+                    </time>
+                  </span>
+                  <span>
+                    解散予定{" "}
+                    <time dateTime={volunteerHours.end}>
+                      {volunteerHours.end}
+                    </time>
+                  </span>
+                </p>
+              )}
+              {meetingPlace && !commonPlace && <p>集合場所　{meetingPlace}</p>}
+              {notes && <p>{notes}</p>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function TimetableDay({
+  day,
+  roomCount,
+  children,
+}: {
+  day: string;
+  roomCount: number;
+  children: ReactNode;
+}) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useEffect(() => {
+    const frame = viewport.current;
+    if (!frame) return;
+    const measure = () => {
+      const left = frame.scrollLeft > 1;
+      const right =
+        frame.scrollLeft + frame.clientWidth < frame.scrollWidth - 1;
+      setEdges((last) =>
+        last.left === left && last.right === right ? last : { left, right },
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    observer.observe(frame.querySelector("table")!);
+    frame.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => {
+      observer.disconnect();
+      frame.removeEventListener("scroll", measure);
+    };
+  }, []);
+  function move(direction: number) {
+    const frame = viewport.current;
+    const room = frame?.querySelector("thead th:nth-child(2)");
+    if (frame && room)
+      frame.scrollBy({ left: direction * room.getBoundingClientRect().width });
+  }
+  const heading = "timetable-date-" + day;
+  const grid = "timetable-grid-" + day;
+  return (
+    <div
+      className="timetable-day"
+      style={{ "--room-count": roomCount } as CSSProperties}
+    >
+      <div className="timetable-day-heading">
+        <h3 id={heading}>
+          <time dateTime={day}>{eventDayLabel(day)}</time>
+        </h3>
+        {(edges.left || edges.right) && (
+          <div className="timetable-navigation">
+            <button
+              type="button"
+              aria-controls={grid}
+              aria-label="前の会場を表示"
+              title="前の会場を表示"
+              disabled={!edges.left}
+              onClick={() => move(-1)}
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              aria-controls={grid}
+              aria-label="次の会場を表示"
+              title="次の会場を表示"
+              disabled={!edges.right}
+              onClick={() => move(1)}
+            >
+              →
+            </button>
+          </div>
+        )}
+      </div>
+      <div
+        ref={viewport}
+        id={grid}
+        className="scrolltable"
+        role="region"
+        aria-labelledby={heading}
+        tabIndex={0}
+      >
+        <table aria-labelledby={heading}>{children}</table>
+      </div>
+    </div>
+  );
+}
+
 export function Timetable({
   data,
   sessions,
@@ -54,75 +198,110 @@ export function Timetable({
   sessions: Session[];
   open: (s: Session) => void;
 }) {
-  const dates = [
-    ...new Set(sessions.map((s) => s.start_time.slice(0, 10))),
-  ].sort();
+  const categories = new Map(data.categories.map((item) => [item.key, item]));
+  const byDay = new Map<string, Map<string, Map<number, Session[]>>>();
+  for (const session of sessions) {
+    const day = session.start_time.slice(0, 10);
+    const time = shortTime(session.start_time);
+    const times = byDay.get(day) ?? new Map<string, Map<number, Session[]>>();
+    const slots = times.get(time) ?? new Map<number, Session[]>();
+    const entries = slots.get(session.room_id) ?? [];
+    entries.push(session);
+    slots.set(session.room_id, entries);
+    times.set(time, slots);
+    byDay.set(day, times);
+  }
   return (
-    <section className="timetable">
-      <button className="light print" onClick={() => window.print()}>
-        印刷
-      </button>
-      {dates.map((day) => {
-        const items = sessions.filter((s) => s.start_time.startsWith(day));
-        const rooms = data.rooms.filter((r) =>
-          items.some((s) => s.room_id === r.id),
-        );
-        const times = [
-          ...new Set(items.map((s) => shortTime(s.start_time))),
-        ].sort();
-        return (
-          <div
-            className="scrolltable"
-            key={day}
-            role="region"
-            aria-label={day + " のタイムテーブル"}
-            tabIndex={0}
-          >
-            <table>
-              <caption>{day}</caption>
+    <section className="timetable" id="timetable">
+      <div className="timetable-heading">
+        <h2>会場別タイムテーブル</h2>
+        <button className="light print" onClick={() => window.print()}>
+          印刷
+        </button>
+      </div>
+      {Array.from(byDay.keys())
+        .sort()
+        .map((day) => {
+          const times = byDay.get(day)!;
+          const activeRooms = new Set(
+            Array.from(times.values()).flatMap((slots) => [...slots.keys()]),
+          );
+          const rooms = data.rooms.filter((room) => activeRooms.has(room.id));
+          return (
+            <TimetableDay key={day} day={day} roomCount={rooms.length}>
+              <colgroup>
+                <col className="time-column" />
+                <col span={rooms.length} />
+              </colgroup>
               <thead>
                 <tr>
                   <th scope="col">開始</th>
                   {rooms.map((r) => (
                     <th scope="col" key={r.id}>
-                      <a href={"/rooms/" + r.id + "/roster"}>{r.name}</a>
+                      <a href={"/rooms/" + r.id + "/roster"} title={r.name}>
+                        {r.name}
+                      </a>
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
-                {times.map((t) => (
-                  <tr key={t}>
-                    <th scope="row">{t}</th>
-                    {rooms.map((r) => (
-                      <td key={r.id}>
-                        {items
-                          .filter(
-                            (s) =>
-                              s.room_id === r.id &&
-                              shortTime(s.start_time) === t,
-                          )
-                          .map((s) => (
-                            <button
-                              className="entry"
-                              key={s.id}
-                              onClick={() => open(s)}
-                            >
-                              {s.title}
-                              <small>
-                                ～{shortTime(s.end_time)}　{team(data, s)}
-                              </small>
-                            </button>
-                          ))}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-      })}
+              {Array.from(times.keys())
+                .sort()
+                .map((time) => {
+                  const slots = times.get(time)!;
+                  const rowCount = Math.max(
+                    ...Array.from(slots.values(), (entries) => entries.length),
+                  );
+                  return (
+                    <tbody key={time}>
+                      {Array.from({ length: rowCount }, (_, index) => (
+                        <tr key={index}>
+                          {index === 0 && (
+                            <th scope="rowgroup" rowSpan={rowCount}>
+                              {time}
+                            </th>
+                          )}
+                          {rooms.map((room) => {
+                            const session = slots.get(room.id)?.[index];
+                            const category =
+                              session && categories.get(session.category);
+                            return (
+                              <td key={room.id}>
+                                {session && (
+                                  <button
+                                    type="button"
+                                    className="entry"
+                                    title={session.title}
+                                    style={
+                                      category &&
+                                      /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(
+                                        category.color,
+                                      )
+                                        ? ({
+                                            "--track-color": category.color,
+                                          } as CSSProperties)
+                                        : undefined
+                                    }
+                                    onClick={() => open(session)}
+                                  >
+                                    <span>{session.title}</span>
+                                    <small>
+                                      ～{shortTime(session.end_time)}　
+                                      {team(data, session) || category?.label}
+                                    </small>
+                                  </button>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  );
+                })}
+            </TimetableDay>
+          );
+        })}
     </section>
   );
 }

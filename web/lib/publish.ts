@@ -8,6 +8,7 @@ import {
   type Bindings,
 } from "./db";
 import { equal } from "./auth";
+import { DEFAULT_SITE_TITLE } from "./site-title";
 
 export async function publishing(
   req: Request,
@@ -80,18 +81,24 @@ export async function publishing(
     check(object, "Snapshot not found", 404);
     const data = await object.json<{ sessions: Record<string, any>[] }>();
     const photos = new Set<string>();
-    for (const s of data.sessions)
-      for (const entry of [s, ...s.lt_talks]) {
-        const name = entry.speaker_photo?.split("/").pop();
-        entry.speaker_photo_url = name
-          ? base.origin +
-            "/public/api/photo/" +
-            encodeURIComponent(name) +
-            "?key=" +
-            encodeURIComponent(key)
-          : "";
-        if (name) photos.add(name);
-      }
+    const publicPhoto = (path: string | undefined) => {
+      const name = /^\/uploads\/([\w.-]+)$/.exec(path || "")?.[1];
+      if (!name) return "";
+      photos.add(name);
+      return (
+        base.origin +
+        "/public/api/photo/" +
+        encodeURIComponent(name) +
+        "?key=" +
+        encodeURIComponent(key)
+      );
+    };
+    for (const s of data.sessions) {
+      for (const entry of [s, ...s.lt_talks])
+        entry.speaker_photo_url = publicPhoto(entry.speaker_photo);
+      for (const person of s.speakers ?? [])
+        person.photo_url = publicPhoto(person.photo_url);
+    }
     if (path.join("/") === "schedule") return json(data);
     check(
       path.length === 2 && path[0] === "photo" && photos.has(path[1]),
@@ -177,6 +184,7 @@ export async function publishing(
       speaker_title: s.speaker_title,
       speaker_profile: s.speaker_profile,
       speaker_photo: s.speaker_photo,
+      speakers: s.speakers,
       start_time: s.start_time,
       end_time: s.end_time,
       room_id: s.room_id,
@@ -192,8 +200,14 @@ export async function publishing(
     };
     const data = JSON.stringify({
       ...payload,
-      event_title: cfg.app_title || "Event Scheduler",
-      groups: d.groups,
+      event_title: cfg.app_title?.trim() || DEFAULT_SITE_TITLE,
+      groups: d.groups.map(({ id, label, date, order, color }) => ({
+        id,
+        label,
+        date,
+        order,
+        color,
+      })),
       rooms: d.rooms.filter((r) => r.name !== "全体"),
       categories: d.categories,
       sessions,

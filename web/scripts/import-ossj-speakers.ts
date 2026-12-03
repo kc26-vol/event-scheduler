@@ -1,0 +1,160 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { strFromU8, unzipSync } from "fflate";
+import { getPlatformProxy } from "wrangler";
+import { check, write, type Bindings, type Row } from "../lib/db";
+import { sessionSpeakers } from "../lib/session-speakers";
+import type { SessionSpeaker } from "../lib/types";
+
+const sourcePrefix = "https://ossjapan2026.sched.com/event/";
+
+export async function importOssjSpeakers(env: Bindings, archive: Uint8Array) {
+  const maxBytes = 32 * 1024 * 1024;
+  check(archive.length <= maxBytes, "ZIP exceeds 32 MiB");
+  let expanded = 0;
+  const files = unzipSync(archive, {
+    filter: (entry) => {
+      expanded += entry.originalSize;
+      check(expanded <= maxBytes, "Expanded ZIP exceeds 32 MiB");
+      return (
+        entry.name === "data.json" ||
+        /^uploads\/sched-[a-f0-9]{64}\.(jpg|png)$/.test(entry.name)
+      );
+    },
+  });
+  const sources = new Map<string, SessionSpeaker[]>();
+  const program = JSON.parse(strFromU8(files["data.json"]));
+  for (const session of program.sessions) {
+    if (
+      !session.description?.startsWith(sourcePrefix) ||
+      !Array.isArray(session.speakers)
+    )
+      continue;
+    check(!sources.has(session.description), "Duplicate source event in ZIP");
+    sources.set(
+      session.description,
+      sessionSpeakers(session.speakers, (path) =>
+        path.startsWith("/uploads/") && Object.hasOwn(files, path.slice(1))
+          ? path
+          : undefined,
+      ),
+    );
+  }
+  check(
+    [...sources.values()].some((people) => people.length),
+    "ZIP has no official speaker credits",
+  );
+  const [revision, sessions] = await env.DB.batch<Row>([
+    env.DB.prepare("SELECT version FROM scheduler_revision WHERE id=1"),
+    env.DB.prepare(
+      "SELECT id, speaker, description, speakers_json FROM sessions",
+    ),
+  ]);
+  const photos = new Set<string>();
+  const changes: D1PreparedStatement[] = [];
+  const matched = new Set<string>();
+  let changedNames = 0;
+  for (const session of sessions.results) {
+    const url =
+      String(session.description ?? "")
+        .trim()
+        .split(/\r?\n/)
+        .at(-1)
+        ?.trim() || "";
+    const speakers = sources.get(url);
+    if (!speakers?.length) continue;
+    check(!matched.has(url), "Database contains duplicate rows for " + url);
+    matched.add(url);
+    const label = speakers
+      .map((p) => p.name + (p.role === "moderator" ? " (moderator)" : ""))
+      .join(", ");
+    if (session.speaker !== label) {
+      changedNames++;
+      continue;
+    }
+    const existing: SessionSpeaker[] = JSON.parse(
+      String(session.speakers_json),
+    );
+    const merged = speakers.map((person) => {
+      if (person.photo_url) {
+        photos.add(person.photo_url.slice(1));
+        return person;
+      }
+      const previous = existing.find(
+        (p) => p.profile_url === person.profile_url,
+      );
+      return previous?.photo_url
+        ? { ...person, photo_url: previous.photo_url }
+        : person;
+    });
+    if (JSON.stringify(existing) !== JSON.stringify(merged))
+      changes.push(
+        env.DB.prepare("UPDATE sessions SET speakers_json=? WHERE id=?").bind(
+          JSON.stringify(merged),
+          session.id,
+        ),
+      );
+  }
+
+  // Content-addressed keys make partial uploads and concurrent retries safe.
+  for (const key of photos) {
+    const bytes = files[key];
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const png = Buffer.from(bytes.subarray(0, 8)).equals(
+      Buffer.from("89504e470d0a1a0a", "hex"),
+    );
+    check(
+      (jpeg || png) &&
+        key === "uploads/sched-" + hash + (jpeg ? ".jpg" : ".png"),
+      "Portrait file does not match its content address",
+    );
+    if (!(await env.STORAGE.head(key)))
+      await env.STORAGE.put(key, new Uint8Array(bytes).buffer, {
+        httpMetadata: { contentType: jpeg ? "image/jpeg" : "image/png" },
+      });
+  }
+  if (changes.length)
+    await write(env.DB, Number(revision.results[0].version), changes);
+  return {
+    matched: matched.size,
+    updated: changes.length,
+    changedNames,
+    photos: photos.size,
+    missing: [...sources].filter(
+      ([url, people]) => people.length && !matched.has(url),
+    ).length,
+  };
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  async function main() {
+    const [archive, ...extra] = process.argv.slice(2);
+    if (!archive || extra.length)
+      throw Error(
+        "Usage: node --import tsx scripts/import-ossj-speakers.ts PROGRAM.zip",
+      );
+    const bytes = await readFile(archive);
+    const platform = await getPlatformProxy<Bindings>({
+      configPath: "wrangler.json",
+      persist: true,
+      remoteBindings: false,
+    });
+    try {
+      console.log(
+        JSON.stringify(await importOssjSpeakers(platform.env, bytes)),
+      );
+    } finally {
+      await platform.dispose();
+    }
+  }
+  main().catch((error: Error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

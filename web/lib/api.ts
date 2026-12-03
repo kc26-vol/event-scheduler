@@ -1,5 +1,6 @@
 import { cookie, currentAccount, digest } from "./accounts";
 import { accountRoute, directoryRoute } from "./account-routes";
+import { memberProfileRoute } from "./member-profile";
 import { participantRead, participantRows } from "./visibility";
 import {
   check,
@@ -14,6 +15,7 @@ import {
 } from "./db";
 import { resources, readonlySettings, bodyOf } from "./resources";
 import { preferenceRoute } from "./shift-preferences";
+import { previewPreferences } from "./shift-preview";
 import { publishing } from "./publish";
 import {
   backup,
@@ -92,6 +94,8 @@ async function dispatch(
         const referenced = await env.DB.prepare(
           "SELECT 1 WHERE EXISTS(SELECT 1 FROM staffs WHERE photo=?1) " +
             "OR EXISTS(SELECT 1 FROM sessions WHERE speaker_photo=?1) " +
+            "OR EXISTS(SELECT 1 FROM sessions s, json_each(s.speakers_json) p " +
+            "WHERE json_extract(p.value,'$.photo_url')=?1) " +
             "OR EXISTS(SELECT 1 FROM lt_talks WHERE speaker_photo=?1) " +
             "OR EXISTS(SELECT 1 FROM venue_maps WHERE image=?1)",
         )
@@ -112,6 +116,19 @@ async function dispatch(
       });
     }
     check(prefix === "api", "Not found", 404);
+    if (area === "member-profile" && !parts.length)
+      return await memberProfileRoute(req, env, account);
+    if (!parts.length && area === "shift-preferences") {
+      const expectedView = new URL(req.url).searchParams.get("view");
+      check(
+        expectedView === null ||
+          expectedView === (account.previewMode ?? "live"),
+        "表示が切り替わりました。ページを再読み込みしてください。",
+        409,
+      );
+      if (account.previewMode)
+        return await previewPreferences(req, env.DB, account.previewMode);
+    }
     if (
       !parts.length &&
       (area === "shift-preferences" || area === "preference-window")
@@ -127,7 +144,9 @@ async function dispatch(
         const headers = {
           "X-Offline-Scope": digest("offline:" + cookie(req, "es_session")),
         };
-        return Response.json(view(participantRows(rows, null)), { headers });
+        return Response.json(view(participantRows(rows, null, false)), {
+          headers,
+        });
       }
       return Response.json(
         view(admin ? rows : participantRows(rows, account.staff_id)),
@@ -156,7 +175,7 @@ async function dispatch(
             .reverse()
             .map((t) => db.prepare("DELETE FROM " + t)),
           db.prepare(
-            "DELETE FROM app_settings WHERE key IN ('app_title','shift_preferences_open_at','shift_preferences_close_at')",
+            "DELETE FROM app_settings WHERE key='app_title' OR key GLOB 'shift_preferences_*'",
           ),
         ]);
         return ok();

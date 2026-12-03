@@ -1,5 +1,7 @@
 "use client";
 import { StaffExclusions, AdminPreferenceEditor } from "./ShiftPreferences";
+import { activityDays } from "@/lib/activity-days";
+import { AvailabilityInput } from "./Availability";
 import { Dialog } from "./Dialog";
 import { useState, type ReactNode } from "react";
 
@@ -412,6 +414,7 @@ function StaffDetails({
   task: Task;
 }) {
   const st = data.staffs.find((s) => s.id === id)!;
+  const days = activityDays(data.sessions, data.groups);
   const endpoint = "/api/staffs/" + id + "/";
   return (
     <>
@@ -423,37 +426,22 @@ function StaffDetails({
           スタッフ写真を削除
         </button>
       )}
-      <h3>活動可能時間</h3>
-      {st.availabilities.map((a) => (
-        <p key={a.id}>
-          {a.start_time} – {a.end_time}{" "}
-          <button
-            className="light"
-            onClick={() =>
-              task(() => api(endpoint + "availabilities/" + a.id, "DELETE"))
-            }
-          >
-            削除
-          </button>
-        </p>
-      ))}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const values = Object.fromEntries(new FormData(e.currentTarget));
-          task(() => api(endpoint + "availabilities", "POST", values));
-        }}
-      >
-        <label>
-          開始
-          <input required type="datetime-local" name="start_time" />
-        </label>
-        <label>
-          終了
-          <input required name="end_time" type="datetime-local" />
-        </label>
-        <button>時間を追加</button>
-      </form>
+      <h3>活動時間（日本時間）</h3>
+      <AvailabilityInput
+        showRangeDetails
+        days={days}
+        ranges={st.availabilities}
+        onApply={(availabilities) =>
+          task(() =>
+            api("/api/staffs/" + id, "PUT", {
+              availabilities,
+              expected_availability_ids: st.availabilities.map(
+                (range) => range.id,
+              ),
+            }),
+          )
+        }
+      />
       <AdminPreferenceEditor
         key={"preferences-" + id}
         staff={st}

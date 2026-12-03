@@ -1,0 +1,192 @@
+.detail {
+  min-width: 0;
+  max-width: 52rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.detail[data-variant="page"] {
+  padding: clamp(1rem, 3vw, 2rem);
+  border: 1px solid var(--outline);
+  border-radius: 0.85rem;
+  background: var(--surface);
+  box-shadow: 0 3px 14px #213d6510;
+}
+.heading h2 {
+  margin: 0 0 1rem;
+  font-size: clamp(1.24rem, 2.5vw, 1.65rem);
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+.track {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 0.7rem;
+  padding: 0.24rem 0.55rem;
+  border-radius: 0.3rem;
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+.facts {
+  display: flex;
+  clear: both;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border-radius: 0.55rem;
+  background: #edf3fb;
+}
+.facts dt {
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: #3c587c;
+}
+.facts dd {
+  margin: 0.15rem 0 0;
+  font-size: 0.93rem;
+}
+.facts time {
+  display: block;
+}
+.facts small {
+  margin-inline-start: 0.5rem;
+  color: var(--muted);
+}
+.detail section {
+  margin-top: 1.15rem;
+}
+.detail h3 {
+  margin: 0 0 0.45rem;
+  font-size: 1rem;
+}
+.source {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 100%;
+  margin-top: 1rem;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--outline);
+  border-radius: 0.48rem;
+  color: var(--primary-ink);
+  font-weight: 600;
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+.source:hover,
+.source:focus-visible {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+.prose {
+  margin: 0;
+  max-width: 78ch;
+  line-height: 1.75;
+  white-space: pre-line;
+}
+.speakers {
+  display: grid;
+  gap: 0.8rem 1.2rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.speaker {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+}
+.speaker > div {
+  align-self: center;
+  min-width: 0;
+}
+.speaker strong a {
+  color: var(--primary-ink);
+  text-decoration-thickness: 1px;
+}
+.speaker small,
+.speaker strong {
+  display: block;
+}
+.speaker small,
+.talkHeading small,
+.talkHeading span {
+  color: var(--muted);
+}
+.speaker .prose {
+  margin-top: 0.35rem;
+}
+.portrait {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 50%;
+  overflow: hidden;
+  color: var(--primary-ink);
+  background: var(--primary-soft);
+  font-size: 1.3rem;
+  font-weight: 650;
+}
+.portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 35%;
+}
+.talks,
+.members {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.talks li {
+  padding: 0.65rem 0;
+}
+.talks li:first-child {
+  padding-top: 0;
+}
+.talks li + li {
+  border-top: 1px solid var(--outline);
+}
+.talkHeading,
+.crew,
+.members {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.85rem;
+}
+.talkHeading:not(:empty) {
+  margin: 0 0 0.35rem;
+}
+.talkHeading span,
+.talkHeading small {
+  font-size: 0.83rem;
+}
+.talks .portrait {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+.members {
+  margin-block-start: 0.4rem;
+}
+.handoff:empty {
+  display: none;
+}
+.handoff p {
+  margin: 0.6rem 0;
+}
+.navigation {
+  margin-top: 1.25rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--outline);
+}
+.navigation a {
+  display: inline-block;
+  padding: 0.35rem 0;
+}

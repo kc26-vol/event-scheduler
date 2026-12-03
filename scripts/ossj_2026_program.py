@@ -1,14 +1,21 @@
 """Build a scheduler restore ZIP from the official OSS Japan 2026 joint agenda."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from hashlib import sha256
 import json
 import re
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from io import BytesIO
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.parse import urljoin
+from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 from zoneinfo import ZoneInfo
+
+from PIL import Image, ImageOps
 
 SCHED = "https://ossjapan2026.sched.com"
 JST = ZoneInfo("Asia/Tokyo")
@@ -23,6 +30,8 @@ class Credits(HTMLParser):
         self.current = None
         self.person_card = False
         self.name_heading = False
+        self.avatar_owner = ""
+        self.photo = ""
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
@@ -36,14 +45,25 @@ class Credits(HTMLParser):
             self.events[uid] = self.current
         elif tag == "div" and "sched-person-session" in classes:
             self.person_card = True
+            self.avatar_owner = self.photo = ""
+        elif self.person_card and tag == "a" and "sched-avatar" in classes:
+            self.avatar_owner = href
+        elif self.person_card and self.avatar_owner and tag == "img":
+            src = urljoin(SCHED, attrs.get("src", ""))
+            if re.fullmatch(r"https://avatars\.sched\.co/[\w/-]+/avatar\.jpg(?:\?[\w.-]+)?", src):
+                self.photo = src
         elif self.person_card and tag == "h2":
             self.name_heading = True
         elif self.name_heading and tag == "a":
             role = href.split("/", 1)[0]
             name = attrs.get("title", "").strip()
-            if role not in ("speaker", "moderator") or not name or self.current is None:
+            if not re.fullmatch(r"(speaker|moderator)/[^/?#\s]+", href) or not name or self.current is None:
                 raise ValueError("Unexpected presenter listing")
-            self.current.append(name if role == "speaker" else name + " (moderator)")
+            if self.photo and self.avatar_owner != href:
+                raise ValueError("Presenter name and portrait link to different profiles")
+            self.current.append({
+                "name": name, "role": role, "profile_url": urljoin(SCHED, href), "photo_url": self.photo,
+            })
             self.person_card = self.name_heading = False
 
     def handle_endtag(self, tag):
@@ -126,7 +146,11 @@ def program(calendar, listing):
                 "group_id": days[day]["id"],
                 "room_id": rooms[room]["id"],
                 "category": tracks[track]["key"],
-                "speaker": ", ".join(credits.events[uid]),
+                "speaker": ", ".join(
+                    p["name"] + (" (moderator)" if p["role"] == "moderator" else "")
+                    for p in credits.events[uid]
+                ),
+                "speakers": credits.events[uid],
                 "required_staff": 0,
                 "description": f"{SCHED}/event/{uid}",
             }
@@ -145,16 +169,68 @@ def program(calendar, listing):
     }
 
 
+def open_official(url, accept):
+    return urlopen(Request(url, headers={
+        "User-Agent": "Event-Scheduler/1.0 (OSS Japan program importer)",
+        "Accept": accept,
+    }), timeout=30)
+
+
+def download_photo(url):
+    with open_official(url, "image/*") as response:
+        content = response.read(10 * 1024 * 1024 + 1)
+    if len(content) > 10 * 1024 * 1024:
+        raise ValueError(f"Portrait is too large: {url}")
+    with Image.open(BytesIO(content)) as image:
+        if image.format not in ("JPEG", "PNG", "WEBP", "GIF"):
+            raise ValueError(f"Invalid portrait format: {url}")
+        portrait = ImageOps.exif_transpose(image).convert("RGBA")
+        portrait.thumbnail((512, 512), Image.Resampling.LANCZOS)
+        result = Image.new("RGB", portrait.size, "white")
+        result.paste(portrait, mask=portrait.getchannel("A"))
+        output = BytesIO()
+        result.save(output, "JPEG", quality=90, optimize=True)
+        return output.getvalue()
+
+
+def write_archive(destination, data, read_photo=download_photo):
+    """Embed each published portrait once so the program works independently of Sched."""
+    data = deepcopy(data)
+    paths, files = {}, {}
+    speakers = [p for s in data["sessions"] for p in s.get("speakers", []) if p["photo_url"]]
+    urls = list(dict.fromkeys(p["photo_url"] for p in speakers))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for url, photo in zip(urls, pool.map(read_photo, urls), strict=True):
+            if not 3 < len(photo) <= 2 * 1024 * 1024:
+                raise ValueError(f"Invalid portrait size: {url}")
+            if photo.startswith(b"\xff\xd8\xff"):
+                ext = "jpg"
+            elif photo.startswith(b"\x89PNG\r\n\x1a\n"):
+                ext = "png"
+            else:
+                raise ValueError(f"Unexpected portrait format: {url}")
+            path = "uploads/sched-" + sha256(photo).hexdigest() + "." + ext
+            paths[url] = "/" + path
+            files[path] = photo
+    for speaker in speakers:
+        speaker["photo_url"] = paths[speaker["photo_url"]]
+    files["data.json"] = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    if sum(map(len, files.values())) > 32 * 1024 * 1024:
+        raise ValueError("Program exceeds the scheduler's 32 MiB ZIP restore limit")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(destination, "x", compression=ZIP_DEFLATED) as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output_zip", type=Path, help="New ZIP file to create")
     args = parser.parse_args()
-    with urlopen(SCHED + "/all.ics", timeout=30) as feed:
+    with open_official(SCHED + "/all.ics", "text/calendar") as feed:
         calendar = feed.read().decode("utf-8-sig")
-    with urlopen(SCHED + "/list/descriptions", timeout=30) as page:
+    with open_official(SCHED + "/list/descriptions", "text/html") as page:
         listing = page.read().decode("utf-8")
     data = program(calendar, listing)
-    args.output_zip.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(args.output_zip, "x", compression=ZIP_DEFLATED) as archive:
-        archive.writestr("data.json", json.dumps(data, ensure_ascii=False))
+    write_archive(args.output_zip, data)
     print(f"{args.output_zip}: {len(data['sessions'])} sessions, {len(data['rooms'])} venues")

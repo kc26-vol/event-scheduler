@@ -8,6 +8,11 @@ import type {
   VenueMap,
   LTTalk,
 } from "./types";
+import { sharedMemberLinks } from "./member-social";
+
+export type SchedulerMail = { from: string; subject: string; text: string } & (
+  { to: string } | { bcc: string[] }
+);
 
 export interface Bindings {
   DB: D1Database;
@@ -18,12 +23,7 @@ export interface Bindings {
   APP_ORIGIN?: string;
   AUTH_EMAIL_FROM?: string;
   MAILER?: {
-    send(message: {
-      from: string;
-      to: string;
-      subject: string;
-      text: string;
-    }): Promise<unknown>;
+    send(message: SchedulerMail): Promise<unknown>;
   };
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_AUTH_DOMAIN?: string;
@@ -61,6 +61,7 @@ export const tables = [
   "staff_preferred_sessions",
   "staff_blocked_sessions",
   "staff_availabilities",
+  "staff_preference_completions",
   "assignments",
   "app_settings",
 ] as const;
@@ -94,13 +95,14 @@ export function view(rows: Rows) {
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
   const sessions: Session[] = rows.sessions
     .map(
-      (r) =>
+      ({ speakers_json, ...r }) =>
         ({
           ...r,
           start_time: String(r.start_time).replace(" ", "T"),
           end_time: String(r.end_time).replace(" ", "T"),
           room: roomMap.get(Number(r.room_id)) ?? null,
           english_required: !!r.english_required,
+          speakers: JSON.parse(String(speakers_json ?? "[]")),
           lt_talks: rows.lt_talks
             .filter((t) => t.session_id === r.id)
             .sort(
@@ -110,10 +112,19 @@ export function view(rows: Rows) {
     )
     .sort((a, b) => a.start_time.localeCompare(b.start_time));
   const bySession = new Map(sessions.map((s) => [s.id, s]));
+  const slackTeam = settings(rows.app_settings).slack_team_id;
   const staffs: Staff[] = rows.staffs.map(
     (r) =>
       ({
-        ...r,
+        id: r.id,
+        name: r.name,
+        photo: r.photo,
+        slack_name: r.slack_name,
+        max_hours: r.max_hours,
+        experience_count: r.experience_count,
+        bio: r.bio ?? "",
+        headline: r.headline ?? "",
+        social_links: sharedMemberLinks(r, slackTeam),
         emergency_contact: r.emergency_contact ?? "",
         role: String(r.role ?? "")
           .split(",")
@@ -136,9 +147,9 @@ export function view(rows: Rows) {
               },
             };
           }),
-        availabilities: rows.staff_availabilities.filter(
-          (v) => v.staff_id === r.id,
-        ),
+        availabilities: rows.staff_availabilities
+          .filter((v) => v.staff_id === r.id)
+          .map((v) => ({ ...v, kind: v.kind ?? "available" })),
       }) as unknown as Staff,
   );
   return {

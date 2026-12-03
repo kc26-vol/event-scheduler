@@ -1,0 +1,57 @@
+.schedule {
+  margin-block: 1.25rem;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 12px 12px 0 0;
+  background: var(--surface-tint);
+}
+.heading h2,
+.schedule p,
+.days,
+.day dd {
+  margin: 0;
+}
+.heading h2 {
+  font-size: 1rem;
+}
+.schedule p,
+.day small {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.day {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, auto) minmax(0, 1fr);
+  gap: 0.4rem 1rem;
+  padding: 0.55rem 1rem;
+  border-top: 1px solid var(--outline);
+}
+.day dt {
+  font-weight: 600;
+}
+.day small {
+  display: block;
+  font-weight: 400;
+}
+.hours {
+  display: flex;
+  gap: 0 1rem;
+  flex-wrap: wrap;
+}
+.hours span {
+  white-space: nowrap;
+}
+.hours time {
+  font-weight: 650;
+  font-size: 0.95rem;
+  color: var(--primary-ink);
+}

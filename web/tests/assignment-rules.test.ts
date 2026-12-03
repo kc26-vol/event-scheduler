@@ -119,6 +119,73 @@ test("availability must cover the whole shift and day limits reset on a new day"
   assert.equal(result.report.understaffed[0].session_id, 2);
 });
 
+test("offset-aware imported ranges and local shifts use the same Japan time", () => {
+  const data = schedule(
+    [session(1, "09:00", "10:00"), session(2, "10:00", "11:00")],
+    [staff(1)],
+    {
+      staff_availabilities: [
+        {
+          staff_id: 1,
+          kind: "available",
+          start_time: at("09:00:00+09:00"),
+          end_time: at("11:00:00+09:00"),
+        },
+        {
+          staff_id: 1,
+          kind: "unavailable",
+          start_time: at("01:00:00Z"),
+          end_time: at("02:00:00Z"),
+        },
+      ],
+    },
+  );
+  assert.deepEqual(plan(data, {}, options).added, [
+    { session_id: 1, staff_id: 1, role: "session" },
+  ]);
+});
+
+test("unanswered days stay open beside overnight availability and explicit absences", () => {
+  const windows = [
+    ["2030-05-10T00:30", "2030-05-10T01:00", true],
+    ["2030-05-10T01:00", "2030-05-10T01:30", false],
+    ["2030-05-11T10:00", "2030-05-11T11:00", true],
+    ["2030-05-11T23:45", "2030-05-12T00:15", false],
+    ["2030-05-12T10:00", "2030-05-12T11:00", false],
+    ["2030-05-13T10:00", "2030-05-13T11:00", true],
+  ] as const;
+  const data = schedule(
+    windows.map(([start, end], i) =>
+      session(i + 1, "", "", { start_time: start, end_time: end }),
+    ),
+    [staff(1)],
+    {
+      staff_availabilities: [
+        // A historic UTC range extends across midnight in Japan (22:00–01:00).
+        {
+          staff_id: 1,
+          start_time: "2030-05-09T13:00Z",
+          end_time: "2030-05-09T16:00Z",
+        },
+        {
+          staff_id: 1,
+          start_time: "2030-05-12T00:00",
+          end_time: "2030-05-13T00:00",
+          kind: "unavailable",
+        },
+      ],
+      staff_preferred_sessions: [{ staff_id: 1, session_id: 3, priority: 1 }],
+    },
+  );
+  for (const [i, [start, , allowed]] of windows.entries()) {
+    assert.equal(
+      plan(data, {}, { session_ids: [i + 1] }).added.length,
+      Number(allowed),
+      start,
+    );
+  }
+});
+
 test("legacy lower-ranked preferences retain priority over unrequested shifts", () => {
   const data = schedule(
     [session(1, "09:00", "10:00")],
@@ -131,6 +198,92 @@ test("legacy lower-ranked preferences retain priority over unrequested shifts", 
     },
   );
   assert.equal(plan(data, {}, options).added[0].staff_id, 3);
+});
+
+test("unavailable time excludes overlapping sessions without excluding adjacent sessions", () => {
+  const data = schedule(
+    [
+      session(1, "09:00", "10:00"),
+      session(2, "10:00", "11:00"),
+      session(3, "11:00", "12:00"),
+    ],
+    [staff(1), staff(2)],
+    {
+      staff_availabilities: [
+        {
+          staff_id: 1,
+          start_time: at("10:00"),
+          end_time: at("11:00"),
+          kind: "unavailable",
+        },
+        {
+          staff_id: 2,
+          start_time: at("00:00"),
+          end_time: "2030-05-11T00:00",
+          kind: "unavailable",
+        },
+      ],
+    },
+  );
+  const result = plan(data, {}, options);
+  assert.deepEqual(
+    result.added.map((a) => [a.session_id, a.staff_id]),
+    [
+      [1, 1],
+      [3, 1],
+    ],
+  );
+  assert.equal(result.report.understaffed[0].session_id, 2);
+});
+
+test("a shift may span a merged window, but a break and an explicitly empty day stay unassignable", () => {
+  const data = schedule(
+    [session(1, "10:00", "12:00"), session(2, "12:00", "13:00")],
+    [staff(1), staff(2)],
+    {
+      staff_availabilities: [
+        {
+          staff_id: 1,
+          start_time: at("02:00"),
+          end_time: at("11:20"),
+          kind: "available",
+        },
+        {
+          staff_id: 1,
+          start_time: at("11:00"),
+          end_time: at("17:10"),
+          kind: "available",
+        },
+        {
+          staff_id: 1,
+          start_time: at("12:00"),
+          end_time: at("13:00"),
+          kind: "unavailable",
+        },
+        {
+          staff_id: 2,
+          start_time: at("09:00"),
+          end_time: at("17:00"),
+          kind: "available",
+        },
+        {
+          staff_id: 2,
+          start_time: at("09:00"),
+          end_time: at("17:00"),
+          kind: "unavailable",
+        },
+      ],
+    },
+  );
+  const result = plan(data, {}, options);
+  assert.deepEqual(
+    result.added.map(({ session_id, staff_id }) => [session_id, staff_id]),
+    [[1, 1]],
+  );
+  assert.deepEqual(
+    result.report.understaffed.map((s) => s.session_id),
+    [2],
+  );
 });
 
 test("a shift ending exactly at the daily cap still fits after partial-hour shifts", () => {

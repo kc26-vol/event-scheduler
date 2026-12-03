@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { seedLocalAdmin } from "../scripts/seed-admin.mjs";
 import { scheduler, request, loginFixture } from "./scheduler-fixture";
+import type { SchedulerMail } from "../lib/db";
 
 function cookies(previous: string, response: Response) {
   const fields = new Map(
@@ -83,7 +84,8 @@ test("invited users can sign in by email before and after linking LINE", async (
     LINE_CHANNEL_ID: "12345",
     LINE_CHANNEL_SECRET: "test-secret",
     MAILER: {
-      async send(message: { to: string; text: string }) {
+      async send(message: SchedulerMail) {
+        assert.ok("to" in message);
         outbox.push(message);
         return { messageId: "local-mail" };
       },
@@ -732,4 +734,93 @@ test("LINE callback reports the failing step without reflecting identifiers or p
   flow = await start();
   await env.DB.prepare("DROP TABLE login_oauth").run();
   assert.equal((await finish(flow, "line-internal")).stage, "consume_state");
+});
+
+test("multiple mailboxes sign in to one staff account and removal revokes only that mailbox", async (t) => {
+  const deliveries: { to: string; text: string }[] = [];
+  const env = {
+    ...(await scheduler(t)),
+    AUTH_EMAIL_FROM: "login@example.test",
+    MAILER: {
+      async send(message: SchedulerMail) {
+        assert.ok("to" in message);
+        deliveries.push(message);
+      },
+    },
+  };
+  await seedLocalAdmin(env.DB, "admin@example.test");
+  await env.DB.prepare("INSERT INTO staffs(id,name) VALUES(1,'Crew')").run();
+  const admin = await loginFixture(env.DB, "admin@example.test");
+  const directory = "/api/accounts";
+  const create = (
+    email: string,
+    additionalEmails: string[],
+    staff_id: number | null = null,
+  ) =>
+    request(
+      env,
+      directory,
+      "POST",
+      { email, additionalEmails, staff_id, role: "staff" },
+      admin,
+    );
+  const primary = "crew@example.test",
+    alias = "alias@example.test",
+    other = "other@example.test";
+  const created = await create(primary, [" ALIAS@example.test "], 1);
+  assert.equal(created.status, 201);
+  const { id } = await created.json<{ id: number }>();
+  const patch = (method: string, email: string, cookie = admin) =>
+    request(env, directory + "/" + id + "/emails", method, { email }, cookie);
+  assert.equal((await create(alias, [])).status, 409);
+  assert.equal((await create(other, ["ADMIN@example.test"])).status, 409);
+  assert.equal(
+    await env.DB.prepare("SELECT id FROM login_accounts WHERE email=?")
+      .bind(other)
+      .first(),
+    null,
+  );
+  assert.equal((await patch("POST", " Admin@example.test ")).status, 409);
+  const [crew] = (
+    await (
+      await request(env, directory, "GET", undefined, admin)
+    ).json<{ id: number; emails: string[] }[]>()
+  ).filter((a) => a.id === id);
+  assert.deepEqual(crew.emails, [primary, alias]);
+  assert.equal((await patch("POST", other)).status, 204);
+  assert.equal((await patch("DELETE", primary)).status, 409);
+
+  const send = async (email: string) => {
+    const response = await request(env, "/auth/register", "POST", { email });
+    assert.equal(response.status, 202);
+  };
+  const redeem = async (index: number) => {
+    const token = deliveries[index].text.match(/#token=(\w+)/)![1];
+    return request(env, "/auth/redeem", "POST", { token });
+  };
+  for (const email of [primary, alias, other]) await send(email);
+  assert.deepEqual(
+    deliveries.map((m) => m.to),
+    [primary, alias, other],
+  );
+  const primarySession = cookies("", await redeem(0));
+  const aliasSession = cookies("", await redeem(1));
+  const preferences = (cookie: string) =>
+    request(env, "/api/shift-preferences", "GET", undefined, cookie);
+  const main = await (
+    await preferences(primarySession)
+  ).json<{ staffId: number; version: string }>();
+  assert.equal(main.staffId, 1);
+  assert.deepEqual(await (await preferences(aliasSession)).json(), main);
+  assert.equal(
+    (await patch("POST", "someone@example.test", aliasSession)).status,
+    403,
+  );
+  assert.equal((await patch("DELETE", alias)).status, 204);
+  assert.equal((await preferences(aliasSession)).status, 401);
+  assert.equal((await preferences(primarySession)).status, 200);
+  assert.equal((await patch("DELETE", other)).status, 204);
+  assert.equal((await redeem(2)).status, 410);
+  await send(alias);
+  assert.equal(deliveries.length, 3);
 });

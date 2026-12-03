@@ -35,6 +35,8 @@ test("the consolidated baseline upgrades a populated pre-email-login event", asy
             (9,'Closing','Host','2030-02-04T14:00','2030-02-04T15:00',12)`),
     sql("INSERT INTO assignments(id,session_id,staff_id) VALUES(36,8,25)"),
     sql("INSERT INTO staff_blocked_sessions(staff_id,session_id) VALUES(25,9)"),
+    sql(`INSERT INTO staff_availabilities(id,staff_id,start_time,end_time)
+      VALUES(41,25,'2030-02-04T09:00','2030-02-04T12:00')`),
     sql("UPDATE scheduler_revision SET version=43 WHERE id=1"),
     sql(`INSERT INTO archives(id,kind,created_at,object_key,size_bytes,session_count)
       VALUES('saved','auto','2030-02-01','backups/saved.zip',1234,2)`),
@@ -71,7 +73,18 @@ test("the consolidated baseline upgrades a populated pre-email-login event", asy
   }
   const saved = await eventAndLinks();
   await applyMigration(DB, baseline);
+  await applyMigration(DB, "0002_staff_availability_kind.sql");
   assert.deepEqual(await eventAndLinks(), saved);
+  assert.deepEqual(
+    await sql("SELECT * FROM staff_availabilities WHERE id=41").first(),
+    {
+      id: 41,
+      staff_id: 25,
+      start_time: "2030-02-04T09:00",
+      end_time: "2030-02-04T12:00",
+      kind: "available",
+    },
+  );
   assert.deepEqual(
     (
       await sql(
@@ -138,4 +151,52 @@ test("the consolidated baseline upgrades a populated pre-email-login event", asy
     /assignment blocked/,
   );
   assert.deepEqual((await sql("PRAGMA foreign_key_check").all()).results, []);
+});
+
+test("multiple-address migration preserves primary addresses, sessions, identities and outstanding links", async (t) => {
+  const { DB } = await scheduler(t, [
+    "0001_event_scheduler.sql",
+    "0002_staff_availability_kind.sql",
+    "0003_shift_preference_completions.sql",
+    "0004_shift_preview.sql",
+  ]);
+  await DB.batch([
+    DB.prepare(
+      "INSERT INTO login_accounts(id,email,role,registered) VALUES(1,'member@example.test','staff',1)",
+    ),
+    DB.prepare("INSERT INTO login_identities VALUES('line','linked-user',1)"),
+    DB.prepare(
+      "INSERT INTO login_links VALUES('pending',1,unixepoch(),unixepoch()+600)",
+    ),
+    DB.prepare(
+      "INSERT INTO login_sessions(token_hash,account_id,expires_at) VALUES('live',1,unixepoch()+600)",
+    ),
+  ]);
+  await applyMigration(DB, "0005_account_emails.sql");
+  assert.deepEqual(
+    (await DB.prepare("SELECT * FROM login_account_emails").all()).results,
+    [{ email: "member@example.test", account_id: 1 }],
+  );
+  assert.equal(
+    await DB.prepare(
+      "SELECT email FROM login_links WHERE token_hash='pending' AND account_id=1",
+    ).first("email"),
+    "member@example.test",
+  );
+  assert.equal(
+    await DB.prepare(
+      "SELECT account_id FROM login_sessions WHERE token_hash='live'",
+    ).first("account_id"),
+    1,
+  );
+  assert.equal(
+    await DB.prepare(
+      "SELECT account_id FROM login_identities WHERE subject='linked-user'",
+    ).first("account_id"),
+    1,
+  );
+  assert.deepEqual(
+    (await DB.prepare("PRAGMA foreign_key_check").all()).results,
+    [],
+  );
 });

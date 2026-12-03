@@ -242,6 +242,9 @@ export default function Operations(props: Props) {
             </a>
           </div>
           <h2>バックアップから復元</h2>
+          <p>
+            現在の企画・スタッフ・配置を置き換えます。アカウントに紐付くスタッフがいる場合は、その全員を識別できるバックアップで復元してください。
+          </p>
           <form
             onSubmit={(e) => {
               e.preventDefault();

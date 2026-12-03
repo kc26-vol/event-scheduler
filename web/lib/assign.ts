@@ -1,4 +1,8 @@
 import { check, type Schedule } from "./db";
+import {
+  activityTimestamp as time,
+  assignmentExclusions,
+} from "./activity-timeline";
 import type { Session, Staff } from "./types";
 
 type Pair = { session_id: number; staff_id: number; role: string };
@@ -7,10 +11,6 @@ type Options = {
   session_ids?: number[];
   fill_only?: boolean;
 };
-const time = (date: string) =>
-  Date.parse(
-    date.replace(" ", "T") + (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(date) ? "" : "Z"),
-  );
 const duration = (s: Session) => time(s.end_time) - time(s.start_time);
 const hours = (s: Session) => duration(s) / 3_600_000;
 const day = (s: Session) => s.start_time.slice(0, 10);
@@ -43,6 +43,7 @@ function preferenceScore(priority: number) {
   // Retain the original 100/80/60/40/20 scores, then taper lower ranks.
   return priority <= 5 ? 100 - (priority - 1) * 20 : 20 / (priority - 4);
 }
+
 export function permittedRoles(
   data: Schedule,
   session: Session,
@@ -92,6 +93,9 @@ export function plan(
     data.sessions.filter((s) => overlapsAllHands(s, allHands)).map((s) => s.id),
   );
   const staff = new Map(data.staffs.map((s) => [s.id, s]));
+  const unavailable = new Map(
+    data.staffs.map((s) => [s.id, assignmentExclusions(s.availabilities)]),
+  );
   const existing = data.assignments.filter(
     (a) => options.fill_only || !targetIds.has(a.session_id),
   );
@@ -115,16 +119,13 @@ export function plan(
   const travel = travelMinutes(config);
   function eligible(st: Staff, s: Session, ignore?: Session) {
     const duties = shifts.get(st.id)!.filter((v) => v !== ignore);
+    const start = time(s.start_time),
+      end = time(s.end_time);
     return (
       !reserved.has(s.id) &&
       !blocked.get(st.id)?.has(s.id) &&
       st.role.some((r) => permittedRoles(data, s, config).includes(r)) &&
-      (!st.availabilities.length ||
-        st.availabilities.some(
-          (v) =>
-            time(v.start_time) <= time(s.start_time) &&
-            time(v.end_time) >= time(s.end_time),
-        )) &&
+      !unavailable.get(st.id)!.some((r) => r.start < end && start < r.end) &&
       duties
         .filter((d) => day(d) === day(s))
         .reduce((ms, d) => ms + duration(d), duration(s)) /

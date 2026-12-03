@@ -11,6 +11,7 @@ import {
   completeIdentity,
   redeemEmailLink,
   setCookie,
+  shiftPreviewMarker,
   staffViewCookie,
   staffViewMarker,
   token,
@@ -24,6 +25,8 @@ import {
   verifyLine,
 } from "./providers";
 import type { LineReason } from "./line-feedback";
+import { newShiftPreview } from "./shift-preview";
+import { sendAccountNotice } from "./account-notice";
 
 const json = (value: unknown, status = 200, headers = new Headers()) => {
   headers.set("Cache-Control", "no-store");
@@ -69,9 +72,9 @@ async function sendLoginLink(
     hash = digest(raw),
     base = origin(env);
   const result = await env.DB.prepare(
-    `INSERT INTO login_links(token_hash,account_id,sent_at,expires_at)
-    SELECT ?,a.id,?,? FROM login_accounts a WHERE a.email=? AND a.active=1
-    ON CONFLICT(account_id) DO UPDATE SET token_hash=excluded.token_hash,sent_at=excluded.sent_at,expires_at=excluded.expires_at
+    `INSERT INTO login_links(token_hash,account_id,sent_at,expires_at,email)
+    SELECT ?,a.id,?,?,e.email FROM login_account_emails e JOIN login_accounts a ON a.id=e.account_id WHERE e.email=? AND a.active=1
+    ON CONFLICT(email) DO UPDATE SET token_hash=excluded.token_hash,sent_at=excluded.sent_at,expires_at=excluded.expires_at
     WHERE login_links.sent_at<=?`,
   )
     .bind(hash, stamp, stamp + 1200, email, stamp - 90)
@@ -283,17 +286,43 @@ export async function accountRoute(
     return new Response(null, { status: 303, headers });
   }
   check(req.method === "POST", "Method not allowed", 405);
-  if (action === "development-view") {
-    check(env.DEVELOPMENT_ROLE_SWITCH === "1", "Not found", 404);
+  if (action === "development-view" || action === "shift-preview") {
+    const shiftPreview = action === "shift-preview";
+    if (!shiftPreview)
+      check(env.DEVELOPMENT_ROLE_SWITCH === "1", "Not found", 404);
     const account = await currentAccount(req, env);
     check(account, "ログインが必要です", 401);
-    check(account.canSwitchView, "管理者権限が必要です", 403);
+    check(
+      account.role === "admin" || account.previewMode,
+      "管理者権限が必要です",
+      403,
+    );
     const staff = role((await body(req)).role) === "staff";
+    if (staff) {
+      const next = account.previewMode ? "COALESCE(shift_preview,?)" : "?";
+      await db
+        .prepare(
+          `UPDATE login_sessions SET shift_preview=${next} WHERE token_hash=?`,
+        )
+        .bind(newShiftPreview(), digest(cookie(req, "es_session")))
+        .run();
+    } else if (!staff && account.previewMode) {
+      await db
+        .prepare(
+          "UPDATE login_sessions SET shift_preview=NULL WHERE token_hash=?",
+        )
+        .bind(digest(cookie(req, "es_session")))
+        .run();
+    }
     const headers = new Headers();
     setCookie(
       headers,
       staffViewCookie,
-      staff ? staffViewMarker(req) : "",
+      staff
+        ? shiftPreview
+          ? shiftPreviewMarker(req)
+          : staffViewMarker(req)
+        : "",
       staff ? 7 * 86400 : 0,
     );
     return new Response(null, { status: 204, headers });
@@ -377,28 +406,107 @@ export async function directoryRoute(
   if (!parts.length && req.method === "GET") {
     const list = await db
       .prepare(
-        "SELECT id,email,role,active,staff_id,registered FROM login_accounts ORDER BY email",
+        `SELECT a.id,a.email,a.role,a.active,a.staff_id,a.registered,
+          (SELECT json_group_array(e.email ORDER BY (e.email=a.email) DESC,e.email)
+           FROM login_account_emails e WHERE e.account_id=a.id) AS emails
+         FROM login_accounts a ORDER BY a.email`,
       )
       .all();
-    return json(list.results);
+    return json(
+      list.results.map(({ emails, ...account }) => ({
+        ...account,
+        emails: JSON.parse(emails as string),
+      })),
+    );
   }
   try {
+    if (parts.length === 2 && /^\d+$/.test(parts[0]) && parts[1] === "notice") {
+      check(req.method === "POST", "Method not allowed", 405);
+      return sendAccountNotice(
+        env,
+        actor.id,
+        sessionHash,
+        Number(parts[0]),
+        await body(req),
+      );
+    }
     if (!parts.length && req.method === "POST") {
       const data = await body(req);
-      const added = await db
-        .prepare(
-          `INSERT INTO login_accounts(email,role,staff_id) SELECT ?,?,? WHERE ${adminSession}`,
-        )
-        .bind(
-          emailAddress(data.email),
-          role(data.role),
-          staffID(data.staff_id ?? null),
-          sessionHash,
-          actor.id,
-        )
-        .run();
-      check(added.meta.changes === 1, "管理者権限が必要です", 403);
-      return json({ id: added.meta.last_row_id }, 201);
+      const primary = emailAddress(data.email);
+      const extras =
+        data.additionalEmails === undefined ? [] : data.additionalEmails;
+      check(Array.isArray(extras), "追加メールアドレスを確認してください");
+      const addresses = extras.map(emailAddress);
+      check(
+        new Set([primary, ...addresses]).size === 1 + addresses.length,
+        "同じメールアドレスが複数あります",
+        409,
+      );
+      const [added] = await db.batch<{ id: number }>([
+        db
+          .prepare(
+            `INSERT INTO login_accounts(email,role,staff_id) SELECT ?,?,? WHERE ${adminSession} RETURNING id`,
+          )
+          .bind(
+            primary,
+            role(data.role),
+            staffID(data.staff_id ?? null),
+            sessionHash,
+            actor.id,
+          ),
+        db
+          .prepare(
+            `INSERT INTO login_account_emails(email,account_id)
+           SELECT e.value,a.id FROM json_each(?) e JOIN login_accounts a ON a.email=? WHERE ${adminSession}`,
+          )
+          .bind(JSON.stringify(addresses), primary, sessionHash, actor.id),
+      ]);
+      check(added.results.length, "管理者権限が必要です", 403);
+      return json({ id: added.results[0].id }, 201);
+    }
+    if (
+      parts.length === 2 &&
+      /^\d+$/.test(parts[0]) &&
+      parts[1] === "emails" &&
+      (req.method === "POST" || req.method === "DELETE")
+    ) {
+      const id = Number(parts[0]);
+      const email = emailAddress((await body(req)).email);
+      const add = req.method === "POST";
+      const change = add
+        ? db
+            .prepare(
+              `INSERT INTO login_account_emails(email,account_id)
+            SELECT ?,id FROM login_accounts WHERE id=? AND ${adminSession}`,
+            )
+            .bind(email, id, sessionHash, actor.id)
+        : db
+            .prepare(
+              `DELETE FROM login_account_emails
+            WHERE email=? AND account_id=? AND email<>(SELECT email FROM login_accounts WHERE id=?)
+            AND ${adminSession}`,
+            )
+            .bind(email, id, id, sessionHash, actor.id);
+      const [authorized, account, changed] = await db.batch<{ email: string }>([
+        db
+          .prepare(`SELECT 1 WHERE ${adminSession}`)
+          .bind(sessionHash, actor.id),
+        db.prepare("SELECT email FROM login_accounts WHERE id=?").bind(id),
+        change,
+      ]);
+      check(authorized.results.length, "管理者権限が必要です", 403);
+      check(account.results.length, "Not found", 404);
+      check(
+        add || account.results[0].email.toLowerCase() !== email,
+        "主メールアドレスは削除できません",
+        409,
+      );
+      check(
+        changed.meta.changes > 0,
+        "登録されていないメールアドレスです",
+        404,
+      );
+      return new Response(null, { status: 204 });
     }
     check(
       parts.length === 1 && /^\d+$/.test(parts[0]) && req.method === "PATCH",

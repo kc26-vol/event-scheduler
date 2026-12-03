@@ -2,7 +2,7 @@ import type { Rows } from "./db";
 
 // Every other application screen requires an administrator.
 export function participantPage(path: string) {
-  return /^\/(?:|profile|schedule|staff-detail|venue|help|staffs\/\d+|rooms\/\d+\/roster)$/.test(
+  return /^\/(?:|profile|shift-preferences|schedule|staff-detail|members(?:\/[1-9]\d*)?|sessions\/[1-9]\d*|venue|help|staffs\/\d+|rooms\/\d+\/roster)$/.test(
     path,
   );
 }
@@ -19,11 +19,18 @@ export function participantRead(path: string[]) {
 }
 
 // Apply before building any nested schedule or assignment response.
-export function participantRows(rows: Rows, staffId: number | null): Rows {
+export function participantRows(
+  rows: Rows,
+  staffId: number | null,
+  includeProfileText = true,
+): Rows {
   return {
     ...rows,
-    app_settings: [],
+    app_settings: includeProfileText
+      ? rows.app_settings.filter((r) => r.key === "slack_team_id")
+      : [],
     staff_blocked_sessions: [],
+    staff_preference_completions: [],
     sessions: rows.sessions.map(({ notes, ...session }) => session),
     staffs: rows.staffs.map((staff) =>
       staff.id === staffId
@@ -32,6 +39,16 @@ export function participantRows(rows: Rows, staffId: number | null): Rows {
             id: staff.id,
             name: staff.name,
             photo: staff.photo,
+            bio: includeProfileText ? (staff.bio ?? "") : "",
+            headline: includeProfileText ? (staff.headline ?? "") : "",
+            ...(includeProfileText && {
+              github_url: staff.github_visible ? staff.github_url : "",
+              linkedin_url: staff.linkedin_visible ? staff.linkedin_url : "",
+              slack_user_id: staff.slack_visible ? staff.slack_user_id : "",
+              github_visible: staff.github_visible,
+              linkedin_visible: staff.linkedin_visible,
+              slack_visible: staff.slack_visible,
+            }),
             role: staff.role,
           },
     ),

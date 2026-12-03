@@ -1,0 +1,26 @@
+.members,
+.addressList {
+  list-style: none;
+  padding: 0;
+}
+.member,
+.addressList span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.addressList {
+  margin-block: 1rem 1.25rem;
+}
+.addressList li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3rem;
+  border-bottom: 1px solid var(--outline);
+  padding-block: 0.3rem;
+}
+.addressList small,
+.addressList button {
+  flex: none;
+}

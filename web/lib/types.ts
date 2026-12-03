@@ -6,6 +6,12 @@ export interface SessionGroup {
   date: string;
   order: number;
   color: string;
+  activity_label?: string;
+  activity_start?: string;
+  activity_end?: string;
+  meeting_place?: string;
+  activity_notes?: string;
+  activity_milestones?: string;
 }
 
 export interface Category {
@@ -45,6 +51,13 @@ export interface LTTalk {
   is_representative: number;
 }
 
+export interface SessionSpeaker {
+  name: string;
+  role: "speaker" | "moderator";
+  profile_url: string;
+  photo_url: string;
+}
+
 export interface Session {
   id: number;
   title: string;
@@ -56,6 +69,7 @@ export interface Session {
   speaker_org: string;
   speaker_title: string;
   speaker_profile: string;
+  speakers?: SessionSpeaker[];
   start_time: string;
   end_time: string;
   room_id: number;
@@ -81,10 +95,14 @@ export interface StaffPreferredSession {
   session: SessionBrief | null;
 }
 
-export interface StaffAvailability {
-  id: number;
+export interface AvailabilityRange {
   start_time: string;
   end_time: string;
+  kind: "available" | "unavailable";
+}
+
+export interface StaffAvailability extends AvailabilityRange {
+  id: number;
 }
 
 export interface Staff {
@@ -92,6 +110,9 @@ export interface Staff {
   name: string;
   slack_name: string;
   photo: string;
+  bio: string;
+  headline: string;
+  social_links: MemberLinks;
   english_ok: boolean;
   role: string[];
   max_hours: number;
@@ -101,6 +122,28 @@ export interface Staff {
   preferred_sessions: StaffPreferredSession[];
   availabilities: StaffAvailability[];
 }
+
+export type MemberLinks = { github: string; linkedin: string; slack: string };
+export type MemberSocialSettings = {
+  github_url: string;
+  linkedin_url: string;
+  slack_url: string;
+  github_visible: boolean;
+  linkedin_visible: boolean;
+  slack_visible: boolean;
+};
+export type MemberProfile = Pick<
+  Staff,
+  "id" | "name" | "photo" | "bio" | "headline"
+> & { social: MemberSocialSettings };
+export interface MemberProfileState {
+  member: MemberProfile | null;
+  version: string | null;
+  editable: boolean;
+}
+export const memberBioMaxLength = 800;
+export const memberHeadlineMaxLength = 60;
+export const memberPhotoMaxBytes = 2 * 1024 * 1024;
 
 export interface Assignment {
   id: number;

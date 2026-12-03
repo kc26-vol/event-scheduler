@@ -1,20 +1,19 @@
-import { bindings } from "@/lib/runtime";
-import { setting } from "@/lib/auth";
+import { siteTitle } from "@/lib/runtime";
+import { shortSiteTitle } from "@/lib/site-title";
 export const dynamic = "force-dynamic";
 export async function GET() {
-  const title =
-    (await setting(bindings().DB, "app_title")) || "Event Scheduler";
+  const title = await siteTitle();
   return Response.json(
     {
       id: "/",
       name: title,
-      short_name: title.slice(0, 12),
+      short_name: shortSiteTitle(title),
       lang: "ja",
       start_url: "/",
       scope: "/",
       display: "standalone",
-      background_color: "#faf9f6",
-      theme_color: "#193e34",
+      background_color: "#edf2f8",
+      theme_color: "#172f50",
       icons: [
         { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
         { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },

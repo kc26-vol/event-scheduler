@@ -81,6 +81,32 @@ test("authenticated D1 lifecycle, scheduling boundaries, atomic restore and priv
     ).status,
     200,
   );
+  const activity = {
+    label: "Conference",
+    date: "2026-08-01",
+    activity_label: "1日目",
+    activity_start: "07:00",
+    activity_end: "18:30",
+    meeting_place: "スタッフ控室",
+    activity_notes: "18:10 カンファレンス終了予定",
+    activity_milestones: JSON.stringify([{ label: "受付開始", start: "08:00" }]),
+  };
+  assert.equal(
+    (await call("api/session-groups", "POST", activity)).status,
+    201,
+  );
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO staff_preference_completions(staff_id,task) VALUES(1,'availability'),(1,'2026-08-01')",
+    ),
+    env.DB
+      .prepare(`INSERT INTO staff_availabilities(staff_id,kind,start_time,end_time) VALUES
+      (1,'available','2026-08-01T07:15','2026-08-01T19:15'),
+      (1,'unavailable','2026-08-02T00:00','2026-08-03T00:00')`),
+    env.DB
+      .prepare(`INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES
+      (1,1,2),(1,2,1),(1,3,1)`),
+  ]);
   const snap = await snapshot(env.DB);
   assert.equal(
     snap.rows.sessions.find((s) => s.id === 1)?.speaker,
@@ -124,7 +150,23 @@ test("authenticated D1 lifecycle, scheduling boundaries, atomic restore and priv
     new File([new Uint8Array(archive).buffer], "good.zip"),
     snap.version + 1,
   );
-  assert.equal((await snapshot(env.DB)).rows.assignments.length, 2);
+  const restored = await snapshot(env.DB);
+  assert.equal(restored.rows.assignments.length, 2);
+  assert.deepEqual(restored.rows.session_groups, snap.rows.session_groups);
+  for (const [key, value] of Object.entries(activity))
+    assert.equal(restored.rows.session_groups[0][key], value);
+  assert.deepEqual(
+    restored.rows.staff_preference_completions,
+    snap.rows.staff_preference_completions,
+  );
+  assert.deepEqual(
+    restored.rows.staff_availabilities,
+    snap.rows.staff_availabilities,
+  );
+  assert.deepEqual(
+    restored.rows.staff_preferred_sessions,
+    snap.rows.staff_preferred_sessions,
+  );
   const config = await call("api/public-api/settings", "PUT", {
     enabled: true,
     cors_origins: "https://event.test",
@@ -142,6 +184,6 @@ test("authenticated D1 lifecycle, scheduling boundaries, atomic restore and priv
   assert.equal(published.status, 200);
   assert.doesNotMatch(
     await published.text(),
-    /emergency_contact|login_password/,
+    /emergency_contact|login_password|meeting_place|activity_notes|activity_milestones/,
   );
 });
