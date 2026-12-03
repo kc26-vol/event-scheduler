@@ -9,6 +9,10 @@ const sessionA = "a".repeat(64);
 const sessionB = "b".repeat(64);
 const pageUrl = (request: string | { url: string }) =>
   new URL(typeof request === "string" ? request : request.url, origin).pathname;
+const shell = (owner: string | null) =>
+  '<html><script src="/_next/static/boot.js"></script>schedule ' +
+  owner +
+  "</html>";
 
 function latch() {
   let resolve!: () => void;
@@ -33,8 +37,9 @@ function worker(snapshotScope?: string) {
     const path = pageUrl(request);
     calls.set(path, (calls.get(path) ?? 0) + 1);
     if (!network) throw Error("Offline");
-    if (path === "/")
-      return new Response("<html>schedule " + owner + "</html>");
+    if (path === "/") return new Response(shell(owner));
+    if (path === "/_next/static/boot.js")
+      return new Response("/* synthetic boot */");
     if (path === "/api/offline")
       return Response.json(
         {
@@ -149,9 +154,10 @@ test("offline HTML and JSON are accessible during portrait downloads and repeat 
   try {
     await w.firstImage;
     w.setNetwork(false);
+    assert.equal(await (await w.visit("/sessions/2")).text(), shell(sessionA));
     assert.equal(
-      await (await w.visit("/sessions/2")).text(),
-      "<html>schedule " + sessionA + "</html>",
+      await (await w.visit("/_next/static/boot.js", "cors")).text(),
+      "/* synthetic boot */",
     );
     const offlineData = await w.visit("/api/offline", "cors");
     assert.equal(offlineData.headers.get("X-Offline-Scope"), sessionA);
