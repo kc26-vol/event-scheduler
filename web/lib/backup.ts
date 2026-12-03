@@ -15,7 +15,7 @@ import {
 } from "./db";
 import { durationRange, fields } from "./resources";
 import { overlapsAllHands } from "./assign";
-import type { Session } from "./types";
+import { sessionKind, type Session } from "./types";
 import { sessionSpeakers } from "./session-speakers";
 import { memberHeadline } from "./member-profile";
 import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
@@ -170,7 +170,10 @@ export async function restore(env: Bindings, file: File, revision: number) {
     const speakers = sessionSpeakers(s.speakers ?? [], (path) =>
       uploads.get(path),
     );
-    add("sessions", s, { speakers_json: JSON.stringify(speakers) });
+    add("sessions", s, {
+      kind: sessionKind(s),
+      speakers_json: JSON.stringify(speakers),
+    });
     for (const t of s.lt_talks ?? []) add("lt_talks", t, { session_id: s.id });
   }
   for (const s of data.staffs) {

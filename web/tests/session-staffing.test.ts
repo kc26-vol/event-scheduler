@@ -1,0 +1,350 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { readdirSync } from "node:fs";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { backup, restore } from "../lib/backup";
+import { snapshot } from "../lib/db";
+import type { Session } from "../lib/types";
+import {
+  scheduler,
+  loginFixture,
+  request,
+  applyMigration,
+} from "./scheduler-fixture";
+
+const sessions = "/api/sessions";
+const capacity = sessions + "/required-staff";
+const start = "2030-05-10T09:00";
+const end = "2030-05-10T10:00";
+
+async function fixture(t: TestContext) {
+  const env = await scheduler(t);
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO rooms(id,name,capacity) VALUES(1,'Test hall',10)",
+    ),
+    env.DB.prepare("INSERT INTO staffs(id,name) VALUES(1,'Test volunteer')"),
+    env.DB.prepare(
+      "INSERT INTO login_accounts(email,role,staff_id) VALUES('admin@example.test','admin',NULL),('staff@example.test','staff',1)",
+    ),
+  ]);
+  const admin = await loginFixture(env.DB, "admin@example.test");
+  const staff = await loginFixture(env.DB, "staff@example.test");
+  const call = (path: string, method = "GET", body?: unknown, cookie = admin) =>
+    request(env, path, method, body, cookie);
+  async function create(
+    kind: "program" | "volunteer",
+    other: Record<string, unknown> = {},
+  ) {
+    const response = await call(sessions, "POST", {
+      title: "Test " + kind,
+      room_id: 1,
+      start_time: start,
+      end_time: end,
+      kind,
+      speaker: "",
+      ...other,
+    });
+    assert.equal(response.status, 201);
+    return (await response.json()) as Session;
+  }
+  const list = async () => (await (await call(sessions)).json()) as Session[];
+  return { env, call, staff, create, list };
+}
+
+function change(id: number, previous: number, count: number) {
+  return { id, previous_required_staff: previous, required_staff: count };
+}
+
+test("program details and volunteer capacity remain independent; volunteers can request and take a new operational shift", async (t) => {
+  const { env, call, staff, create, list } = await fixture(t);
+  const program = await create("program");
+  assert.equal(program.required_staff, 0);
+  const input = {
+    kind: "volunteer",
+    title: "Welcome desk",
+    room_id: 1,
+    start_time: start,
+    end_time: end,
+    required_staff: 2,
+  };
+  for (const [path, method, payload] of [
+    [sessions, "POST", input],
+    [capacity, "PATCH", { changes: [change(program.id, 0, 4)] }],
+  ] as const) {
+    assert.equal((await call(path, method, payload, staff)).status, 403);
+    assert.equal((await call(path, method, payload, "")).status, 401);
+  }
+  const added = await call(sessions, "POST", input);
+  assert.equal(added.status, 201);
+  const slot = (await added.json()) as Session;
+  assert.equal(slot.kind, "volunteer");
+  assert.equal(slot.speaker, "");
+  assert.equal(slot.required_staff, 2);
+  assert.deepEqual((await list()).map((s) => s.kind).sort(), [
+    "program",
+    "volunteer",
+  ]);
+  assert.equal(
+    (await call(sessions + "/" + slot.id, "PUT", { title: "Welcome desk B" }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await call(sessions + "/" + slot.id, "PUT", { kind: "program" })).status,
+    409,
+  );
+  assert.equal(
+    (await call(sessions, "POST", { ...input, kind: "other" })).status,
+    400,
+  );
+  assert.equal(
+    (await call(sessions, "POST", { ...input, required_staff: -2 })).status,
+    400,
+  );
+  assert.equal(
+    (await call(sessions, "POST", { ...input, required_staff: null })).status,
+    400,
+  );
+  const state = (await list()).find((s) => s.id === slot.id)!;
+  assert.equal(state.required_staff, 2);
+  assert.equal(state.kind, "volunteer");
+  await env.DB.prepare(
+    "INSERT INTO app_settings(key,value) VALUES('shift_preferences_accepting','1')",
+  ).run();
+  assert.equal(
+    (
+      await call("/api/staffs/1/preferred-sessions", "POST", {
+        session_id: slot.id,
+        priority: 1,
+      })
+    ).status,
+    201,
+  );
+  const allocated = await call("/api/assignments/auto-assign", "POST", {
+    session_ids: [slot.id],
+    fill_only: true,
+  });
+  assert.equal(allocated.status, 200);
+  assert.equal(
+    await env.DB.prepare("SELECT staff_id FROM assignments WHERE session_id=?")
+      .bind(slot.id)
+      .first("staff_id"),
+    1,
+  );
+  assert.equal(
+    (
+      await call(capacity, "PATCH", {
+        changes: [change(program.id, 0, 3), change(slot.id, 2, 0)],
+      })
+    ).status,
+    409,
+  );
+  assert.deepEqual(
+    (await list()).map((s) => s.required_staff),
+    [0, 2],
+  );
+  assert.equal(
+    await env.DB.prepare(
+      "SELECT count(*) AS n FROM staff_preferred_sessions",
+    ).first("n"),
+    1,
+  );
+});
+
+test("legacy session writers retain their default count and all-hands option, while new volunteer slots remain assignable", async (t) => {
+  const { env, call } = await fixture(t);
+  const old = {
+    title: "Shift",
+    category: "volunteer-ops",
+    room_id: 1,
+    start_time: start,
+    end_time: end,
+  };
+  const saved = async (body: Record<string, unknown>) => {
+    const response = await call(sessions, "POST", body);
+    assert.equal(response.status, 201);
+    return (await response.json()) as Session;
+  };
+  const slot = await saved(old);
+  assert.equal(slot.kind, "volunteer");
+  assert.equal(slot.required_staff, 1);
+  assert.equal(
+    (await saved({ ...old, required_staff: -1 })).required_staff,
+    -1,
+  );
+  assert.equal(
+    (await saved({ ...old, category: "track-1" })).required_staff,
+    1,
+  );
+  assert.equal(
+    (await call(sessions, "POST", { ...old, kind: "volunteer" })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await call(sessions, "POST", {
+        ...old,
+        kind: "volunteer",
+        required_staff: -1,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call(sessions + "/" + slot.id, "PUT", { category: "overall" }))
+      .status,
+    400,
+  );
+  await env.DB.prepare("UPDATE sessions SET category='overall' WHERE id=?")
+    .bind(slot.id)
+    .run();
+  assert.equal(
+    (
+      await call(sessions + "/" + slot.id, "PUT", {
+        title: "Legacy activity",
+        category: "overall",
+      })
+    ).status,
+    200,
+  );
+});
+
+test("bulk changes serialize, reject stale selections, and validate assignments and restrictions against the whole proposal", async (t) => {
+  const { env, call, create, list } = await fixture(t);
+  const program = await create("program", { required_staff: 1 });
+  const shifted = await create("volunteer", { required_staff: 2 });
+  const a = program.id,
+    b = shifted.id;
+  const patch = (...changes: ReturnType<typeof change>[]) =>
+    call(capacity, "PATCH", { changes });
+  const first = await Promise.all([
+    patch(change(a, 1, 3), change(b, 2, 3)),
+    patch(change(a, 1, 4), change(b, 2, 4)),
+  ]);
+  assert.deepEqual(first.map((r) => r.status).sort(), [200, 409]);
+  const updated = (await list())[0].required_staff;
+  assert.deepEqual(
+    (await list()).map((s) => s.required_staff),
+    [updated, updated],
+  );
+  assert.equal(
+    (await patch(change(a, updated, 1), change(9999, 0, 1))).status,
+    409,
+  );
+  assert.equal(
+    (await patch(change(a, updated, 1), change(a, updated, 2))).status,
+    400,
+  );
+  assert.equal((await patch(change(a, updated, -2))).status, 400);
+  assert.equal((await patch(change(a, updated, 1.5))).status, 400);
+  await env.DB.prepare(
+    "INSERT INTO staff_blocked_sessions(staff_id,session_id) VALUES(1,?)",
+  )
+    .bind(b)
+    .run();
+  assert.equal(
+    (await patch(change(a, updated, 1), change(b, updated, 0))).status,
+    409,
+  );
+  await env.DB.prepare("DELETE FROM staff_blocked_sessions").run();
+  await env.DB.prepare(
+    "INSERT INTO assignments(staff_id,session_id) VALUES(1,?)",
+  )
+    .bind(a)
+    .run();
+  assert.equal(
+    (await patch(change(a, updated, 1), change(b, updated, -1))).status,
+    409,
+  );
+  assert.deepEqual(
+    (await list()).map((s) => s.required_staff),
+    [updated, updated],
+  );
+  const good = await patch(change(a, updated, 1), change(b, updated, 0));
+  assert.deepEqual(await good.json(), { updated: 2 });
+  assert.deepEqual(await (await patch(change(a, 1, 1))).json(), { updated: 0 });
+  assert.equal(
+    (
+      await call(sessions + "/" + a + "/required-staff", "PATCH", {
+        required_staff: 0,
+      })
+    ).status,
+    409,
+  );
+  await env.DB.prepare("DELETE FROM assignments").run();
+  assert.equal((await patch(change(b, 0, -1))).status, 200);
+});
+
+test("a large filtered selection is applied in one D1 update", async (t) => {
+  const { env, call, list } = await fixture(t);
+  await env.DB.prepare(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<179)
+    INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,required_staff)
+    SELECT i,'Test ' || i,'',1,?,?,0 FROM n`,
+  )
+    .bind(start, end)
+    .run();
+  const changes = Array.from({ length: 178 }, (_, i) => change(i + 1, 0, 2));
+  const res = await call(capacity, "PATCH", { changes });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { updated: 178 });
+  const rows = await list();
+  assert.equal(rows.filter((s) => s.required_staff === 2).length, 178);
+  assert.equal(rows.find((s) => s.id === 179)?.required_staff, 0);
+});
+
+test("existing event rows and old archives classify only the known volunteer category and preserve links", async (t) => {
+  const migration = "0016_session_kind.sql";
+  const env = await scheduler(
+    t,
+    readdirSync("migrations")
+      .sort()
+      .filter((m) => m !== migration),
+  );
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO rooms(id,name,capacity) VALUES(1,'Test hall',20)",
+    ),
+    env.DB.prepare("INSERT INTO staffs(id,name) VALUES(1,'Volunteer')"),
+    env.DB.prepare(
+      `INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,category)
+      VALUES(7,'Talk','',1,?1,?2,'track-1'),(8,'Briefing','',1,?1,?2,'volunteer-ops')`,
+    ).bind(start, end),
+    env.DB.prepare(
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,7,2)",
+    ),
+    env.DB.prepare("INSERT INTO assignments(staff_id,session_id) VALUES(1,8)"),
+  ]);
+  await applyMigration(env.DB, migration);
+  const verify = async (kinds: string[]) => {
+    const { rows } = await snapshot(env.DB);
+    assert.deepEqual(
+      rows.sessions.map((s) => s.kind),
+      kinds,
+    );
+    assert.deepEqual(
+      rows.sessions.map((s) => s.id),
+      [7, 8],
+    );
+    assert.equal(rows.staff_preferred_sessions[0].session_id, 7);
+    assert.equal(rows.assignments[0].session_id, 8);
+  };
+  await verify(["program", "volunteer"]);
+  const current = await snapshot(env.DB);
+  const bytes = await backup(env, current.rows);
+  const files = unzipSync(bytes);
+  const json = JSON.parse(strFromU8(files["data.json"]));
+  json.sessions[0].kind = "volunteer";
+  json.sessions[1].kind = "program";
+  const load = async () => {
+    files["data.json"] = strToU8(JSON.stringify(json));
+    const file = new File([new Uint8Array(zipSync(files)).buffer], "test.zip");
+    await restore(env, file, (await snapshot(env.DB)).version);
+  };
+  await load();
+  await verify(["volunteer", "program"]);
+  for (const row of json.sessions) delete row.kind;
+  await load();
+  await verify(["program", "volunteer"]);
+});

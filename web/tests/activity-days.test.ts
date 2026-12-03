@@ -76,6 +76,15 @@ test("the daily bar combines the day's milestones and volunteer operations in ch
   const days = activityDays(
     [
       operation,
+      {
+        ...operation,
+        title: "案内窓口",
+        category: "general",
+        kind: "volunteer",
+        start_time: date + "T09:00",
+        end_time: date + "T10:00",
+      },
+      { ...operation, kind: "program", title: "登録区分はセッション" },
       { ...operation, category: "conference", title: "通常の講演" },
       { ...operation, title: " ", start_time: date + "T07:15" },
       { ...operation, end_time: date + "T08:10" },
@@ -105,6 +114,7 @@ test("the daily bar combines the day's milestones and volunteer operations in ch
     { label: "設営", start: "06:00", end: "06:30" },
     { label: "移動", start: "07:20" },
     { label: "機材設営", start: "08:15", end: "09:00" },
+    { label: "案内窓口", start: "09:00", end: "10:00" },
     { label: "受付開始", start: "09:30" },
   ]);
   assert.deepEqual(days[0].scheduleItems, []);

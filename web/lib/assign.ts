@@ -3,7 +3,7 @@ import {
   activityTimestamp as time,
   assignmentExclusions,
 } from "./activity-timeline";
-import type { Session, Staff } from "./types";
+import { sessionKind, type Session, type Staff } from "./types";
 
 type Pair = { session_id: number; staff_id: number; role: string };
 type Options = {
@@ -49,9 +49,11 @@ export function permittedRoles(
   session: Session,
   config: Record<string, string>,
 ) {
-  const role = data.categories.some((c) => c.key === session.category)
-    ? session.category
-    : "session";
+  const role =
+    data.categories.some((c) => c.key === session.category) ||
+    (sessionKind(session) === "volunteer" && session.category === "general")
+      ? session.category
+      : "session";
   const linked = (key: string, id: string) => {
     try {
       const roles = JSON.parse(config[key] || "{}")[id];

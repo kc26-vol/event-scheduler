@@ -27,7 +27,7 @@ import {
 import { canRequestSession } from "./preference-days";
 import { activityTimestamp } from "./activity-timeline";
 import { participantRows } from "./visibility";
-import type { AvailabilityRange, Session } from "./types";
+import { sessionKind, type AvailabilityRange, type Session } from "./types";
 import { DEFAULT_SITE_TITLE } from "./site-title";
 export const columns = {
   rooms: "name capacity floor",
@@ -36,7 +36,7 @@ export const columns = {
     "label date order color activity_label activity_start activity_end meeting_place activity_notes activity_milestones",
   venue_maps: "title image order",
   sessions:
-    "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff category english_required group_id",
+    "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff kind category english_required group_id",
   staffs:
     "name slack_name photo bio english_ok role max_hours experience_count emergency_contact",
   lt_talks:
@@ -64,7 +64,13 @@ export function fields(table: Table, body: Record<string, unknown>): Row {
   for (const key of columns[table].split(" ")) {
     if (!(key in body)) continue;
     const value = body[key];
-    if (key === "role" && Array.isArray(value))
+    if (table === "sessions" && key === "kind") {
+      check(
+        value === "program" || value === "volunteer",
+        "枠の種類を確認してください",
+      );
+      row.kind = value;
+    } else if (key === "role" && Array.isArray(value))
       row.role = value.map(String).join(",");
     else if (
       ["english_ok", "english_required", "is_representative"].includes(key)
@@ -92,6 +98,13 @@ export function fields(table: Table, body: Record<string, unknown>): Row {
         value !== "" && Number.isSafeInteger(Number(value)),
         "数値を確認してください",
       );
+      if (key === "required_staff")
+        check(
+          (typeof value === "number" ||
+            (typeof value === "string" && /^-?\d+$/.test(value))) &&
+            Number(value) >= -1,
+          "必要人数は0以上の整数、または全員参加を選んでください",
+        );
       row[key] = Number(value);
     } else {
       check(typeof value === "string", "文字列を入力してください");
@@ -224,6 +237,51 @@ function checkAssignmentDay(session: Session | undefined, targetDate: string) {
   );
 }
 
+function checkSessionStaffing(
+  edited: Session,
+  sessions: Session[],
+  assigned: Map<number, number>,
+  restricted: Set<number>,
+  countChanged: boolean,
+) {
+  if (edited.required_staff <= 0)
+    check(
+      !restricted.has(edited.id),
+      "個別配置を終了する前に、このセッションの配置制限を解除してください",
+      409,
+    );
+  const assignedCount = assigned.get(edited.id) ?? 0;
+  if (edited.required_staff === -1) {
+    check(
+      !sessions.some(
+        (s) => assigned.has(s.id) && overlapsAllHands(s, [edited]),
+      ),
+      "すでに個別シフトが入っています。配置または全員参加の時間を変更してください",
+      409,
+    );
+  } else if (assignedCount) {
+    if (countChanged)
+      check(
+        edited.required_staff >= assignedCount,
+        "配置済みの人数を下回っています。先にスタッフの配置を調整してください",
+        409,
+      );
+    check(
+      !overlapsAllHands(edited, sessions),
+      "全員参加の時間には個別シフトを入れられません",
+      409,
+    );
+  }
+}
+
+function staffingConstraints(data: Schedule, blocks: Row[]) {
+  const assigned = new Map<number, number>();
+  for (const { session_id } of data.assignments)
+    assigned.set(session_id, (assigned.get(session_id) ?? 0) + 1);
+  const restricted = new Set(blocks.map((r) => Number(r.session_id)));
+  return { assigned, restricted };
+}
+
 export async function resources(
   req: Request,
   env: Bindings,
@@ -318,6 +376,63 @@ export async function resources(
       ...result.added.map((a) => insert(db, "assignments", a)),
     ]);
     return json(result.report);
+  }
+  if (resource === "sessions" && part === "required-staff" && !sub) {
+    check(staffId === undefined, "管理者権限が必要です", 403);
+    check(method === "PATCH", "Method not allowed", 405);
+    const body = await bodyOf(req);
+    check(
+      Array.isArray(body?.changes) && body.changes.length,
+      "変更する枠を選んでください",
+    );
+    const byId = new Map(data.sessions.map((s) => [s.id, s]));
+    const counts = new Map<number, number>();
+    for (const change of body.changes) {
+      check(
+        change &&
+          Number.isSafeInteger(change.id) &&
+          change.id > 0 &&
+          Number.isSafeInteger(change.previous_required_staff) &&
+          Number.isSafeInteger(change.required_staff) &&
+          change.required_staff >= -1 &&
+          !counts.has(change.id),
+        "対象の枠と必要人数を確認してください",
+      );
+      const session = byId.get(change.id);
+      check(
+        session && session.required_staff === change.previous_required_staff,
+        "枠または人数が変更されました。再読み込みしてください",
+        409,
+      );
+      counts.set(change.id, change.required_staff);
+    }
+    const proposed = data.sessions.map((s) =>
+      counts.has(s.id) ? { ...s, required_staff: counts.get(s.id)! } : s,
+    );
+    const changed = proposed.filter(
+      (s) => byId.get(s.id)!.required_staff !== s.required_staff,
+    );
+    if (changed.length) {
+      const { assigned, restricted } = staffingConstraints(
+        data,
+        rows.staff_blocked_sessions,
+      );
+      for (const session of changed)
+        checkSessionStaffing(session, proposed, assigned, restricted, true);
+      await write(db, version, [
+        db
+          .prepare(
+            `UPDATE sessions SET required_staff=json_extract(c.value,'$.required_staff')
+          FROM json_each(?) AS c WHERE sessions.id=json_extract(c.value,'$.id')`,
+          )
+          .bind(
+            JSON.stringify(
+              changed.map(({ id, required_staff }) => ({ id, required_staff })),
+            ),
+          ),
+      ]);
+    }
+    return json({ updated: changed.length });
   }
   if (
     resource === "sessions" &&
@@ -604,6 +719,29 @@ export async function resources(
     values.speaker !== record.speaker
   )
     values.speakers_json = "[]";
+  if (table === "sessions") {
+    const kind = sessionKind(record ?? values);
+    if (record && values.kind !== undefined)
+      check(values.kind === kind, "登録済みの枠の種類は変更できません", 409);
+    if (kind === "volunteer" && values.category === "overall")
+      check(
+        record?.category === "overall",
+        "運営シフト枠のカテゴリを確認してください",
+      );
+    if (!record) {
+      if (values.kind === "volunteer")
+        check(
+          Number.isSafeInteger(values.required_staff) &&
+            Number(values.required_staff) >= 0,
+          "運営シフト枠の必要人数を0以上の整数で指定してください",
+        );
+      if (values.kind === "program") values.required_staff ??= 0;
+      // A legacy caller can still omit kind and rely on the database default
+      // of one person, or use -1 for an existing-style all-hands activity.
+      values.kind = kind;
+      values.speaker ??= "";
+    }
+  }
   const merged = { ...record, ...values };
   if (table === "rooms")
     check(
@@ -631,44 +769,31 @@ export async function resources(
     );
   if (table === "sessions") {
     durationRange(merged);
-    if (record && Number(merged.required_staff) <= 0)
-      check(
-        !rows.staff_blocked_sessions.some((r) => r.session_id === id),
-        "個別配置を終了する前に、このセッションの配置制限を解除してください",
-        409,
-      );
+    check(
+      typeof merged.title === "string" && merged.title.trim(),
+      "タイトルを入力してください",
+    );
     const timeChanged =
       !record ||
       merged.start_time !== record.start_time ||
       merged.end_time !== record.end_time;
     const edited = {
       ...merged,
+      id: id || 0,
       required_staff: Number(merged.required_staff ?? 1),
     } as unknown as Session;
     if (timeChanged || merged.required_staff !== record?.required_staff) {
-      const assignedSessions = new Set(
-        data.assignments.map((a) => a.session_id),
+      const { assigned, restricted } = staffingConstraints(
+        data,
+        rows.staff_blocked_sessions,
       );
-      if (edited.required_staff === -1)
-        check(
-          !data.sessions.some(
-            (s) =>
-              s.id !== id &&
-              assignedSessions.has(s.id) &&
-              overlapsAllHands(s, [edited]),
-          ),
-          "すでに個別シフトが入っています。配置または全員参加の時間を変更してください",
-          409,
-        );
-      else if (assignedSessions.has(id))
-        check(
-          !overlapsAllHands(
-            edited,
-            data.sessions.filter((s) => s.id !== id),
-          ),
-          "全員参加の時間には個別シフトを入れられません",
-          409,
-        );
+      checkSessionStaffing(
+        edited,
+        data.sessions,
+        assigned,
+        restricted,
+        merged.required_staff !== record?.required_staff,
+      );
     }
     if (
       record &&
