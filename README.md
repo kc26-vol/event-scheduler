@@ -101,6 +101,10 @@ INITIAL_ADMIN_EMAIL=admin@example.test make dev
 
 利用するプロバイダーの開発用設定を `web/.dev.vars` に記入します。初回の `make dev` が指定メールを管理者として D1 の名簿に追加します。次回以降は `make dev` のみで起動できます。
 
+**ローカルのメンバー名簿**は、Git 管理外の `local-data/members.csv` に UTF-8 で置きます。先頭行は `name,email,additional_emails,slack_user_id` です。1人を1行とし、`email` に主アドレス、`additional_emails` に確認済みの別アドレスをセミコロン区切りで記入します。別アドレスと Slack ユーザー ID は空欄でも登録できます。Slack ワークスペース ID を使う場合は `local-data/slack-team-id.txt` に1行で記入します。
+
+`make init-local` と `make dev` は管理者の初期登録後にこの名簿を取り込みます。件数だけを確認するには `cd web && node --import tsx scripts/import-local-members.ts --dry-run`、反映するには `--apply` を使います。メールアドレスか Slack ID から本人を照合し、氏名だけが一致する行、管理者、無効アカウントはスキップします。再実行時は不足分だけを追加します。Slack の公開範囲は本人のプロフィール設定が決めます。
+
 ブラウザで `http://localhost:3000/login` を開き、そのアドレスを入力して「ログインリンクを送る」を押してください。ローカルの HTTP 環境では、開発サーバーのターミナルに `Local sign-in link:` と URL が表示されます。URL を開くと自動でログインできます。
 
 `APP_ORIGIN` にはブラウザで実際に開く URL を設定します。Firebase をローカルで試す場合は `localhost` を承認済みドメインに加えてください。[メール・外部ログインの設定](.github/workflows/README.md#スタッフ個別ログインの準備)

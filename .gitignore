@@ -19,6 +19,7 @@ frontend/dist/
 
 # 本番バックアップ (実データを含む。コミット厳禁)
 backups/
+/local-data/
 
 # Terraform (state と本番シークレットを含む。コミット厳禁)
 # 深さに依存しないパターンにする (state は infra/envs/<env>/ 配下に作られるため)

@@ -11,6 +11,7 @@ install:
 init-local:
 	cd web && npx --no-install wrangler d1 migrations apply DB --local
 	cd web && node scripts/seed-admin.mjs --local
+	@if test -f local-data/members.csv; then cd web && node --import tsx scripts/import-local-members.ts --apply; fi
 
 dev: init-local
 	cd web && npm run dev
