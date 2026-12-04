@@ -116,19 +116,13 @@ export function AvailabilityList({
   );
 }
 
-export type PendingTimes = {
-  ranges: AvailabilityRange[];
-  incompleteDays: string[];
-};
-
-type TimeOperation = {
+type TimeFields = {
   mode: DayAnswer | null;
   replaceDay?: boolean;
   kind: AvailabilityRange["kind"];
   start: string;
   end: string;
 };
-type TimeFields = TimeOperation & { previous?: TimeOperation[] };
 const blankFields: TimeFields = {
   mode: null,
   kind: "available",
@@ -206,30 +200,11 @@ function applyOperation(
   return combined;
 }
 
-function applyPrevious(
-  ranges: AvailabilityRange[],
-  day: ActivityDay,
-  fields: TimeFields,
-) {
-  return (fields.previous ?? []).reduce(
-    (result, operation) => applyOperation(result, day, operation),
-    ranges,
-  );
-}
-
-function applyAnswer(
-  ranges: AvailabilityRange[],
-  day: ActivityDay,
-  fields: TimeFields,
-) {
-  return applyOperation(applyPrevious(ranges, day, fields), day, fields);
-}
-
 export function AvailabilityInput({
   days,
   ranges: originalRanges,
   onApply,
-  onPendingChange,
+  onPendingDaysChange,
   registered = false,
   disabled,
   showRangeDetails = false,
@@ -237,7 +212,7 @@ export function AvailabilityInput({
   days: ActivityDay[];
   ranges: AvailabilityRange[];
   onApply?: (ranges: AvailabilityRange[]) => void | Promise<boolean>;
-  onPendingChange?: (value: PendingTimes | null) => void;
+  onPendingDaysChange?: (dates: string[] | null) => void;
   registered?: boolean;
   disabled?: boolean;
   showRangeDetails?: boolean;
@@ -272,56 +247,25 @@ export function AvailabilityInput({
     : tenMinuteTimes;
   const completeStart = daytimeClock.test(start);
   const range = day && timeRange(day, fields);
-  const previousRanges = day ? applyPrevious(ranges, day, fields) : ranges;
-  const currentDayRanges = day && applyOperation(previousRanges, day, fields);
-  const duplicate = !!range && currentDayRanges === previousRanges;
-  const canExclude =
-    !!day &&
-    rangesOnDay(date, currentDayRanges ?? previousRanges).available.length > 0;
-  const pending = useMemo(() => {
-    let updated = ranges;
-    const incompleteDays: string[] = [];
-    for (const day of days) {
-      const fields = drafts[day.date];
-      if (!fields) continue;
-      updated = applyAnswer(updated, day, fields);
-      if (
-        fields.mode === "custom" &&
-        (fields.start || fields.end) &&
-        !timeRange(day, fields)
-      )
-        incompleteDays.push(day.date);
-    }
-    return updated !== ranges || incompleteDays.length
-      ? { ranges: updated, incompleteDays }
-      : null;
-  }, [drafts, ranges, days]);
-  // Keep the submit button in sync with the clock fields before the browser paints.
+  const nextRanges = day && applyOperation(ranges, day, fields);
+  const duplicate = !!range && nextRanges === ranges;
+  const canExclude = !!day && rangesOnDay(date, ranges).available.length > 0;
+  const pendingDays = useMemo(() => {
+    const dates = Object.keys(drafts)
+      .filter((date) => drafts[date].start || drafts[date].end)
+      .sort();
+    return dates.length ? dates : null;
+  }, [drafts]);
   useLayoutEffect(() => {
-    onPendingChange?.(pending);
-  }, [onPendingChange, pending]);
-  const visibleRanges = pending?.ranges ?? ranges;
+    onPendingDaysChange?.(pendingDays);
+  }, [onPendingDaysChange, pendingDays]);
 
-  async function removeRange(removed: AvailabilityRange) {
+  function removeRange(removed: AvailabilityRange) {
     if (!onApply) return;
     const start = activityTimestamp(removed.start_time);
     const end = activityTimestamp(removed.end_time);
-    const consumed = new Set<string>();
-    let updated = ranges;
-    for (const day of days) {
-      const draft = drafts[day.date];
-      if (!draft || (!draft.previous?.length && !timeRange(day, draft)))
-        continue;
-      if (
-        start >= activityTimestamp(nextActivityDate(day.date) + "T00:00") ||
-        end <= activityTimestamp(day.date + "T00:00")
-      )
-        continue;
-      updated = applyAnswer(updated, day, draft);
-      consumed.add(day.date);
-    }
     // An imported overnight block can extend past the displayed segment.
-    const kept = updated.flatMap((row) => {
+    const kept = ranges.flatMap((row) => {
       const from = activityTimestamp(row.start_time);
       const to = activityTimestamp(row.end_time);
       if (row.kind !== removed.kind || end <= from || start >= to) return [row];
@@ -330,20 +274,7 @@ export function AvailabilityInput({
       if (end < to) parts.push({ ...row, start_time: removed.end_time });
       return parts;
     });
-    if (
-      (await onApply(normalizeAvailabilityRanges(kept))) !== false &&
-      consumed.size
-    ) {
-      setDrafts((prev) => {
-        const next = { ...prev };
-        for (const day of days) {
-          if (!consumed.has(day.date)) continue;
-          if (timeRange(day, next[day.date])) delete next[day.date];
-          else next[day.date] = { ...next[day.date], previous: [] };
-        }
-        return next;
-      });
-    }
+    return onApply(normalizeAvailabilityRanges(kept));
   }
 
   function change(changes: Partial<TimeFields>) {
@@ -353,15 +284,11 @@ export function AvailabilityInput({
     }));
   }
   function switchOperation(kind: AvailabilityRange["kind"]) {
-    if (!day) return;
-    const { previous = [], ...operation } = fields;
-    // Retain the selected full day or completed addition while entering an exclusion.
     change({
-      ...blankFields,
+      ...(mode === "custom" ? fields : blankFields),
       mode: "custom",
       kind,
       replaceDay: false,
-      previous: timeRange(day, fields) ? [...previous, operation] : previous,
     });
   }
   function reset() {
@@ -377,7 +304,7 @@ export function AvailabilityInput({
       <legend className={styles.srOnly}>日ごとの活動希望</legend>
       <AvailabilityTimeline
         days={days}
-        ranges={visibleRanges}
+        ranges={ranges}
         selectedDate={date}
         onSelect={(nextDate) =>
           setDate((active) => (active === nextDate ? "" : nextDate))
@@ -404,7 +331,7 @@ export function AvailabilityInput({
               {day.notes && <span>{day.notes}</span>}
             </p>
           )}
-          <DayScheduleBar day={day} ranges={visibleRanges} />
+          <DayScheduleBar day={day} ranges={ranges} />
           {onApply && (
             <>
               <fieldset className={styles.group}>
@@ -427,10 +354,9 @@ export function AvailabilityInput({
                             onChange={() =>
                               value === "custom"
                                 ? switchOperation("available")
-                                : change({
-                                    ...fieldsForMode(day, value, fields),
-                                    previous: [],
-                                  })
+                                : value === savedMode
+                                  ? reset()
+                                  : change(fieldsForMode(day, value, fields))
                             }
                           />
                           {label}
@@ -504,7 +430,7 @@ export function AvailabilityInput({
                   />
                 </div>
               )}
-              {mode === "full" && canExclude && (
+              {mode === "full" && savedMode === "full" && !drafts[date] && (
                 <button
                   className={styles.useHours}
                   type="button"
@@ -532,26 +458,25 @@ export function AvailabilityInput({
                     : "この時間帯は追加済みです。"}
                 </p>
               )}
-              {(!onPendingChange || mode === "custom" || drafts[date]) && (
+              {(mode === "custom" || drafts[date]) && (
                 <div className={styles.actions}>
-                  {(!onPendingChange || mode === "custom") && (
-                    <button
-                      type="button"
-                      className={styles.add}
-                      disabled={!range || duplicate}
-                      onClick={async () => {
-                        if (
-                          currentDayRanges &&
-                          (await onApply(currentDayRanges)) !== false
-                        )
-                          reset();
-                      }}
-                    >
-                      {onPendingChange
-                        ? "続けて時間帯を入力"
-                        : "この日の回答を保存"}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className={styles.add}
+                    disabled={!range || duplicate}
+                    onClick={async () => {
+                      if (nextRanges && (await onApply(nextRanges)) !== false)
+                        reset();
+                    }}
+                  >
+                    {!onPendingDaysChange
+                      ? "この日の回答を保存"
+                      : mode !== "custom" || fields.replaceDay
+                        ? "この日の回答を適用"
+                        : kind === "unavailable"
+                          ? "この時間帯を除く"
+                          : "この時間帯を追加"}
+                  </button>
                   {drafts[date] && (
                     <button
                       type="button"
@@ -567,12 +492,12 @@ export function AvailabilityInput({
           )}
         </div>
       )}
-      {showRangeDetails && visibleRanges.length > 0 && (
+      {showRangeDetails && ranges.length > 0 && (
         <details className={styles.rangeDetails}>
-          <summary>時間帯の明細（{visibleRanges.length}件）</summary>
+          <summary>時間帯の明細（{ranges.length}件）</summary>
           <AvailabilityList
             days={days}
-            ranges={visibleRanges}
+            ranges={ranges}
             disabled={disabled}
             onRemove={onApply ? removeRange : undefined}
           />

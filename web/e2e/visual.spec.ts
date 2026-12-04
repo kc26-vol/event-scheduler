@@ -1,4 +1,18 @@
+import type { Locator } from "@playwright/test";
 import { compareScreenshot, expect, test } from "./fixture";
+
+async function revealAvailabilityChart(chart: Locator) {
+  const visible = await chart.evaluate(async (element) => {
+    await document.fonts.ready;
+    element.scrollIntoView({ block: "center", behavior: "instant" });
+    const { left, width, top, bottom } = element.getBoundingClientRect();
+    // Playwright considers the chart in view even when the sticky save bar covers it.
+    return [top + 1, bottom - 1].every((y) =>
+      element.contains(document.elementFromPoint(left + width / 2, y)),
+    );
+  });
+  expect(visible, "chart must clear the sticky save bar").toBe(true);
+}
 
 test(
   "staff home shows the profile and daily shift TODOs",
@@ -36,12 +50,17 @@ test(
     await expect(days.getByRole("button")).toHaveCount(4);
     await days.getByRole("button", { name: /12月6日/ }).tap();
     await editor.getByRole("radio", { name: "この日は参加しない" }).check();
+    await editor.getByRole("button", { name: "この日の回答を適用" }).tap();
     await days.getByRole("button", { name: /12月7日/ }).tap();
     await editor.getByRole("radio", { name: "時間帯を指定" }).check();
     await editor.getByRole("combobox", { name: "開始の時" }).selectOption("09");
     await editor.getByRole("combobox", { name: "開始の分" }).selectOption("00");
     await editor.getByRole("combobox", { name: "終了の時" }).selectOption("10");
     await editor.getByRole("combobox", { name: "終了の分" }).selectOption("00");
+    await expect(
+      days.getByRole("button", { name: /12月7日.*未入力/ }),
+    ).toBeVisible();
+    await editor.getByRole("button", { name: "この時間帯を追加" }).tap();
     await expect(
       days.getByRole("button", { name: /12月6日.*参加なし/ }),
     ).toBeVisible();
@@ -53,14 +72,21 @@ test(
     });
     for (const label of ["08:00", "18:00", "09:00–10:00"])
       await expect(schedule.getByText(label, { exact: true })).toBeVisible();
+    await revealAvailabilityChart(days);
     await compareScreenshot(days, "availability-days.png");
+    await revealAvailabilityChart(schedule);
     await compareScreenshot(schedule, "availability-bars.png");
     // Missing or changed baselines have already failed the comparison above.
     if (test.info().errors.length === 0) {
       await editor.getByRole("radio", { name: "終日活動可能" }).check();
       await expect(
+        schedule.getByText("09:00–10:00", { exact: true }),
+      ).toBeVisible();
+      await editor.getByRole("button", { name: "この日の回答を適用" }).tap();
+      await expect(
         schedule.getByText("08:00–18:00", { exact: true }),
       ).toBeVisible();
+      await revealAvailabilityChart(schedule);
       await expect(schedule).not.toHaveScreenshot("availability-bars.png");
     }
   },

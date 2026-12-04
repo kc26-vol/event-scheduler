@@ -74,11 +74,11 @@ test(
     );
     await page.getByRole("button", { name: "この日の入力を取り消す" }).tap();
     await page.getByRole("radio", { name: "時間帯を指定" }).check();
+    const submit = page.getByRole("button", { name: "希望時間帯を登録" });
+    await expect(submit).toBeEnabled();
     await startHour.selectOption("11");
     await expect(startMinute).toHaveValue("");
-    await expect(
-      page.getByRole("button", { name: "希望時間帯を登録" }),
-    ).toBeDisabled();
+    await expect(submit).toBeDisabled();
     await days.getByRole("button", { name: /12月8日/ }).tap();
     await days.getByRole("button", { name: /12月7日/ }).tap();
     await expect(startHour).toHaveValue("11");
@@ -86,15 +86,18 @@ test(
     await startMinute.selectOption("20");
     await page.getByRole("combobox", { name: "終了の時" }).selectOption("12");
     await page.getByRole("combobox", { name: "終了の分" }).selectOption("00");
+    await expect(submit).toBeDisabled();
     await expect(
-      days.getByRole("button", { name: /12月7日.*11:20–12:00/ }),
+      days.getByRole("button", { name: /12月7日.*未入力/ }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "希望時間帯を登録" }),
-    ).toBeEnabled();
     await expectClockEditorToFit(
       page.getByRole("group", { name: "日ごとの活動希望" }),
     );
+    await page.getByRole("button", { name: "この時間帯を追加" }).tap();
+    await expect(
+      days.getByRole("button", { name: /12月7日.*11:20–12:00/ }),
+    ).toBeVisible();
+    await expect(submit).toBeEnabled();
   },
 );
 
@@ -119,6 +122,16 @@ test.describe("administrator viewing a volunteer on a small phone", () => {
       await expect(days.getByRole("button")).toHaveCount(4);
       const first = days.getByRole("button", { name: /12月7日/ });
       const last = days.getByRole("button", { name: /12月9日/ });
+      const beforeEdit = await first.getAttribute("aria-label");
+      let saves = 0;
+      await page.route("**/api/staffs/1", (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        saves++;
+        return route.fulfill({
+          status: 503,
+          json: { detail: "保存のテストエラー" },
+        });
+      });
       await first.tap();
       await editor.getByRole("radio", { name: "時間帯を指定" }).check();
       const hour = editor.getByRole("combobox", { name: "開始の時" });
@@ -131,6 +144,20 @@ test.describe("administrator viewing a volunteer on a small phone", () => {
       await first.tap();
       await expect(hour).toHaveValue("09");
       await expect(minute).toHaveValue("20");
+      await editor
+        .getByRole("combobox", { name: "終了の時" })
+        .selectOption("11");
+      await editor
+        .getByRole("combobox", { name: "終了の分" })
+        .selectOption("00");
+      await expect(first).toHaveAttribute("aria-label", beforeEdit!);
+      expect(saves).toBe(0);
+      await editor.getByRole("button", { name: "この日の回答を保存" }).tap();
+      await expect(dialog.getByText("保存のテストエラー")).toBeVisible();
+      expect(saves).toBe(1);
+      await expect(hour).toHaveValue("09");
+      await expect(minute).toHaveValue("20");
+      await expect(first).toHaveAttribute("aria-label", beforeEdit!);
     },
   );
 });

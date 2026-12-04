@@ -17,7 +17,6 @@ import type {
 import type { AvailabilityRange, Session } from "@/lib/types";
 import {
   AvailabilityInput,
-  type PendingTimes,
   availabilityKey,
   eventDayLabel,
 } from "./Availability";
@@ -233,17 +232,17 @@ function EntryForm({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [timeEdit, setTimeEdit] = useState<{
     base: Draft;
-    pending: PendingTimes;
+    days: string[];
   } | null>(null);
-  const pendingTime = timeEdit?.pending;
+  const pendingDays = timeEdit?.days;
   // Even a partially selected clock owns the snapshot the volunteer started editing.
   const rememberTime = useCallback(
-    (pending: PendingTimes | null) => {
+    (days: string[] | null) => {
       setTimeEdit((previous) => {
-        if (!pending) return null;
-        if (previous?.pending === pending) return previous;
+        if (!days) return null;
+        if (previous?.days === days) return previous;
         return {
-          pending,
+          days,
           base: previous?.base ?? {
             version: saved.version,
             ranges: saved.availabilities,
@@ -255,16 +254,16 @@ function EntryForm({
     [saved.version, saved.availabilities],
   );
   const [timeEditorKey, setTimeEditorKey] = useState(0);
-  const incompleteTime = !!pendingTime?.incompleteDays.length;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const editing = draft ?? timeEdit?.base;
-  const stale = !!editing && editing.version !== saved.version;
+  const stale =
+    (!!editing && editing.version !== saved.version) ||
+    !!pendingDays?.some((date) => !eventDates.some((day) => day.date === date));
   const current = editing ?? baseline;
   const { ranges } = current;
   const choices = saved.accepting ? current.choices : baseline.choices;
-  const submissionRanges = pendingTime?.ranges ?? ranges;
   const disabled = !online || busy || stale;
   const nextHref = next ? preferenceHref(next) : "/";
   const nextLabel = !next
@@ -282,14 +281,14 @@ function EntryForm({
       : "この日は希望なしで";
 
   useEffect(() => {
-    if (!draft && !pendingTime) return;
+    if (!draft && !pendingDays) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [draft, pendingTime]);
+  }, [draft, pendingDays]);
 
   function update(fields: Partial<Pick<Draft, "ranges" | "choices">>) {
     const updated = { ...current, ...fields };
@@ -313,8 +312,8 @@ function EntryForm({
     if (
       !saved.accepting ||
       disabled ||
-      incompleteTime ||
-      (done && !draft && !pendingTime)
+      pendingDays ||
+      (done && !draft)
     )
       return;
     setBusy(true);
@@ -325,7 +324,7 @@ function EntryForm({
         version: current.version,
         complete: step,
         ...(availability
-          ? { availabilities: submissionRanges }
+          ? { availabilities: ranges }
           : { preferences: choices }),
       });
       setDraft(null);
@@ -389,7 +388,7 @@ function EntryForm({
           {(saved.accepting || editing) && (
             <div hidden={!saved.accepting}>
               <p className={styles.hint}>
-                日付を選んで活動希望を入力し、最後に全日程をまとめて登録してください（日本時間）。空欄の日は「指定なし」で登録されます。
+                日付を選び、その日の回答を適用してください。最後に「希望時間帯を{action}」で全日程をまとめて{action}します。空欄の日は「指定なし」になります（日本時間）。
               </p>
               <AvailabilityInput
                 key={timeEditorKey}
@@ -398,7 +397,7 @@ function EntryForm({
                 showRangeDetails
                 ranges={ranges}
                 disabled={disabled || !saved.accepting}
-                onPendingChange={rememberTime}
+                onPendingDaysChange={rememberTime}
                 onApply={(ranges) => update({ ranges })}
               />
             </div>
@@ -457,7 +456,9 @@ function EntryForm({
       {saved.accepting && (
         <div className={availability ? styles.scheduleFooter : styles.footer}>
           {availability ? (
-            (draft || pendingTime) && <span role="status">未保存</span>
+            (draft || pendingDays) && (
+              <span role="status">{pendingDays ? "未適用の入力あり" : "未保存"}</span>
+            )
           ) : (
             <span>
               選択したシフト　<strong>{choices.length} 件</strong>
@@ -465,7 +466,7 @@ function EntryForm({
             </span>
           )}
           <div className={styles.actions}>
-            {done && !draft && !pendingTime ? (
+            {done && !draft && !pendingDays ? (
               <a className={styles.primary} href={nextHref}>
                 {nextLabel}
                 <span aria-hidden="true"> →</span>
@@ -475,7 +476,7 @@ function EntryForm({
                 type="button"
                 className={styles.primary}
                 onClick={submit}
-                disabled={disabled || incompleteTime}
+                disabled={disabled || !!pendingDays}
               >
                 {busy ? "保存中…" : subject + action}
               </button>
@@ -488,10 +489,10 @@ function EntryForm({
           {eventDayLabel(next)}のシフト希望を見る →
         </a>
       )}
-      {incompleteTime && saved.accepting && (
+      {pendingDays && !stale && saved.accepting && (
         <p className={styles.hint}>
-          {pendingTime?.incompleteDays.map(eventDayLabel).join("・")}
-          の開始と終了を確認してください。
+          {pendingDays.map(eventDayLabel).join("・")}
+          に未適用の入力があります。該当日を開いて適用するか、入力を取り消してください。
         </p>
       )}
       {stale && saved.accepting && (
@@ -512,7 +513,7 @@ function EntryForm({
           </button>
         </>
       )}
-      {!saved.accepting && (draft || pendingTime) && (
+      {!saved.accepting && (draft || pendingDays) && (
         <p role="alert">受付停止前に保存しなかった変更は提出されていません。</p>
       )}
       {error && <p role="alert">{error}</p>}
