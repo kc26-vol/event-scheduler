@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError } from "./client";
 import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
 import styles from "./AccountDirectory.module.css";
@@ -21,8 +21,12 @@ export default function AddAdministrator({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
   const pending = useRef(false);
   const online = useWorkspaceConnection();
+  // Native inputs are visible in the server HTML before React can receive their changes.
+  useEffect(() => setReady(true), []);
+  const locked = !ready || busy;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,7 +92,7 @@ export default function AddAdministrator({
           </>
         ) : (
           <form onSubmit={submit}>
-            <fieldset className={styles.source} disabled={busy}>
+            <fieldset className={styles.source} disabled={locked}>
               <legend>追加方法</legend>
               {([true, false] as const).map((useExisting) => (
                 <label key={String(useExisting)}>
@@ -112,7 +116,7 @@ export default function AddAdministrator({
                   <select
                     value={account}
                     required
-                    disabled={busy}
+                    disabled={locked}
                     onChange={(e) => {
                       setAccount(e.target.value);
                       setError("");
@@ -139,13 +143,13 @@ export default function AddAdministrator({
                     required
                     autoCapitalize="none"
                     autoComplete="off"
-                    disabled={busy}
+                    disabled={locked}
                   />
                 </label>
                 {unlinked.length > 0 && (
                   <label>
                     配置表のスタッフ（任意）
-                    <select name="staff_id" disabled={busy}>
+                    <select name="staff_id" disabled={locked}>
                       <option value="">紐づけない</option>
                       {unlinked.map((p) => (
                         <option key={p.id} value={p.id}>
@@ -164,7 +168,7 @@ export default function AddAdministrator({
             <div className="actions">
               <button
                 type="submit"
-                disabled={busy || !online || (existing && !account)}
+                disabled={locked || !online || (existing && !account)}
               >
                 {busy
                   ? "保存中…"
