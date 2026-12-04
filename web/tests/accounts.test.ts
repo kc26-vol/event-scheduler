@@ -379,8 +379,12 @@ test("only admins can manage the email directory or access administration routes
       "INSERT INTO assignments(staff_id,session_id) VALUES(802,803)",
     ),
     env.DB.prepare("INSERT INTO event_days(date) VALUES('2031-04-22')"),
-    env.DB.prepare("INSERT INTO staff_availability_days(id,staff_id,event_date,answer) VALUES(615,802,'2031-04-22','windows')"),
-    env.DB.prepare("INSERT INTO staff_availability_windows(day_id,start_ms,end_ms) VALUES(615,62460000,64920000)"),
+    env.DB.prepare(
+      "INSERT INTO staff_availability_days(id,staff_id,event_date,answer) VALUES(615,802,'2031-04-22','windows')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO staff_availability_windows(day_id,start_ms,end_ms) VALUES(615,62460000,64920000)",
+    ),
     env.DB.prepare(
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(802,803,98765)",
     ),
@@ -411,6 +415,103 @@ test("only admins can manage the email directory or access administration routes
     200,
   );
   assert.equal((await staff("/api/workspace")).status, 401);
+});
+
+test("granting admin preserves an existing staff identity and rejects stale or unauthorized grants", async (t) => {
+  const env = await scheduler(t);
+  const owner = "owner@example.test";
+  const primary = "member@example.test";
+  const alias = "member-alias@example.test";
+  await seedLocalAdmin(env.DB, owner);
+  await env.DB.prepare("UPDATE login_accounts SET registered=1 WHERE email=?")
+    .bind(owner)
+    .run();
+  const admin = await loginFixture(env.DB, owner);
+  await env.DB.prepare(
+    "INSERT INTO staffs(id,name) VALUES(817,'Fixture Crew')",
+  ).run();
+  const invite = (cookie: string, body: unknown) =>
+    request(env, "/api/accounts", "POST", body, cookie);
+  const member = await invite(admin, {
+    email: primary,
+    additionalEmails: [alias],
+    role: "staff",
+    staff_id: 817,
+  });
+  assert.equal(member.status, 201);
+  const { id } = (await member.json()) as { id: number };
+  await env.DB.prepare(
+    "INSERT INTO login_identities(provider,subject,account_id) VALUES('github','fixture-admin-grant',?)",
+  )
+    .bind(id)
+    .run();
+  const staff = await loginFixture(env.DB, primary);
+  const patch = (cookie: string, body: unknown) =>
+    request(env, "/api/accounts/" + id, "PATCH", body, cookie);
+  const grant = (cookie: string) =>
+    patch(cookie, { role: "admin", requireActiveStaff: true });
+
+  assert.equal((await grant(staff)).status, 403);
+  assert.equal(
+    (await invite(staff, { email: "new@example.test", role: "admin" })).status,
+    403,
+  );
+  assert.equal(
+    (await invite(admin, { email: alias.toUpperCase(), role: "admin" })).status,
+    409,
+  );
+  assert.equal((await patch(admin, { active: false })).status, 200);
+  assert.equal((await grant(admin)).status, 409);
+  assert.equal((await patch(admin, { active: true })).status, 200);
+  const attempts = await Promise.all([grant(admin), grant(admin)]);
+  assert.deepEqual(
+    attempts.map((response) => response.status).sort(),
+    [200, 409],
+  );
+  const rows = await env.DB.prepare(
+    `SELECT a.id,a.role,a.staff_id,e.email FROM login_accounts a
+     JOIN login_account_emails e ON e.account_id=a.id WHERE a.id=? ORDER BY e.email`,
+  )
+    .bind(id)
+    .all();
+  assert.deepEqual(
+    rows.results,
+    [alias, primary].map((email) => ({
+      id,
+      role: "admin",
+      staff_id: 817,
+      email,
+    })),
+  );
+  assert.equal(
+    await env.DB.prepare(
+      "SELECT account_id FROM login_identities WHERE provider='github' AND subject='fixture-admin-grant'",
+    ).first("account_id"),
+    id,
+  );
+  const newAdmin = await invite(admin, {
+    email: "new@example.test",
+    role: "admin",
+  });
+  assert.equal(newAdmin.status, 201);
+  const ownerId = await env.DB.prepare(
+    "SELECT id FROM login_accounts WHERE email=?",
+  )
+    .bind(owner)
+    .first<number>("id");
+  // Neither additional administrator has registered yet.
+  assert.equal(
+    (
+      await request(
+        env,
+        "/api/accounts/" + ownerId,
+        "PATCH",
+        { role: "staff" },
+        admin,
+      )
+    ).status,
+    409,
+  );
 });
 
 test("development role switching is disabled by default and requires a signed-in administrator", async (t) => {

@@ -1244,8 +1244,8 @@ async function verifyShiftPreferences(
   await verifyMobileReception(adminPage, staffPage, sessionId);
   await staffPage.setViewportSize(desktop);
   await adminPage.goto(url + "/staffs");
-  const crew = adminPage.getByRole("article").filter({ hasText: "Crew" });
-  await crew.getByRole("button", { name: "希望・活動時間・配置制限" }).click();
+  const crew = adminPage.getByRole("row").filter({ hasText: "Crew" });
+  await crew.getByRole("button", { name: /の希望・活動時間・配置制限$/ }).click();
   const editor = adminPage.getByRole("dialog");
   await editor.getByRole("heading", { name: "配置しないセッション" }).waitFor();
   await editor.getByRole("checkbox", { name: /Opening/ }).check();

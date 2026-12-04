@@ -24,3 +24,31 @@
 .addressList button {
   flex: none;
 }
+.source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.source legend {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.source label {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--text);
+  cursor: pointer;
+}
+.source input {
+  width: 1.05rem;
+  height: 1.05rem;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--primary);
+}
