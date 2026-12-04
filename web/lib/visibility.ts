@@ -13,6 +13,7 @@ export function participantRead(path: string[]) {
     /^(rooms|sessions|staffs|venue-maps|categories|session-groups|assignments)(?:\/\d+)?$/.test(
       route,
     ) ||
+    /^event-days(?:\/\d{4}-\d{2}-\d{2})?$/.test(route) ||
     /^assignments\/(schedule|staff-schedule)$/.test(route) ||
     /^sessions\/\d+\/lt-talks$/.test(route)
   );
@@ -24,13 +25,22 @@ export function participantRows(
   staffId: number | null,
   includeProfileText = true,
 ): Rows {
+  const days = rows.staff_availability_days.filter(
+    (day) => day.staff_id === staffId,
+  );
+  const dayIds = new Set(days.map((day) => day.id));
   return {
     ...rows,
     app_settings: includeProfileText
       ? rows.app_settings.filter((r) => r.key === "slack_team_id")
       : [],
     staff_blocked_sessions: [],
-    staff_preference_completions: [],
+    staff_availability_submissions: [],
+    staff_shift_day_submissions: [],
+    staff_availability_days: days,
+    staff_availability_windows: rows.staff_availability_windows.filter(
+      (window) => dayIds.has(window.day_id),
+    ),
     sessions: rows.sessions.map(({ notes, ...session }) => session),
     staffs: rows.staffs.map((staff) =>
       staff.id === staffId

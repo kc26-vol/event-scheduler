@@ -56,13 +56,19 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       writes.push(path);
       if (path === "/d1/database") {
         db = true;
-        return response({ uuid, name });
+        assert.deepEqual(JSON.parse(String(options.body)), {
+          name: name + "-v2",
+        });
+        return response({ uuid, name: name + "-v2" });
       }
       assert.equal(path, "/r2/buckets");
       r2 = true;
       return response({});
     }
-    if (path === "/d1/database") return response(db ? [{ uuid, name }] : []);
+    if (path === "/d1/database") {
+      assert.equal(new URL(url).searchParams.get("name"), name + "-v2");
+      return response(db ? [{ uuid, name: name + "-v2" }] : []);
+    }
     assert.equal(path, "/r2/buckets/" + name + "-storage");
     return r2
       ? response({ name: name + "-storage" })
@@ -92,6 +98,7 @@ test("provision missing environment resources, then reuse their IDs on retry", a
     assert.equal(result.config.account_id, account);
     assert.equal(result.config.observability.redact_query_string, true);
     assert.equal(result.config.d1_databases[0].database_id, uuid);
+    assert.equal(result.config.d1_databases[0].database_name, name + "-v2");
     assert.equal(result.config.r2_buckets[0].bucket_name, name + "-storage");
     assert.equal(
       result.url,
@@ -131,7 +138,7 @@ test("production supports email-only sign-in and omits the development role swit
     const result = url.includes("/workers/subdomain")
       ? { subdomain: "example" }
       : url.includes("/d1/database")
-        ? [{ name, uuid: "00000000-0000-4000-8000-000000000021" }]
+        ? [{ name: name + "-v2", uuid: "00000000-0000-4000-8000-000000000021" }]
         : { name: name + "-storage" };
     return Response.json({ success: true, result });
   };

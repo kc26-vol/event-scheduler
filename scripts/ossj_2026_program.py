@@ -17,7 +17,9 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageOps
 
-SCHED = "https://ossjapan2026.sched.com"
+SCHED_HOST = "ossjapan2026.sched.com"
+SCHED = "https://" + SCHED_HOST
+SCHED_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 JST = ZoneInfo("Asia/Tokyo")
 
 
@@ -27,6 +29,7 @@ class Credits(HTMLParser):
     def __init__(self):
         super().__init__()
         self.events = {}
+        self.shortcodes = {}
         self.current = None
         self.person_card = False
         self.name_heading = False
@@ -38,7 +41,13 @@ class Credits(HTMLParser):
         classes = attrs.get("class", "").split()
         href = attrs.get("href", "")
         if tag == "a" and "name" in classes and href.startswith("event/"):
-            uid = attrs["id"]
+            uid = attrs.get("id", "")
+            code = href.split("/")[1]
+            if not SCHED_ID.fullmatch(uid) or not SCHED_ID.fullmatch(code):
+                raise ValueError("Invalid event identifier in agenda")
+            if code in self.shortcodes:
+                raise ValueError("Duplicate public event code in agenda")
+            self.shortcodes[code] = uid
             if uid in self.events:
                 raise ValueError(f"Duplicate event in agenda: {uid}")
             self.current = []
@@ -113,7 +122,7 @@ def program(calendar, listing):
     if not any(credits.events.values()):
         raise ValueError("No speaker credits found. Check the format of the published agenda.")
 
-    rooms, days, tracks, sessions = {}, {}, {}, []
+    rooms, days, tracks, sessions = {}, set(), {}, []
     chronological = sorted(events.items(), key=lambda pair: (pair[1]["DTSTART"], pair[0]))
     for uid, event in chronological:
         start, end = local_time(event["DTSTART"]), local_time(event["DTEND"])
@@ -131,8 +140,7 @@ def program(calendar, listing):
                 "capacity": 0,
                 "floor": int(floor[1]) if floor else 0,
             }
-        if day not in days:
-            days[day] = {"id": len(days) + 1, "label": day, "date": day, "order": len(days)}
+        days.add(day)
         track = event["CATEGORIES"]
         if track not in tracks:
             track_id = len(tracks) + 1
@@ -143,7 +151,8 @@ def program(calendar, listing):
                 "title": event["SUMMARY"],
                 "start_time": start,
                 "end_time": end,
-                "group_id": days[day]["id"],
+                "group_id": None,
+                "kind": "program",
                 "room_id": rooms[room]["id"],
                 "category": tracks[track]["key"],
                 "speaker": ", ".join(
@@ -152,14 +161,35 @@ def program(calendar, listing):
                 ),
                 "speakers": credits.events[uid],
                 "required_staff": 0,
-                "description": f"{SCHED}/event/{uid}",
             }
         )
+    session_ids = {uid: index for index, (uid, _) in enumerate(chronological, 1)}
+    external_ids = [
+        {"session_id": session_id, "provider": SCHED_HOST, "external_id": uid, "is_canonical": 1}
+        for uid, session_id in session_ids.items()
+    ]
+    for code, uid in credits.shortcodes.items():
+        if code != uid:
+            if code in session_ids:
+                raise ValueError("Public code collides with another event UID")
+            external_ids.append({
+                "session_id": session_ids[uid], "provider": SCHED_HOST, "external_id": code, "is_canonical": 0,
+            })
     return {
-        "version": 4,
+        "version": 6,
+        "session_external_ids": external_ids,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "rooms": list(rooms.values()),
-        "session_groups": list(days.values()),
+        "session_groups": [],
+        "event_days": [
+            {"date": day, "activity_label": "", "activity_start": "", "activity_end": "",
+             "activity_notes": "", "meeting_place": "", "activity_milestones": "[]"}
+            for day in sorted(days)
+        ],
+        "staff_availability_days": [],
+        "staff_availability_windows": [],
+        "staff_availability_submissions": [],
+        "staff_shift_day_submissions": [],
         "categories": list(tracks.values()),
         "sessions": sessions,
         "staffs": [],

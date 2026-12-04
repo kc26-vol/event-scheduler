@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { activityDays } from "../lib/activity-days";
+import { eventDayRecord } from "../lib/event-days";
 
 test("setup and all three OSS Japan conference days are available before the full schedule is imported", () => {
   const sessions = [
     { start_time: "2026-12-07T10:15", end_time: "2026-12-07T11:00" },
     { start_time: "2026-12-07T09:30", end_time: "2026-12-07T10:00" },
   ];
-  const days = activityDays(sessions, [{ date: "2026-12-06" }]);
+  const days = activityDays(
+    sessions,
+    ["前日", "1日目", "2日目", "3日目"].map((activity_label, i) =>
+      eventDayRecord({ date: "2026-12-0" + (6 + i), activity_label }),
+    ),
+  );
   assert.deepEqual(
     days.map((d) => [d.date, d.label]),
     [
@@ -23,9 +29,8 @@ test("setup and all three OSS Japan conference days are available before the ful
 });
 
 test("volunteer meeting and dismissal times take priority over session times and work on setup day", () => {
-  const groups = [
+  const eventDays = [
     { date: "2026-12-06", activity_start: "11:00", activity_end: "18:00" },
-    { date: "2026-12-07" },
     {
       date: "2026-12-07",
       activity_label: "OSSJ 1日目",
@@ -37,7 +42,7 @@ test("volunteer meeting and dismissal times take priority over session times and
   ];
   const days = activityDays(
     [{ start_time: "2026-12-07T09:00", end_time: "2026-12-07T18:10" }],
-    groups,
+    eventDays.map(eventDayRecord),
   );
   assert.deepEqual(days[0].hours, { start: "11:00", end: "18:00" });
   assert.deepEqual(days[1], {
@@ -51,10 +56,10 @@ test("volunteer meeting and dismissal times take priority over session times and
   });
 });
 
-test("another event uses its schedule and group dates", () => {
+test("event days are ordered by date and may have no sessions", () => {
   const days = activityDays(
     [{ start_time: "2030-08-01T09:00", end_time: "2030-08-01T17:00" }],
-    [{ date: "2030-08-02" }],
+    ["2030-08-02", "2030-08-01"].map((date) => eventDayRecord({ date })),
   );
   assert.deepEqual(
     days.map((d) => [d.date, d.label]),
@@ -96,8 +101,9 @@ test("the daily bar combines the day's milestones and volunteer operations in ch
       },
     ],
     [
+      eventDayRecord({ date: "2026-12-06" }),
       {
-        date,
+        ...eventDayRecord({ date }),
         activity_milestones: JSON.stringify([
           { label: " 受付開始 ", start: "09:30" },
           { label: "移動", start: "07:20" },
@@ -106,8 +112,6 @@ test("the daily bar combines the day's milestones and volunteer operations in ch
           null,
         ]),
       },
-      { date, activity_milestones: "[" },
-      { date, activity_milestones: "{}" },
     ],
   );
   assert.deepEqual(days[1].scheduleItems, [

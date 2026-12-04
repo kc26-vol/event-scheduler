@@ -3,13 +3,19 @@ import test from "node:test";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { backup, restore } from "../lib/backup";
 import { snapshot, type Schedule } from "../lib/db";
-import { eventDateTime, eventDaySql } from "../lib/event-time";
+import { eventDateTime } from "../lib/event-time";
 import { preferenceDays } from "../lib/preference-days";
 import type { ShiftPreferences } from "../lib/shift-preferences";
 import { loginFixture, request, scheduler } from "./scheduler-fixture";
 
 test("event wall time and the D1 preference day agree across UTC midnight and preserve precision", async (t) => {
   const env = await scheduler(t);
+  await env.DB.prepare(
+    "INSERT INTO rooms(id,name,capacity) VALUES(1,'Test',30)",
+  ).run();
+  const insert = env.DB
+    .prepare(`INSERT INTO sessions(title,speaker,start_time,end_time,room_id)
+    VALUES('Test','',?,'2026-12-09T00:00',1) RETURNING event_date AS day`);
   for (const [value, expected] of [
     ["2026-12-07T09:00+09:00", "2026-12-07T09:00+09:00"],
     ["2026-12-07T00:00Z", "2026-12-07T09:00+09:00"],
@@ -21,19 +27,22 @@ test("event wall time and the D1 preference day agree across UTC midnight and pr
     ["2026-12-07T01:10:30+13:00", "2026-12-06T21:10:30+09:00"],
     ["2026-12-06 24:00:00", "2026-12-07T00:00:00"],
     ["2026-12-06t15:10:00z", "2026-12-07T00:10:00+09:00"],
-    ["09:00", "09:00"],
   ]) {
     assert.equal(eventDateTime(value), expected);
-    const day = await env.DB.prepare(
-      `SELECT ${eventDaySql("start_time")} AS day FROM (SELECT ? AS start_time)`,
-    )
-      .bind(value)
-      .first<string>("day");
+    const day = await insert.bind(value).first<string>("day");
     assert.equal(day, expected.slice(0, 10));
   }
+  for (const value of ["09:00", "2026-02-30T13:00", "2026-12-03"]) {
+    await assert.rejects(insert.bind(value).first("day"));
+  }
+  assert.deepEqual(
+    (await env.DB.prepare("SELECT date FROM event_days ORDER BY date").all())
+      .results,
+    [{ date: "2026-12-06" }, { date: "2026-12-07" }],
+  );
 });
 
-test("a legacy ZIP, the private workspace, manual assignments and both preference modes share Japan days", async (t) => {
+test("a canonical ZIP, the private workspace, manual assignments and both preference modes share Japan days", async (t) => {
   const env = await scheduler(t);
   const midnight = "2026-12-06T15:10:14.254Z";
   const next = "2026-12-07T00:30:14.254+09:00";
@@ -80,21 +89,30 @@ test("a legacy ZIP, the private workspace, manual assignments and both preferenc
     speaker: "",
     room_id: 1,
     category: "overall",
+    kind: "program",
     required_staff: 1,
   }));
   const archive = zipSync({
     "data.json": strToU8(
       JSON.stringify({
-        version: 4,
+        version: 6,
+        event_days: [],
+        session_external_ids: [],
+        staff_availability_days: [],
+        staff_availability_windows: [],
+        staff_shift_day_submissions: [],
+        staff_availability_submissions: [],
         rooms: [{ id: 1, name: "Synthetic venue", capacity: 5 }],
-        staffs: [{ id: 1, name: "Synthetic volunteer" }],
+        staffs: [
+          { id: 1, name: "Synthetic volunteer", restore_key: "a".repeat(32) },
+        ],
         sessions: rawSessions,
       }),
     ),
   });
   await restore(
     env,
-    new File([new Uint8Array(archive).buffer], "legacy.zip"),
+    new File([new Uint8Array(archive).buffer], "event.zip"),
     (await snapshot(env.DB)).version,
   );
   await env.DB.prepare(

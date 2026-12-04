@@ -3,6 +3,7 @@ import { useState, useEffect, type FormEvent } from "react";
 import { api, shortTime, type Task } from "./client";
 import type { Schedule } from "@/lib/db";
 import type { plan } from "@/lib/assign";
+import { EventDaySettings } from "./EventDaySettings";
 import { PreferenceWindowSettings } from "./ShiftPreferences";
 
 type Props = { path: string; data: Schedule; task: Task; admin: boolean };
@@ -223,6 +224,9 @@ export default function Operations(props: Props) {
       {path === "/settings" && (
         <>
           {props.admin && <PreferenceWindowSettings />}
+          {props.admin && (
+            <EventDaySettings days={data.eventDays} task={task} />
+          )}
           <h2>イベント設定</h2>
           <form
             key={JSON.stringify(config)}

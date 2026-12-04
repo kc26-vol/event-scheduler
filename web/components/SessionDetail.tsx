@@ -3,9 +3,10 @@
 import { VenueLabel } from "./VenueLabel";
 
 import { useState } from "react";
+import { sessionSourceUrl } from "@/lib/session-source";
 import { activityTimestamp } from "@/lib/activity-timeline";
 import type { Schedule } from "@/lib/db";
-import type { LTTalk, Session } from "@/lib/types";
+import type { LTTalk, Session, SessionExternalId } from "@/lib/types";
 import { Handoff } from "./Schedule";
 import { staffFor } from "./client";
 import styles from "./SessionDetail.module.css";
@@ -33,14 +34,25 @@ function webLink(text: string) {
   }
 }
 
-function sessionOverview(description: string) {
-  // Imported agendas can store a source URL alone or after the overview text.
+function sessionOverview(description: string, ids?: SessionExternalId[]) {
   const body = description.trim();
   const lastLine = body.split(/\r?\n/).at(-1)?.trim() ?? "";
-  const source = webLink(lastLine);
+  const source = sessionSourceUrl(ids);
+  if (source && ids) {
+    const officialLinks = new Set(
+      ids.map((id) => `https://${id.provider}/event/${id.external_id}`),
+    );
+    const text = body
+      .split(/\r?\n/)
+      .filter((line) => !officialLinks.has(line.trim().replace(/\/$/, "")))
+      .join("\n")
+      .trim();
+    return { source, text };
+  }
+  const related = webLink(lastLine);
   return {
-    source,
-    text: source ? body.slice(0, body.lastIndexOf(lastLine)).trim() : body,
+    source: related,
+    text: related ? body.slice(0, body.lastIndexOf(lastLine)).trim() : body,
   };
 }
 
@@ -125,7 +137,10 @@ export function SessionDetail({
   variant: "page" | "dialog";
   returnToPreferences?: () => void;
 }) {
-  const { source, text } = sessionOverview(session.description || "");
+  const { source, text } = sessionOverview(
+    session.description || "",
+    session.external_ids,
+  );
   const category = data.categories.find(
     (c) => c.key === session.category,
   )?.label;

@@ -27,7 +27,6 @@ const forms: Record<string, Field[]> = {
   ],
   "session-groups": [
     ["label", "グループ名"],
-    ["date", "日付", "date"],
     ["order", "表示順", "number"],
     ["color", "色", "color"],
   ],
@@ -582,7 +581,7 @@ function StaffDetails({
   busy: boolean;
 }) {
   const st = data.staffs.find((s) => s.id === id)!;
-  const days = activityDays(data.sessions, data.groups);
+  const days = activityDays(data.sessions, data.eventDays);
   const endpoint = "/api/staffs/" + id + "/";
   return (
     <>

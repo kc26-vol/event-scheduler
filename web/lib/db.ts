@@ -1,14 +1,17 @@
 import type {
   Assignment,
   Category,
+  EventDay,
   Room,
   Session,
+  SessionExternalId,
   SessionGroup,
   Staff,
   VenueMap,
   LTTalk,
 } from "./types";
 import { eventDateTime } from "./event-time";
+import { availabilityRows } from "./staff-availability";
 import { sharedMemberLinks } from "./member-social";
 
 export type SchedulerMail = { from: string; subject: string; text: string } & (
@@ -52,23 +55,27 @@ export function check(
 }
 export const tables = [
   "rooms",
+  "event_days",
   "session_groups",
   "categories",
   "staffs",
+  "staff_availability_days",
+  "staff_availability_windows",
   "venue_maps",
   "sessions",
+  "session_external_ids",
   "lt_talks",
   "staff_skills_v2",
   "staff_preferred_sessions",
   "staff_blocked_sessions",
-  "staff_availabilities",
-  "staff_preference_completions",
+  "staff_availability_submissions",
+  "staff_shift_day_submissions",
   "assignments",
   "app_settings",
 ] as const;
 export type Table = (typeof tables)[number];
 export type Row = Record<string, string | number | null>;
-export type Rows = Record<Table, Row[]>;
+export type Rows = Record<Table | "staff_availabilities", Row[]>;
 export async function snapshot(db: D1Database) {
   const reads = tables.map((table) =>
     db.prepare("SELECT * FROM " + table + " ORDER BY rowid"),
@@ -78,14 +85,21 @@ export async function snapshot(db: D1Database) {
     db.prepare("SELECT name,seq FROM sqlite_sequence"),
     ...reads,
   ]);
+  const physical = Object.fromEntries(
+    tables.map((t, i) => [t, results[i].results]),
+  ) as Record<Table, Row[]>;
   return {
     sequences: Object.fromEntries(
       sequences.results.map((r) => [r.name, Number(r.seq)]),
     ),
     version: Number(rev.results[0].version),
-    rows: Object.fromEntries(
-      tables.map((t, i) => [t, results[i].results]),
-    ) as Rows,
+    rows: {
+      ...physical,
+      staff_availabilities: availabilityRows(
+        physical.staff_availability_days,
+        physical.staff_availability_windows,
+      ),
+    } as Rows,
   };
 }
 export function settings(rows: Row[]): Record<string, string> {
@@ -112,11 +126,25 @@ export function view(rows: Rows, times: "event" | "stored" = "event") {
     times === "stored" ? s.start_time : s.start_time.replace(/\+09:00$/, "");
   const rooms = rows.rooms as unknown as Room[];
   const roomMap = new Map(rooms.map((r) => [r.id, r]));
+  const eventDays = rows.event_days as unknown as EventDay[];
+  const groups = rows.session_groups as unknown as SessionGroup[];
+  const externalIds = new Map<number, SessionExternalId[]>();
+  for (const row of rows.session_external_ids) {
+    const sessionId = Number(row.session_id);
+    const keys = externalIds.get(sessionId) ?? [];
+    keys.push({
+      provider: String(row.provider),
+      external_id: String(row.external_id),
+      is_canonical: Number(row.is_canonical),
+    });
+    externalIds.set(sessionId, keys);
+  }
   const sessions: Session[] = rows.sessions
     .map(
       ({ speakers_json, ...r }) =>
         ({
           ...r,
+          external_ids: externalIds.get(Number(r.id)) ?? [],
           start_time: sessionTime(String(r.start_time)),
           end_time: sessionTime(String(r.end_time)),
           room: roomMap.get(Number(r.room_id)) ?? null,
@@ -167,7 +195,7 @@ export function view(rows: Rows, times: "event" | "stored" = "event") {
               },
             };
           }),
-        availabilities: rows.staff_availabilities
+        availabilities: (rows.staff_availabilities ?? [])
           .filter((v) => v.staff_id === r.id)
           .map((v) => ({ ...v, kind: v.kind ?? "available" })),
       }) as unknown as Staff,
@@ -180,7 +208,8 @@ export function view(rows: Rows, times: "event" | "stored" = "event") {
       Assignment,
       "id" | "session_id" | "staff_id" | "role"
     >[],
-    groups: rows.session_groups as unknown as SessionGroup[],
+    groups,
+    eventDays,
     categories: rows.categories as unknown as Category[],
     maps: rows.venue_maps as unknown as VenueMap[],
   };

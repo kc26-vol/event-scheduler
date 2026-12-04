@@ -33,8 +33,24 @@ test("speaker import matches official credits and keeps local portraits through 
   const zip = zipSync({
     "data.json": strToU8(
       JSON.stringify({
-        sessions: ["a", "b"].map((id) => ({
-          description: base + "event/" + id,
+        version: 6,
+        session_external_ids: ["a", "b"].flatMap((id, i) => [
+          {
+            session_id: i + 1,
+            provider: "ossjapan2026.sched.com",
+            external_id: id,
+            is_canonical: 1,
+          },
+          {
+            session_id: i + 1,
+            provider: "ossjapan2026.sched.com",
+            external_id: "public-" + id,
+            is_canonical: 0,
+          },
+        ]),
+        sessions: [1, 2].map((id) => ({
+          id,
+          description: "Operator-maintained overview",
           speakers: credits,
         })),
       }),
@@ -45,10 +61,13 @@ test("speaker import matches official credits and keeps local portraits through 
     env.DB.prepare("INSERT INTO rooms(id,name,capacity) VALUES (1,'Hall',2)"),
     env.DB.prepare(
       "INSERT INTO sessions(title,description,speaker,start_time,end_time,room_id,notes) VALUES('First',?,'Alex, Casey (moderator)','2026-12-07T10:00','2026-12-07T11:00',1,'keep')",
-    ).bind(base + "event/a"),
+    ).bind("Edited overview, without a program URL"),
     env.DB.prepare(
       "INSERT INTO sessions(title,description,speaker,start_time,end_time,room_id) VALUES('Edited',?,'Replacement','2026-12-07T11:00','2026-12-07T12:00',1)",
-    ).bind(base + "event/b"),
+    ).bind("Independent organizer notes"),
+    env.DB.prepare(
+      "INSERT INTO session_external_ids(session_id,provider,external_id,is_canonical) VALUES (1,'ossjapan2026.sched.com','public-a',0),(2,'ossjapan2026.sched.com','b',1)",
+    ),
     env.DB.prepare(
       "INSERT INTO lt_talks(session_id,title,speaker) VALUES(1,'Talk','Another')",
     ),
@@ -66,6 +85,12 @@ test("speaker import matches official credits and keeps local portraits through 
   const before = await snapshot(env.DB);
   const [session, edited] = view(before.rows).sessions;
   assert.deepEqual(session.speakers, credits);
+  assert.equal(session.external_ids?.length, 1);
+  assert.ok(
+    session.external_ids?.some(
+      (i) => i.external_id === "public-a" && i.is_canonical === 0,
+    ),
+  );
   assert.equal(session.notes, "keep");
   assert.equal(session.lt_talks[0].speaker, "Another");
   assert.deepEqual(edited.speakers, []);
@@ -83,6 +108,7 @@ test("speaker import matches official credits and keeps local portraits through 
   const [restored] = view((await snapshot(env.DB)).rows).sessions;
   const path = restored.speakers![0].photo_url;
   assert.notEqual(path, "/" + key);
+  assert.deepEqual(restored.external_ids, session.external_ids);
   assert.deepEqual(restored.speakers, [
     { ...credits[0], photo_url: path },
     credits[1],

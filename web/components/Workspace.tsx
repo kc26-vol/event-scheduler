@@ -125,7 +125,7 @@ export default function Workspace({
             : "セッション");
   const volunteerDays =
     path === "/schedule" || path === "/"
-      ? activityDays(data.sessions, data.groups).filter(
+      ? activityDays(data.sessions, data.eventDays).filter(
           (day) => day.volunteerHours || day.meetingPlace || day.notes,
         )
       : [];
@@ -312,7 +312,7 @@ export default function Workspace({
       ) : path === "/shift-preferences" ? (
         <MyShiftPreferences
           onSessionDetails={setDetail}
-          days={activityDays(data.sessions, data.groups)}
+          days={activityDays(data.sessions, data.eventDays)}
           sessions={data.sessions}
           online={online && !offlineShell}
           endpoint={preferenceEndpoint}

@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { readdirSync } from "node:fs";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { backup, restore } from "../lib/backup";
 import { snapshot } from "../lib/db";
 import type { Session } from "../lib/types";
-import {
-  scheduler,
-  loginFixture,
-  request,
-  applyMigration,
-} from "./scheduler-fixture";
+import { scheduler, loginFixture, request } from "./scheduler-fixture";
 
 const sessions = "/api/sessions";
 const capacity = sessions + "/required-staff";
@@ -303,33 +297,22 @@ test("a large filtered selection is applied in one D1 update", async (t) => {
   assert.equal(rows.find((s) => s.id === 179)?.required_staff, 0);
 });
 
-test("existing event rows and old archives classify only the known volunteer category and preserve links", async (t) => {
-  const migration = "0016_session_kind.sql";
-  const env = await scheduler(
-    t,
-    readdirSync("migrations")
-      .sort()
-      .filter((m) => m !== migration),
-  );
+test("current backups preserve explicit shift kinds, staffing counts, ranks and assignments", async (t) => {
+  const env = await scheduler(t);
   await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO rooms(id,name,capacity) VALUES(1,'Test hall',20)",
     ),
     env.DB.prepare("INSERT INTO staffs(id,name) VALUES(1,'Volunteer')"),
     env.DB.prepare(
-      `INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,category)
-      VALUES(7,'Talk','',1,?1,?2,'track-1'),(8,'Briefing','',1,?1,?2,'volunteer-ops')`,
+      `INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,category,kind,required_staff)
+      VALUES(7,'Talk','',1,?1,?2,'track-1','program',0),(8,'Briefing','',1,?1,?2,'volunteer-ops','volunteer',1)`,
     ).bind(start, end),
     env.DB.prepare(
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,7,2)",
     ),
     env.DB.prepare("INSERT INTO assignments(staff_id,session_id) VALUES(1,8)"),
-    env.DB.prepare("UPDATE sessions SET required_staff=NULL WHERE id=7"),
   ]);
-  const legacyRows = (await snapshot(env.DB)).rows;
-  assert.equal(legacyRows.sessions[0].required_staff, null);
-  const legacyArchive = await backup(env, legacyRows);
-  await applyMigration(env.DB, migration);
   const verify = async (kinds: string[]) => {
     const { rows } = await snapshot(env.DB);
     assert.deepEqual(
@@ -348,12 +331,6 @@ test("existing event rows and old archives classify only the known volunteer cat
     assert.equal(rows.assignments[0].session_id, 8);
   };
   await verify(["program", "volunteer"]);
-  await restore(
-    env,
-    new File([new Uint8Array(legacyArchive).buffer], "legacy.zip"),
-    (await snapshot(env.DB)).version,
-  );
-  await verify(["program", "volunteer"]);
   const current = await snapshot(env.DB);
   const bytes = await backup(env, current.rows);
   const files = unzipSync(bytes);
@@ -367,9 +344,7 @@ test("existing event rows and old archives classify only the known volunteer cat
   };
   await load();
   await verify(["volunteer", "program"]);
-  for (const row of json.sessions) delete row.kind;
-  json.sessions[0].required_staff = null;
-  delete json.sessions[1].required_staff;
-  await load();
-  await verify(["program", "volunteer"]);
+  delete json.sessions[0].kind;
+  await assert.rejects(load, { status: 400 });
+  await verify(["volunteer", "program"]);
 });

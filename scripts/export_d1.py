@@ -1,19 +1,35 @@
-"""Export the legacy SQLite rows for import into a freshly migrated D1 database."""
+"""Export current-schema SQLite event data for a fresh D1 database.
+
+Login accounts, credentials, and deployment-local settings stay with their own
+installation. The generated SQL contains private event data.
+"""
 import argparse
+import os
+import shutil
 import sqlite3
 import tempfile
 from pathlib import Path
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "web" / "migrations"
+
+# Foreign-key parents precede their dependants. Authentication, rate limits
+# and archive storage are deliberately outside the event transfer.
 TABLES = (
-    "rooms", "session_groups", "categories", "staffs", "venue_maps", "sessions",
-    "lt_talks", "staff_skills_v2", "staff_preferred_sessions", "staff_availabilities",
-    "assignments", "app_settings",
+    "rooms", "event_days", "session_groups", "categories", "staffs", "venue_maps",
+    "sessions", "session_external_ids", "lt_talks", "staff_skills_v2",
+    "staff_preferred_sessions", "staff_blocked_sessions", "staff_availability_days",
+    "staff_availability_windows", "staff_availability_submissions",
+    "staff_shift_day_submissions", "assignments", "app_settings",
+)
+LOCAL_SETTINGS = (
+    "login_password", "reset_password", "setup_completed", "public_api_enabled",
+    "public_api_key", "public_api_cors_origins", "public_api_webhook_url",
+    "public_api_github_dispatch_url", "public_api_github_token", "public_api_active_snapshot",
 )
 
 
 def export(source: Path, output: Path) -> None:
-    # Validate the exact SQL against the target schema before making it available.
+    """Validate the data against the deployed schema before publishing a new file."""
     with sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True) as reader, \
             sqlite3.connect(":memory:") as target, \
             tempfile.TemporaryFile(mode="w+", encoding="utf-8") as script:
@@ -22,33 +38,47 @@ def export(source: Path, output: Path) -> None:
         for migration in sorted(MIGRATIONS.glob("*.sql")):
             target.executescript(migration.read_text())
         for table in TABLES:
-            old = {r[1] for r in reader.execute(f'PRAGMA table_info("{table}")')}
-            if not old:
-                raise ValueError(f"Missing required table {table} in the source SQLite archive.")
-            columns = [r[1] for r in target.execute(f'PRAGMA table_info("{table}")') if r[1] in old]
-            expressions = {c: f'"{c}"' for c in columns}
-            if table == "sessions":
-                # Data is inserted after migrations, so apply their legacy-row defaults here too.
-                inferred = ("CASE WHEN category='volunteer-ops' THEN 'volunteer' ELSE 'program' END"
-                            if "category" in old else "'program'")
-                expressions["kind"] = f'COALESCE("kind", {inferred})' if "kind" in old else inferred
-                if "required_staff" in old:
-                    expressions["required_staff"] = 'COALESCE("required_staff", 0)'
-            names = ", ".join(f'"{c}"' for c in expressions)
-            selection = ", ".join(expressions.values())
-            for row in reader.execute(f'SELECT {selection} FROM "{table}"'):
-                # Encode text as UTF-8 hex to preserve multiline text, NUL and quotes.
+            # Generated columns belong to the format, but SQLite computes them on insertion.
+            schema = {r[1]: r[6] for r in target.execute(f'PRAGMA table_xinfo("{table}")')}
+            source_schema = {r[1]: r[6] for r in reader.execute(f'PRAGMA table_xinfo("{table}")')}
+            physical_table = reader.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+            if not physical_table or not schema or source_schema != schema:
+                raise ValueError(f"Current event schema required: incompatible table {table}.")
+            # The session insert trigger creates missing days; reject broken source
+            # links before it can silently manufacture rows in the destination.
+            if reader.execute(f'PRAGMA foreign_key_check("{table}")').fetchone():
+                raise ValueError(f"Invalid source reference in {table}.")
+            columns = [name for name, generated in schema.items() if not generated]
+            names = ", ".join(f'"{c}"' for c in columns)
+            query = f'SELECT {names} FROM "{table}"'
+            params = ()
+            if table == "app_settings":
+                params = LOCAL_SETTINGS
+                query += f" WHERE key NOT IN ({', '.join('?' for _ in params)}) AND key NOT GLOB 'autobackup_last*'"
+            for row in reader.execute(query, params):
+                # Hex encoding preserves quotes, literal newlines and NUL in a single statement.
                 values = [f"CAST(X'{v.encode().hex()}' AS TEXT)" if isinstance(v, str)
-                          else reader.execute("SELECT quote(?)", (v,)).fetchone()[0] for v in row]
+                          else target.execute("SELECT quote(?)", (v,)).fetchone()[0] for v in row]
                 sql = f'INSERT INTO "{table}" ({names}) VALUES ({", ".join(values)});'
                 target.execute(sql)
                 script.write(sql + "\n")
+        if target.execute("PRAGMA foreign_key_check").fetchone():
+            raise ValueError("Foreign key check failed for exported event data.")
+        if target.execute("""
+            SELECT 1 FROM staff_availability_days d WHERE d.answer='windows'
+            AND NOT EXISTS(SELECT 1 FROM staff_availability_windows w WHERE w.day_id=d.id) LIMIT 1
+        """).fetchone():
+            raise ValueError("Availability day with no time windows.")
         script.seek(0)
-        # Contains credentials and private event data. Never overwrite a previous export.
-        import os
-        with os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
-            import shutil
-            shutil.copyfileobj(script, out)
+        fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                shutil.copyfileobj(script, out)
+        except OSError:
+            output.unlink(missing_ok=True)
+            raise
 
 
 if __name__ == "__main__":

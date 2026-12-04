@@ -1,12 +1,10 @@
-import { eventDaySql } from "./event-time";
-import { completionDayPairs, savedCompletion } from "./preference-completion";
-import { cookie, digest, type Account } from "./accounts";
 import {
-  activityTimestamp,
-  isNonparticipatingDay,
-  normalizeAvailabilityRanges,
-  withinOneActivityDay,
-} from "./activity-timeline";
+  availabilityRange,
+  normalizeDayAnswers,
+  replaceStaffAvailability,
+} from "./staff-availability";
+import { cookie, digest, type Account } from "./accounts";
+import { normalizeAvailabilityRanges } from "./activity-timeline";
 import { check, HttpError, putSetting, type Bindings } from "./db";
 import type { AvailabilityRange, StaffPreferredSession } from "./types";
 
@@ -98,15 +96,16 @@ export function preferenceWindowGuard(db: D1Database, admin = false) {
 const liveLogin = `FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
   WHERE s.token_hash=? AND s.expires_at>unixepoch()
   AND a.active=1 AND a.id=?`;
-const choices = `SELECT json_group_array(json_array(p.id,p.session_id,p.priority,${eventDaySql("s.start_time")}) ORDER BY p.id)
+const choices = `SELECT json_group_array(json_array(p.id,p.session_id,p.priority,s.event_date) ORDER BY p.id)
   FROM staff_preferred_sessions p JOIN sessions s ON s.id=p.session_id WHERE p.staff_id=?`;
 const completedTasks = `SELECT json_object(
-    'entries', json_group_array(json_array(task,jst_day) ORDER BY task),
-    'pairs', json(CASE WHEN count(*) FILTER (WHERE task<>'availability' AND jst_day=0)>0
-      THEN (${completionDayPairs("SELECT session_id FROM staff_preferred_sessions WHERE staff_id=c.staff_id")}) ELSE '[]' END))
-  FROM staff_preference_completions c WHERE c.staff_id=?`;
-const timeRanges = `SELECT json_group_array(json_array(id,start_time,end_time,kind) ORDER BY id)
-  FROM staff_availabilities WHERE staff_id=?`;
+    'availability', EXISTS(SELECT 1 FROM staff_availability_submissions WHERE staff_id=c.staff_id),
+    'sessionDays', json((SELECT json_group_array(event_date ORDER BY event_date)
+      FROM staff_shift_day_submissions WHERE staff_id=c.staff_id)))
+  FROM (SELECT ? AS staff_id) c`;
+const timeRanges = `SELECT json_group_array(json_array(d.id,d.event_date,d.answer,w.id,w.start_ms,w.end_ms)
+    ORDER BY d.event_date,w.start_ms)
+  FROM staff_availability_days d LEFT JOIN staff_availability_windows w ON w.day_id=d.id WHERE d.staff_id=?`;
 const conflict =
   "受付設定または保存内容が更新されました。再読み込みしてご確認ください。";
 
@@ -249,40 +248,13 @@ function validLocalTime(value: string) {
   );
 }
 
-function rangeKey(r: AvailabilityRange) {
-  return JSON.stringify([r.start_time, r.end_time, r.kind]);
-}
-
-function retainedOvernightPart(
-  range: AvailabilityRange,
-  existing: AvailabilityRange[],
-) {
-  const { start_time, end_time, kind } = range;
-  const start = activityTimestamp(start_time);
-  const end = activityTimestamp(end_time);
-  if (!(start < end)) return false;
-  const startsAtMidnight =
-    validLocalTime(start_time) && start_time.endsWith("T00:00");
-  const endsAtMidnight =
-    validLocalTime(end_time) && end_time.endsWith("T00:00");
-  return existing.some(
-    (previous) =>
-      previous.kind === kind &&
-      (previous.start_time === start_time || startsAtMidnight) &&
-      (previous.end_time === end_time || endsAtMidnight) &&
-      activityTimestamp(previous.start_time) <= start &&
-      end <= activityTimestamp(previous.end_time),
-  );
-}
-
 export function readRanges(input: unknown, existing: AvailabilityRange[]) {
-  const saved = [...existing, ...normalizeAvailabilityRanges(existing)];
-  const savedKeys = new Set(saved.map(rangeKey));
-  const starts = new Set(saved.map((r) => r.kind + "/" + r.start_time));
-  const ends = new Set(saved.map((r) => r.kind + "/" + r.end_time));
+  // Administrators can set precise boundaries. Let members retain those
+  // boundaries when editing another part of a day in the minute-based editor.
+  const starts = new Set(existing.map((r) => r.kind + "/" + r.start_time));
+  const ends = new Set(existing.map((r) => r.kind + "/" + r.end_time));
   check(Array.isArray(input), "活動時間の入力を確認してください");
-  const ranges = new Map<string, AvailabilityRange>();
-  for (const item of input) {
+  const ranges = input.map((item): AvailabilityRange => {
     check(isRecord(item), "活動時間の入力を確認してください");
     const { start_time, end_time, kind } = item;
     check(
@@ -291,42 +263,14 @@ export function readRanges(input: unknown, existing: AvailabilityRange[]) {
         (kind === "available" || kind === "unavailable"),
       "活動時間の入力を確認してください",
     );
-    const range: AvailabilityRange = { start_time, end_time, kind };
-    const key = rangeKey(range);
     check(
-      savedKeys.has(key) ||
-        // An edited union can start or end at a legacy sub-minute boundary.
-        ((validLocalTime(start_time) || starts.has(kind + "/" + start_time)) &&
-          (validLocalTime(end_time) || ends.has(kind + "/" + end_time)) &&
-          withinOneActivityDay(
-            activityTimestamp(start_time),
-            activityTimestamp(end_time),
-          )) ||
-        retainedOvernightPart(range, existing),
+      (validLocalTime(start_time) || starts.has(kind + "/" + start_time)) &&
+        (validLocalTime(end_time) || ends.has(kind + "/" + end_time)),
       "終了は同じ日の開始時刻より後に設定してください（24:00まで）",
     );
-    ranges.set(key, range);
-  }
-  return availabilitySubmission([...ranges.values()], existing);
-}
-
-export function availabilitySubmission(
-  ranges: AvailabilityRange[],
-  existing: AvailabilityRange[],
-) {
-  const normalized = normalizeAvailabilityRanges(ranges);
-  const savedKeys = new Set(
-    normalizeAvailabilityRanges(existing).map(rangeKey),
-  );
-  for (const range of normalized) {
-    if (range.kind === "unavailable" && !isNonparticipatingDay(range))
-      check(
-        savedKeys.has(rangeKey(range)) ||
-          retainedOvernightPart(range, existing),
-        "除く時間を指定する前に、活動できる時間帯を入力してください",
-      );
-  }
-  return normalized;
+    return { start_time, end_time, kind };
+  });
+  return normalizeDayAnswers(ranges);
 }
 
 export function submissionSection(input: Record<string, unknown>) {
@@ -393,14 +337,28 @@ export async function preferenceRoute(
     if (!saved.has(sessionId))
       saved.set(sessionId, positiveInteger(priority) ? priority : 1);
   }
-  const savedRanges: [number, string, string, AvailabilityRange["kind"]][] =
-    JSON.parse(ranges);
-  const availabilities = savedRanges.map(([, start_time, end_time, kind]) => ({
-    start_time,
-    end_time,
-    kind,
-  }));
-  const { legacy, completion } = savedCompletion(tasks);
+  const stored: [
+    number,
+    string,
+    string,
+    number | null,
+    number | null,
+    number | null,
+  ][] = JSON.parse(ranges);
+  const availabilities = stored.map(([, date, answer, , start, end]) => {
+    check(
+      answer === "nonparticipating" || (start !== null && end !== null),
+      "活動時間の記録を確認してください",
+      500,
+    );
+    return availabilityRange(date, start, end);
+  });
+  const submitted: { availability: number; sessionDays: string[] } =
+    JSON.parse(tasks);
+  const completion = {
+    availability: Boolean(submitted.availability),
+    sessionDays: submitted.sessionDays,
+  };
   const version = digest(
     JSON.stringify([account.id, staffId, selections, ranges, tasks]),
   );
@@ -460,35 +418,27 @@ export async function preferenceRoute(
     );
   if (complete === "availability" || input.availabilities !== undefined)
     changes.push(
-      ...availabilityChanges(db, staffId, input.availabilities, availabilities),
+      ...replaceStaffAvailability(
+        db,
+        staffId,
+        readRanges(input.availabilities, availabilities),
+      ),
     );
-  if (complete !== undefined) {
-    if (complete !== "availability" && legacy.length) {
-      // Preserve a historic completion even if its old key is the date the user just edited.
-      const movedDays = JSON.stringify(legacy);
-      changes.push(
-        db
-          .prepare(
-            `DELETE FROM staff_preference_completions WHERE staff_id=? AND jst_day=0
-          AND task IN (SELECT value->>0 FROM json_each(?))`,
-          )
-          .bind(staffId, movedDays),
-        db
-          .prepare(
-            `INSERT INTO staff_preference_completions(staff_id,task,jst_day)
-          SELECT ?,value->>1,1 FROM json_each(?) WHERE true
-          ON CONFLICT(staff_id,task) DO UPDATE SET jst_day=1`,
-          )
-          .bind(staffId, movedDays),
-      );
-    }
+  if (complete === "availability") {
     changes.push(
       db
         .prepare(
-          `INSERT INTO staff_preference_completions(staff_id,task,jst_day) VALUES(?,?,?)
-        ON CONFLICT(staff_id,task) DO UPDATE SET jst_day=excluded.jst_day`,
+          "INSERT INTO staff_availability_submissions(staff_id) VALUES (?) ON CONFLICT DO NOTHING",
         )
-        .bind(staffId, complete, complete === "availability" ? 0 : 1),
+        .bind(staffId),
+    );
+  } else if (complete !== undefined) {
+    changes.push(
+      db
+        .prepare(
+          "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES (?,?) ON CONFLICT DO NOTHING",
+        )
+        .bind(staffId, complete),
     );
   }
   await guardedBatch(db, [...changes, preferenceWindowGuard(db)]);
@@ -513,7 +463,7 @@ async function sessionChanges(
   );
   const duplicateDailyRank = `
     WITH picks AS (
-      SELECT s.id, ${eventDaySql("s.start_time")} AS day,
+      SELECT s.id, s.event_date AS day,
         p.value->>'priority' AS rank, p.value->>'unchanged' AS unchanged
       FROM json_each(?) p JOIN sessions s ON s.id=p.value->>'session_id'
     )
@@ -521,11 +471,11 @@ async function sessionChanges(
     WHERE NOT (a.unchanged AND b.unchanged)`;
   const enforceDailyRanks = input.preferences !== undefined;
   const invalidSelection = `SELECT 1 FROM json_each(?) pick WHERE NOT EXISTS (
-    SELECT 1 FROM sessions s WHERE s.id=pick.value AND (? IS NULL OR ${eventDaySql("s.start_time")}=?)
+    SELECT 1 FROM sessions s WHERE s.id=pick.value AND (? IS NULL OR s.event_date=?)
       AND (s.required_staff>=0 OR EXISTS (SELECT 1 FROM staff_preferred_sessions p
         WHERE p.staff_id=? AND p.session_id=s.id)))`;
   const invalidDay = `SELECT 1 WHERE ? IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM sessions s WHERE ${eventDaySql("s.start_time")}=?
+    SELECT 1 FROM sessions s WHERE s.event_date=?
       AND (s.required_staff>=0 OR EXISTS (SELECT 1 FROM staff_preferred_sessions p
         WHERE p.staff_id=? AND p.session_id=s.id)))`;
   if (day !== null) {
@@ -568,7 +518,7 @@ async function sessionChanges(
     db
       .prepare(
         `DELETE FROM staff_preferred_sessions WHERE staff_id=?
-        AND (? IS NULL OR session_id IN (SELECT id FROM sessions WHERE ${eventDaySql("start_time")}=?))
+        AND (? IS NULL OR session_id IN (SELECT id FROM sessions WHERE event_date=?))
         AND session_id NOT IN (SELECT value FROM json_each(?))`,
       )
       .bind(staffId, day, day, selected),
@@ -597,33 +547,6 @@ async function sessionChanges(
   return changes;
 }
 
-function availabilityChanges(
-  db: D1Database,
-  staffId: number,
-  input: unknown,
-  availabilities: AvailabilityRange[],
-) {
-  const next = JSON.stringify(readRanges(input, availabilities));
-  const match = `a.start_time=r.value->>'start_time' AND a.end_time=r.value->>'end_time' AND a.kind=r.value->>'kind'`;
-  return [
-    db
-      .prepare(
-        `DELETE FROM staff_availabilities AS a WHERE staff_id=?
-        AND (NOT EXISTS (SELECT 1 FROM json_each(?) r WHERE ${match})
-        OR EXISTS (SELECT 1 FROM staff_availabilities b WHERE b.staff_id=a.staff_id AND b.kind=a.kind
-          AND b.start_time=a.start_time AND b.end_time=a.end_time AND b.id<a.id))`,
-      )
-      .bind(staffId, next),
-    db
-      .prepare(
-        `INSERT INTO staff_availabilities(staff_id,start_time,end_time,kind)
-        SELECT ?, r.value->>'start_time', r.value->>'end_time', r.value->>'kind' FROM json_each(?) r
-        WHERE NOT EXISTS (SELECT 1 FROM staff_availabilities a WHERE a.staff_id=? AND ${match})`,
-      )
-      .bind(staffId, next, staffId),
-  ];
-}
-
 async function guardedBatch(db: D1Database, statements: D1PreparedStatement[]) {
   try {
     await db.batch(statements);
@@ -632,6 +555,15 @@ async function guardedBatch(db: D1Database, statements: D1PreparedStatement[]) {
       (String(error) + String((error as Error).cause)).includes("version >= 0")
     )
       throw new HttpError(409, conflict);
+    if (
+      (String(error) + String((error as Error).cause)).includes(
+        "FOREIGN KEY constraint",
+      )
+    )
+      throw new HttpError(
+        400,
+        "登録されている開催日とシフトを確認してください",
+      );
     throw error;
   }
 }

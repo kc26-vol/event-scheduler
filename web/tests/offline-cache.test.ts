@@ -99,6 +99,7 @@ function worker(snapshotScope?: string) {
   runInNewContext(script, {
     self: {
       location: { origin },
+      clients: { claim: async () => {} },
       cookieStore: { get: async () => (owner ? { value: owner } : undefined) },
       addEventListener: (type: string, listener: (event: any) => void) =>
         observers.set(type, listener),
@@ -133,6 +134,15 @@ function worker(snapshotScope?: string) {
   return {
     calls,
     cacheStore,
+    activate() {
+      let activated!: Promise<void>;
+      observers.get("activate")!({
+        waitUntil: (work: Promise<void>) => {
+          activated = work;
+        },
+      });
+      return activated;
+    },
     save,
     visit,
     firstImage: firstImage.promise,
@@ -223,4 +233,17 @@ test("a snapshot tagged for a different session never becomes available offline"
   await w.save();
   assert.equal(w.cacheStore.size, 0);
   assert.equal(w.peak(), 0);
+});
+
+test("activating the new workspace format removes prior private snapshots before claiming clients", async () => {
+  const w = worker();
+  const oldPrivate = "scheduler-next-staff-v3-" + sessionA;
+  w.cacheStore.set(
+    oldPrivate,
+    new Map([["/api/offline", new Response("previous format")]]),
+  );
+  w.cacheStore.set("scheduler-next-static-v3", new Map());
+  w.cacheStore.set("unrelated", new Map());
+  await w.activate();
+  assert.deepEqual([...w.cacheStore.keys()], ["unrelated"]);
 });

@@ -46,6 +46,7 @@ export const empty: Schedule = {
   staffs: [],
   categories: [],
   groups: [],
+  eventDays: [],
   maps: [],
   assignments: [],
 };

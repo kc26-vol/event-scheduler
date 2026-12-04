@@ -1,8 +1,4 @@
-import {
-  completionDayPairs,
-  legacyCompletionDays,
-} from "./preference-completion";
-import { eventDaySql } from "./event-time";
+import { eventDateTime } from "./event-time";
 import { cookie, digest, token } from "./accounts";
 import { normalizeAvailabilityRanges } from "./activity-timeline";
 import { canRequestSession } from "./preference-days";
@@ -21,14 +17,11 @@ type PreviewAnswers = Pick<
   "completion" | "preferences" | "availabilities"
 > & {
   attempt: string;
-  dayBasis?: "jst";
-  legacyDays?: string[];
 };
 
 export function newShiftPreview(): string {
   return JSON.stringify({
     attempt: token(),
-    dayBasis: "jst",
     completion: { availability: false, sessionDays: [] },
     preferences: [],
     availabilities: [],
@@ -54,7 +47,6 @@ export async function previewPreferences(
     readState(),
   ]);
   let raw = initial;
-  // Sessions already in development staff view predate preview answer storage.
   if (!raw && mode === "staff" && request.method === "GET") {
     await db
       .prepare(
@@ -69,36 +61,7 @@ export async function previewPreferences(
   check(raw, changed, 409);
   const answers: PreviewAnswers = JSON.parse(raw);
   const accepting = mode === "shift" || settings.accepting;
-  let version = digest(raw);
-  const legacyDays =
-    answers.dayBasis === "jst"
-      ? (answers.legacyDays ?? [])
-      : answers.completion.sessionDays;
-  let orphanedDays: string[] = [];
-  if (legacyDays.length) {
-    const selected = answers.preferences.map(
-      (preference) => preference.session_id,
-    );
-    const pairs = await db
-      .prepare(completionDayPairs("SELECT value FROM json_each(?)"))
-      .bind(JSON.stringify(selected))
-      .first<string>("pairs");
-    const { mapped, orphaned } = legacyCompletionDays(
-      legacyDays,
-      JSON.parse(pairs!),
-    );
-    const confirmed =
-      answers.dayBasis === "jst" ? answers.completion.sessionDays : [];
-    answers.completion.sessionDays = [
-      ...new Set([...confirmed, ...mapped.map(([, japan]) => japan)]),
-    ].sort();
-    answers.legacyDays = legacyDays.filter(
-      (day) => !mapped.some(([original]) => original === day),
-    );
-    orphanedDays = orphaned;
-    version = digest(JSON.stringify([raw, pairs]));
-  }
-  answers.dayBasis = "jst";
+  const version = digest(raw);
   if (request.method === "GET")
     return Response.json({
       accepting,
@@ -110,12 +73,7 @@ export async function previewPreferences(
       version,
       preferences: answers.preferences,
       availabilities: normalizeAvailabilityRanges(answers.availabilities),
-      completion: {
-        ...answers.completion,
-        sessionDays: [
-          ...new Set([...answers.completion.sessionDays, ...orphanedDays]),
-        ].sort(),
-      },
+      completion: answers.completion,
       sessionIds: answers.preferences.map((p) => p.session_id),
     } satisfies ShiftPreferences);
 
@@ -136,9 +94,7 @@ export async function previewPreferences(
     );
     const picks = readPreferences(input, saved);
     const { results } = await db
-      .prepare(
-        `SELECT id, required_staff FROM sessions WHERE ${eventDaySql("start_time")}=?`,
-      )
+      .prepare(`SELECT id, required_staff FROM sessions WHERE event_date=?`)
       .bind(section)
       .all<{ id: number; required_staff: number }>();
     const day = new Set(
@@ -161,15 +117,31 @@ export async function previewPreferences(
     answers.completion.sessionDays = [
       ...new Set([...answers.completion.sessionDays, section]),
     ].sort();
-    if (answers.legacyDays)
-      answers.legacyDays = answers.legacyDays.filter((day) => day !== section);
   }
-  const saved = await db
-    .prepare(
-      `UPDATE login_sessions SET shift_preview=? WHERE ${live} AND shift_preview=?`,
-    )
-    .bind(JSON.stringify(answers), hash, raw)
-    .run();
+  const dates =
+    section === "availability"
+      ? [
+          ...new Set(
+            answers.availabilities.map((r) =>
+              eventDateTime(r.start_time).slice(0, 10),
+            ),
+          ),
+        ]
+      : [section];
+  const requested = JSON.stringify(dates);
+  const knownDays = `NOT EXISTS (
+    SELECT 1 FROM json_each(?) requested
+    WHERE NOT EXISTS (SELECT 1 FROM event_days d WHERE d.date=requested.value)
+  )`;
+  const [validation, saved] = await db.batch<{ valid: number }>([
+    db.prepare(`SELECT ${knownDays} AS valid`).bind(requested),
+    db
+      .prepare(
+        `UPDATE login_sessions SET shift_preview=? WHERE ${live} AND shift_preview=? AND ${knownDays}`,
+      )
+      .bind(JSON.stringify(answers), hash, raw, requested),
+  ]);
+  check(validation.results[0].valid, "登録されている開催日を確認してください");
   check(saved.meta.changes === 1, changed, 409);
   return new Response(null, { status: 204 });
 }

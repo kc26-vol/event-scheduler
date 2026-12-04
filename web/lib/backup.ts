@@ -15,13 +15,26 @@ import {
 } from "./db";
 import { durationRange, fields } from "./resources";
 import { overlapsAllHands } from "./assign";
-import { sessionKind, type Session } from "./types";
+import type { Session } from "./types";
 import { sessionSpeakers } from "./session-speakers";
 import { memberHeadline } from "./member-profile";
 import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
+import { eventDayRecord } from "./event-days";
+import { validSessionExternalId } from "./session-source";
 
 const safeImage = /^uploads\/[\w.-]+\.(jpg|jpeg|gif|webp|png)$/i;
 const maxBytes = 32 * 1024 * 1024;
+const installationSettings = [
+  "reset_password",
+  "login_password",
+  "setup_completed",
+  "public_api_enabled",
+  "public_api_key",
+  "public_api_cors_origins",
+  "public_api_webhook_url",
+  "public_api_github_dispatch_url",
+  "public_api_github_token",
+];
 const filename = (id: string) => "backup_" + id + ".zip";
 export function binary(data: Uint8Array, type: string, name: string) {
   return new Response(new Uint8Array(data).buffer, {
@@ -36,25 +49,33 @@ export async function backup(env: Bindings, rows: Rows) {
   const d = view(rows, "stored");
   const originalStaff = new Map(rows.staffs.map((row) => [row.id, row]));
   const data = {
-    version: 5,
+    version: 6,
     exported_at: new Date().toISOString(),
     rooms: d.rooms,
     venue_maps: d.maps,
     categories: d.categories,
     session_groups: d.groups,
-    sessions: d.sessions.map(({ room, ...s }) => s),
+    event_days: d.eventDays,
+    sessions: d.sessions.map(({ room, external_ids, event_date, ...s }) => s),
+    session_external_ids: rows.session_external_ids,
+    staff_availability_days: rows.staff_availability_days,
+    staff_availability_windows: rows.staff_availability_windows,
     assignments: d.assignments,
     blocked_sessions: rows.staff_blocked_sessions,
-    preference_completions: rows.staff_preference_completions,
-    settings: rows.app_settings,
-    staffs: d.staffs.map(({ social_links, ...s }) => ({
+    staff_availability_submissions: rows.staff_availability_submissions,
+    staff_shift_day_submissions: rows.staff_shift_day_submissions,
+    settings: rows.app_settings.filter(
+      (row) =>
+        !installationSettings.includes(String(row.key)) &&
+        row.key !== "public_api_active_snapshot",
+    ),
+    staffs: d.staffs.map(({ social_links, availabilities, ...s }) => ({
       ...s,
       restore_key: originalStaff.get(s.id)!.restore_key,
       ...Object.fromEntries(
         socialColumns.map((k) => [k, originalStaff.get(s.id)?.[k]]),
       ),
       role: s.role.join(","),
-      skills: s.skills.map((v) => v.skill),
       preferred_sessions: s.preferred_sessions.map(({ session, ...p }) => p),
     })),
   };
@@ -105,10 +126,17 @@ export async function restore(env: Bindings, file: File, revision: number) {
   check(files["data.json"], "data.json が見つかりません");
   const data = JSON.parse(strFromU8(files["data.json"]));
   check(
-    Array.isArray(data.rooms) &&
+    data?.version === 6 &&
+      Array.isArray(data.event_days) &&
+      Array.isArray(data.session_external_ids) &&
+      Array.isArray(data.staff_availability_days) &&
+      Array.isArray(data.staff_availability_windows) &&
+      Array.isArray(data.staff_availability_submissions) &&
+      Array.isArray(data.staff_shift_day_submissions) &&
+      Array.isArray(data.rooms) &&
       Array.isArray(data.sessions) &&
       Array.isArray(data.staffs),
-    "バックアップ形式が不正です",
+    "バージョン6のイベントバックアップを指定してください",
   );
   const uploads = new Map(
     Object.keys(files)
@@ -138,11 +166,14 @@ export async function restore(env: Bindings, file: File, revision: number) {
       )
       .bind(linkedAccounts),
   );
-  const retained = ["reset_password", "login_password", "setup_completed"];
   changes.push(
-    db.prepare(
-      "DELETE FROM app_settings WHERE key NOT IN ('reset_password','login_password','setup_completed')",
-    ),
+    db
+      .prepare(
+        "DELETE FROM app_settings WHERE key NOT IN (" +
+          installationSettings.map(() => "?").join(",") +
+          ")",
+      )
+      .bind(...installationSettings),
   );
   const add = (table: Table, r: Record<string, any>, parent: Row = {}) => {
     const row = fields(table, r);
@@ -158,6 +189,10 @@ export async function restore(env: Bindings, file: File, revision: number) {
       }
     changes.push(insert(db, table, { ...row, ...parent }));
   };
+  for (const day of data.event_days) {
+    check(day && typeof day === "object", "開催日程を確認してください");
+    changes.push(insert(db, "event_days", { ...eventDayRecord(day) }));
+  }
   for (const t of [
     "rooms",
     "categories",
@@ -166,31 +201,51 @@ export async function restore(env: Bindings, file: File, revision: number) {
   ] as const)
     for (const r of data[t] ?? []) add(t, r);
   for (const s of data.sessions) {
-    // Legacy SQL and ZIP archives can contain an explicit NULL. Missing
-    // counts retain the original database default of one person.
-    if (s.required_staff === null) s.required_staff = 0;
+    check(
+      s &&
+        (s.kind === "program" || s.kind === "volunteer") &&
+        Number.isSafeInteger(s.required_staff) &&
+        s.required_staff >= -1,
+      "セッションの種類または必要人数を確認してください",
+    );
     durationRange(s);
     const speakers = sessionSpeakers(s.speakers ?? [], (path) =>
       uploads.get(path),
     );
     add("sessions", s, {
-      kind: sessionKind(s),
+      kind: s.kind,
       speakers_json: JSON.stringify(speakers),
     });
     for (const t of s.lt_talks ?? []) add("lt_talks", t, { session_id: s.id });
   }
+  for (const key of data.session_external_ids) {
+    check(
+      key &&
+        Number.isSafeInteger(key.session_id) &&
+        key.session_id > 0 &&
+        validSessionExternalId(key.provider, key.external_id) &&
+        (key.is_canonical === 0 || key.is_canonical === 1),
+      "セッションの外部識別子が不正です",
+    );
+    changes.push(
+      insert(db, "session_external_ids", {
+        session_id: key.session_id,
+        provider: key.provider,
+        external_id: key.external_id,
+        is_canonical: key.is_canonical,
+      }),
+    );
+  }
   for (const s of data.staffs) {
     check(s && typeof s === "object", "バックアップのスタッフ情報が不正です");
     const key = s.restore_key;
-    if (key !== undefined || data.version >= 5) {
-      check(
-        typeof key === "string" &&
-          /^[0-9a-f]{32}$/.test(key) &&
-          !restoreKeys.has(key),
-        "バックアップのスタッフ識別子が不正または重複しています。",
-      );
-      restoreKeys.add(key);
-    }
+    check(
+      typeof key === "string" &&
+        /^[0-9a-f]{32}$/.test(key) &&
+        !restoreKeys.has(key),
+      "バックアップのスタッフ識別子が不正または重複しています。",
+    );
+    restoreKeys.add(key);
     const github = profileUrl("github", s.github_url ?? ""),
       linkedin = profileUrl("linkedin", s.linkedin_url ?? "");
     check(
@@ -212,7 +267,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
       flags[key] = Number(value);
     }
     add("staffs", s, {
-      restore_key: key ?? null,
+      restore_key: key,
       headline: memberHeadline(s.headline ?? ""),
       github_url: github,
       linkedin_url: linkedin,
@@ -222,13 +277,60 @@ export async function restore(env: Bindings, file: File, revision: number) {
     for (const skill of s.skills ?? [])
       add(
         "staff_skills_v2",
-        { skill: skill.skill ?? skill },
+        { id: skill.id, skill: skill.skill },
         { staff_id: s.id },
       );
-    for (const a of s.availabilities ?? [])
-      add("staff_availabilities", a, { staff_id: s.id });
     for (const p of s.preferred_sessions ?? [])
       add("staff_preferred_sessions", p, { staff_id: s.id });
+  }
+  const windowDays = new Set<number>(
+    data.staff_availability_windows.map((window: Row) =>
+      Number(window?.day_id),
+    ),
+  );
+  for (const d of data.staff_availability_days) {
+    check(
+      d &&
+        Number.isSafeInteger(d.id) &&
+        d.id > 0 &&
+        Number.isSafeInteger(d.staff_id) &&
+        d.staff_id > 0 &&
+        typeof d.event_date === "string" &&
+        ["windows", "nonparticipating"].includes(d.answer) &&
+        (d.answer === "windows") === windowDays.has(d.id),
+      "日ごとの活動希望を確認してください",
+    );
+    changes.push(
+      insert(db, "staff_availability_days", {
+        id: d.id,
+        staff_id: d.staff_id,
+        event_date: d.event_date,
+        answer: d.answer,
+      }),
+    );
+  }
+  for (const w of data.staff_availability_windows) {
+    check(
+      w &&
+        Number.isSafeInteger(w.id) &&
+        w.id > 0 &&
+        Number.isSafeInteger(w.day_id) &&
+        w.day_id > 0 &&
+        Number.isSafeInteger(w.start_ms) &&
+        Number.isSafeInteger(w.end_ms) &&
+        0 <= w.start_ms &&
+        w.start_ms < w.end_ms &&
+        w.end_ms <= 86_400_000,
+      "活動希望の時間帯を確認してください",
+    );
+    changes.push(
+      insert(db, "staff_availability_windows", {
+        id: w.id,
+        day_id: w.day_id,
+        start_ms: w.start_ms,
+        end_ms: w.end_ms,
+      }),
+    );
   }
   // Account authority comes exclusively from this database. Archives supply
   // staff identities, never account IDs, roles or account-to-staff assignments.
@@ -267,13 +369,31 @@ export async function restore(env: Bindings, file: File, revision: number) {
       add("staff_blocked_sessions", block);
     }
   }
-  if (data.preference_completions !== undefined) {
+  for (const entry of data.staff_availability_submissions) {
     check(
-      Array.isArray(data.preference_completions),
-      "シフト希望の登録状況を確認してください",
+      entry && Number.isSafeInteger(entry.staff_id) && entry.staff_id > 0,
+      "希望時間帯の登録状況を確認してください",
     );
-    for (const entry of data.preference_completions)
-      add("staff_preference_completions", entry);
+    changes.push(
+      insert(db, "staff_availability_submissions", {
+        staff_id: entry.staff_id,
+      }),
+    );
+  }
+  for (const entry of data.staff_shift_day_submissions) {
+    check(
+      entry &&
+        Number.isSafeInteger(entry.staff_id) &&
+        entry.staff_id > 0 &&
+        typeof entry.event_date === "string",
+      "日ごとのシフト登録状況を確認してください",
+    );
+    changes.push(
+      insert(db, "staff_shift_day_submissions", {
+        staff_id: entry.staff_id,
+        event_date: entry.event_date,
+      }),
+    );
   }
   const sessions: Session[] = data.sessions.map((s: Session) => ({
     ...s,
@@ -292,7 +412,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
   }
   for (const s of data.settings ?? [])
     if (
-      !retained.includes(s.key) &&
+      !installationSettings.includes(s.key) &&
       !s.key.startsWith("autobackup_last") &&
       s.key !== "public_api_active_snapshot"
     )

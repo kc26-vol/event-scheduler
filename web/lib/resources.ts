@@ -1,4 +1,8 @@
 import {
+  availabilityRows,
+  replaceStaffAvailability,
+} from "./staff-availability";
+import {
   check,
   eventTalkTimes,
   HttpError,
@@ -20,20 +24,27 @@ import {
   overlapsAllHands,
 } from "./assign";
 import {
-  availabilitySubmission,
   getPreferenceWindow,
   preferenceWindowGuard,
 } from "./shift-preferences";
 import { canRequestSession } from "./preference-days";
-import { activityTimestamp } from "./activity-timeline";
+import {
+  activityTimestamp,
+  isNonparticipatingDay,
+  replaceDayRanges,
+} from "./activity-timeline";
+import { eventDateTime } from "./event-time";
 import { participantRows } from "./visibility";
 import { sessionKind, type AvailabilityRange, type Session } from "./types";
+import { eventDayRecord } from "./event-days";
 import { DEFAULT_SITE_TITLE } from "./site-title";
 export const columns = {
   rooms: "name capacity floor",
   categories: "key label color order",
-  session_groups:
-    "label date order color activity_label activity_start activity_end meeting_place activity_notes activity_milestones",
+  session_groups: "label order color",
+  event_days:
+    "date activity_label activity_start activity_end meeting_place activity_notes activity_milestones",
+  session_external_ids: "session_id provider external_id is_canonical",
   venue_maps: "title image order",
   sessions:
     "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff kind category english_required group_id",
@@ -44,8 +55,10 @@ export const columns = {
   staff_skills_v2: "skill",
   staff_preferred_sessions: "session_id priority",
   staff_blocked_sessions: "staff_id session_id",
-  staff_availabilities: "start_time end_time kind",
-  staff_preference_completions: "staff_id task jst_day",
+  staff_availability_days: "staff_id event_date answer",
+  staff_availability_windows: "day_id start_ms end_ms",
+  staff_availability_submissions: "staff_id",
+  staff_shift_day_submissions: "staff_id event_date",
   assignments: "session_id staff_id role",
   app_settings: "key value",
 } as const;
@@ -91,7 +104,6 @@ export function fields(table: Table, body: Record<string, unknown>): Row {
         "session_id",
         "staff_id",
         "priority",
-        "jst_day",
       ].includes(key)
     ) {
       check(
@@ -132,6 +144,7 @@ const names: Record<string, Table> = {
   staffs: "staffs",
   categories: "categories",
   "session-groups": "session_groups",
+  "event-days": "event_days",
   "venue-maps": "venue_maps",
   assignments: "assignments",
 };
@@ -162,6 +175,20 @@ export function durationRange(r: Row) {
       activityTimestamp(r.start_time) < activityTimestamp(r.end_time),
     "開始時刻と終了時刻を確認してください",
   );
+}
+function availabilityInput(row: Row): AvailabilityRange {
+  check(row && typeof row === "object", "活動時間の入力を確認してください");
+  durationRange(row);
+  const kind = row.kind ?? "available";
+  check(
+    kind === "available" || kind === "unavailable",
+    "活動時間の入力を確認してください",
+  );
+  return {
+    start_time: String(row.start_time),
+    end_time: String(row.end_time),
+    kind,
+  };
 }
 function summaries(data: Schedule) {
   const staff = new Map(data.staffs.map((s) => [s.id, s]));
@@ -316,6 +343,81 @@ export async function resources(
   };
   const json = (value: unknown, status = 200) =>
     Response.json(value, { status });
+  if (resource === "event-days") {
+    check(path.length <= 2, "Not found", 404);
+    if (!part && method === "GET") return json(data.eventDays);
+    check(part, "開催日を指定してください");
+    const current = data.eventDays.find((day) => day.date === part);
+    if (method === "GET") {
+      check(current, "開催日が見つかりません", 404);
+      return json(current);
+    }
+    check(method === "PUT" || method === "DELETE", "Method not allowed", 405);
+    const input = await bodyOf(req);
+    check(
+      input && typeof input === "object" && !Array.isArray(input),
+      "開催日程の入力を確認してください",
+    );
+    const previous = input.previous ?? null;
+    const conflict =
+      "他の管理者が開催日程を更新しました。最新の内容を確認してください。";
+    check(
+      previous === null ||
+        (typeof previous === "object" && previous.date === part),
+      "編集前の開催日程を確認してください",
+    );
+    check(current ? previous !== null : previous === null, conflict, 409);
+    if (current) {
+      // Compare only edited fields so that independent changes can merge.
+      // Deletion requires every field to agree with what the operator last saw.
+      for (const [key, value] of Object.entries(current))
+        if (method === "DELETE" || Object.hasOwn(input, key))
+          check(previous[key] === value, conflict, 409);
+    }
+    if (method === "DELETE") {
+      check(current, "開催日が見つかりません", 404);
+      const result = await write(db, version, [
+        db
+          .prepare(
+            `DELETE FROM event_days WHERE date=?
+          AND NOT EXISTS (SELECT 1 FROM sessions WHERE event_date=event_days.date)
+          AND NOT EXISTS (SELECT 1 FROM staff_availability_days WHERE event_date=event_days.date)
+          AND NOT EXISTS (SELECT 1 FROM staff_shift_day_submissions WHERE event_date=event_days.date)`,
+          )
+          .bind(part),
+      ]);
+      check(
+        result[1].meta.changes === 1,
+        "セッションやスタッフの回答がある開催日は削除できません",
+        409,
+      );
+      return noContent();
+    }
+    check(
+      input.date === undefined || input.date === part,
+      "開催日は変更できません",
+    );
+    const day = eventDayRecord({ ...current, ...input, date: part });
+    const { date, ...metadata } = day;
+    await write(db, version, [
+      current
+        ? db
+            .prepare(
+              "UPDATE event_days SET activity_label=?,activity_start=?,activity_end=?,meeting_place=?,activity_notes=?,activity_milestones=? WHERE date=?",
+            )
+            .bind(
+              day.activity_label,
+              day.activity_start,
+              day.activity_end,
+              day.meeting_place,
+              day.activity_notes,
+              day.activity_milestones,
+              date,
+            )
+        : insert(db, "event_days", { date, ...metadata }),
+    ]);
+    return json(day, current ? 200 : 201);
+  }
   if (resource === "assignments" && method === "GET" && !sub) {
     if (part === "schedule") return json({ schedule: summaries(data) });
     if (part === "staff-schedule")
@@ -537,18 +639,58 @@ export async function resources(
   }
   const changes: D1PreparedStatement[] = [];
   const body = method === "DELETE" || method === "GET" ? {} : await bodyOf(req);
-  if (
-    resource === "staffs" &&
-    (sub === "preferred-sessions" || sub === "availabilities")
-  ) {
-    const child =
-      sub === "availabilities"
-        ? "staff_availabilities"
-        : "staff_preferred_sessions";
-    const guards =
-      child === "staff_preferred_sessions"
-        ? [await adminPreferenceGuard(db)]
-        : [];
+  if (resource === "staffs" && sub === "availabilities") {
+    const current = data.staffs.find((s) => s.id === id)!.availabilities;
+    if (method === "DELETE" && last) {
+      const kept = current.filter((r) => r.id !== Number(last));
+      check(kept.length !== current.length, "Not found", 404);
+      await write(db, version, replaceStaffAvailability(db, id, kept));
+      return noContent();
+    }
+    check(method === "POST" && !last, "Method not allowed", 405);
+    const range = availabilityInput(body);
+    const date = eventDateTime(range.start_time).slice(0, 10);
+    const dayWide = isNonparticipatingDay(range);
+    const replace =
+      dayWide ||
+      current.some(
+        (r) => isNonparticipatingDay(r) && r.start_time.startsWith(date),
+      );
+    const next = replace
+      ? replaceDayRanges(current, date, range)
+      : [...current, range];
+    const results = await write(db, version, [
+      ...replaceStaffAvailability(db, id, next),
+      db
+        .prepare(
+          "SELECT id,staff_id,event_date,answer FROM staff_availability_days WHERE staff_id=? AND event_date=?",
+        )
+        .bind(id, date),
+      db
+        .prepare(
+          `SELECT w.id,w.day_id,w.start_ms,w.end_ms FROM staff_availability_windows w
+        JOIN staff_availability_days d ON d.id=w.day_id WHERE d.staff_id=? AND d.event_date=?`,
+        )
+        .bind(id, date),
+    ]);
+    const [days, windows] = results.slice(-2);
+    const updated = availabilityRows(
+      days.results as Row[],
+      windows.results as Row[],
+    );
+    const saved = updated.find(
+      (r) =>
+        r.kind === range.kind &&
+        activityTimestamp(String(r.start_time)) <=
+          activityTimestamp(range.start_time) &&
+        activityTimestamp(range.end_time) <=
+          activityTimestamp(String(r.end_time)),
+    );
+    return saved ? json(saved, 201) : noContent();
+  }
+  if (resource === "staffs" && sub === "preferred-sessions") {
+    const child = "staff_preferred_sessions";
+    const guard = await adminPreferenceGuard(db);
     if (method === "DELETE" && last) {
       check(
         rows[child].some((r) => r.id === Number(last) && r.staff_id === id),
@@ -557,33 +699,29 @@ export async function resources(
       );
       await write(db, version, [
         db
-          .prepare("DELETE FROM " + child + " WHERE staff_id=? AND id=?")
+          .prepare(
+            "DELETE FROM staff_preferred_sessions WHERE staff_id=? AND id=?",
+          )
           .bind(id, Number(last)),
-        ...guards,
+        guard,
       ]);
       return noContent();
     }
     check(method === "POST" && !last, "Method not allowed", 405);
     const values = fields(child, body);
-    if (child === "staff_availabilities") durationRange(values);
-    if (child === "staff_preferred_sessions") {
-      const session = data.sessions.find((s) => s.id === values.session_id);
-      check(
-        session && canRequestSession(session),
-        "選択できないセッションです",
-      );
-      check(
-        !rows[child].some(
-          (p) => p.staff_id === id && p.session_id === values.session_id,
-        ),
-        "このセッションは希望に登録済みです",
-        409,
-      );
-      checkAdminPreferenceRanks(data, id, [values], true);
-    }
+    const session = data.sessions.find((s) => s.id === values.session_id);
+    check(session && canRequestSession(session), "選択できないセッションです");
+    check(
+      !rows[child].some(
+        (p) => p.staff_id === id && p.session_id === values.session_id,
+      ),
+      "このセッションは希望に登録済みです",
+      409,
+    );
+    checkAdminPreferenceRanks(data, id, [values], true);
     const result = await write(db, version, [
       insert(db, child, { ...values, staff_id: id }),
-      ...guards,
+      guard,
     ]);
     return json({ ...values, id: result[1].meta.last_row_id }, 201);
   }
@@ -677,10 +815,6 @@ export async function resources(
         check(
           !data.sessions.some((s) => s.category === record!.key),
           "使用中のカテゴリです",
-        );
-      if (resource === "session-groups")
-        changes.push(
-          db.prepare("DELETE FROM sessions WHERE group_id=?").bind(id),
         );
       changes.push(db.prepare("DELETE FROM " + table + " WHERE id=?").bind(id));
     }
@@ -883,9 +1017,16 @@ export async function resources(
         409,
       );
     }
+    if (body.availabilities !== undefined) {
+      check(
+        Array.isArray(body.availabilities),
+        "活動時間の入力を確認してください",
+      );
+      const next = body.availabilities.map(availabilityInput);
+      changes.push(...replaceStaffAvailability(db, target, next));
+    }
     for (const [key, child] of [
       ["skills", "staff_skills_v2"],
-      ["availabilities", "staff_availabilities"],
       ["preferred_sessions", "staff_preferred_sessions"],
     ] as const) {
       if (!Array.isArray(body[key])) continue;
@@ -918,27 +1059,6 @@ export async function resources(
       changes.push(
         db.prepare("DELETE FROM " + child + " WHERE staff_id=?").bind(target),
       );
-      if (key === "availabilities") {
-        const entered: AvailabilityRange[] = body[key].map((item: Row) => {
-          const row = fields(child, item);
-          durationRange(row);
-          const kind = row.kind ?? "available";
-          check(
-            kind === "available" || kind === "unavailable",
-            "活動時間の入力を確認してください",
-          );
-          return {
-            start_time: String(row.start_time),
-            end_time: String(row.end_time),
-            kind,
-          };
-        });
-        const existing =
-          data.staffs.find((s) => s.id === target)?.availabilities ?? [];
-        for (const range of availabilitySubmission(entered, existing))
-          changes.push(insert(db, child, { ...range, staff_id: target }));
-        continue;
-      }
       for (const item of body[key]) {
         const row =
           key === "skills"
