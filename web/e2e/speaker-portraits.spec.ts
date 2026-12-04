@@ -5,10 +5,17 @@ test(
   "session details load responsive speaker portraits and fall back to an available local image",
   { tag: ["@desktop", "@mobile", "@webkit"] },
   async ({ page }) => {
-    const webp = Buffer.from(
-      "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQqs70rv+BiOh/AAA=",
-      "base64",
-    );
+    // Solid-color synthetic WebPs have the same pixel density as the real endpoints.
+    const portraits = {
+      64: Buffer.from(
+        "UklGRiQAAABXRUJQVlA4TBcAAAAvP8APAAfQqs70rv8BICH8f69F9D/1AwA=",
+        "base64",
+      ),
+      128: Buffer.from(
+        "UklGRiQAAABXRUJQVlA4TBcAAAAvf8AfAAfQqs70rv9hABLC//9KRP9T/wA=",
+        "base64",
+      ),
+    };
     const fallback = "/uploads/synthetic-presenter.webp";
     const source = "https://avatars.sched.co/a/bc/123456/avatar.jpg?abc";
     const requests: string[] = [];
@@ -36,14 +43,17 @@ test(
       ];
       await route.fulfill({ response: original, json: data });
     });
-    await page.route("**/api/speaker-portrait/2/0/*.webp", (route) =>
-      route.fulfill({ contentType: "image/webp", body: webp }),
-    );
+    for (const [width, bytes] of Object.entries(portraits)) {
+      await page.route(
+        "**/api/speaker-portrait/2/0/" + width + ".webp",
+        (route) => route.fulfill({ contentType: "image/webp", body: bytes }),
+      );
+    }
     await page.route("**/api/speaker-portrait/2/1/*.webp", (route) =>
       route.fulfill({ status: 404 }),
     );
     await page.route("**" + fallback, (route) =>
-      route.fulfill({ contentType: "image/webp", body: webp }),
+      route.fulfill({ contentType: "image/webp", body: portraits[64] }),
     );
 
     async function verifyPictures() {
@@ -60,7 +70,7 @@ test(
         .poll(() =>
           sourceImage.evaluate((img: HTMLImageElement) => img.naturalWidth),
         )
-        .toBe(1);
+        .toBe(64);
       const localImage = page
         .getByRole("listitem")
         .filter({ has: page.getByRole("link", { name: "Local credit" }) })
@@ -71,7 +81,7 @@ test(
         .poll(() =>
           localImage.evaluate((img: HTMLImageElement) => img.naturalWidth),
         )
-        .toBe(1);
+        .toBe(64);
       expect(requests).toHaveLength(0);
     }
     await page.goto("/sessions/2");
