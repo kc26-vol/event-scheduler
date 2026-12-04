@@ -66,7 +66,7 @@ function windowOn(day: string, start: string, end: string): AvailabilityRange {
 test.describe("availability with no English assessment", () => {
   test.use({ storageState: ".e2e/member-editor.json" });
   test(
-    "retains four existing answers and saves times for December 10 and 11 without a language question",
+    "a partial legacy submission stays on the TODO list until all six dates have saved answers",
     { tag: devices },
     async ({ page, operator }) => {
       const before = await read<ShiftPreferences>(page.request, live);
@@ -85,7 +85,14 @@ test.describe("availability with no English assessment", () => {
           data: {
             version: before.version,
             complete: "availability",
-            availabilities: historical,
+            availabilities: [
+              ...historical,
+              {
+                kind: "unavailable",
+                start_time: "2026-12-10T00:00",
+                end_time: "2026-12-11T00:00",
+              },
+            ],
           },
         }),
       ).toBeOK();
@@ -98,13 +105,20 @@ test.describe("availability with no English assessment", () => {
         )
           writes.push(r.postDataJSON().availabilityDay);
       });
-      await page.goto(shift);
+      const availabilityTask = page
+        .getByRole("region", { name: "TODO一覧", exact: true })
+        .getByRole("link", { name: /^希望時間帯/ });
+      await page.goto("/");
+      await expect(availabilityTask.getByText("未登録", { exact: true })).toBeVisible();
+      await availabilityTask.click();
       const editor = page.getByRole("group", {
         name: "日ごとの活動希望",
         exact: true,
       });
       const days = editor.getByRole("region", { name: "日付別の希望時間帯" });
       await expect(days.getByRole("button")).toHaveCount(6);
+      await expect(editor.getByRole("heading", { name: /12月11日/ })).toBeVisible();
+      await days.getByRole("button", { name: /12月10日.*参加なし/ }).click();
       await noEnglishQuestion(page);
       const extras = [
         { number: 10, start: "09:10", end: "12:20" },
@@ -209,7 +223,9 @@ test.describe("availability with no English assessment", () => {
         english_ok: assessment!.english_ok,
         english_level: assessment!.english_level,
       });
-      await page.goto(shift);
+      await page.goto("/");
+      await expect(availabilityTask.getByText("登録済み", { exact: true })).toBeVisible();
+      await availabilityTask.click();
       await page.reload();
       for (const { number, start, end } of extras) {
         const day = days.getByRole("button", {

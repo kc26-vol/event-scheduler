@@ -363,7 +363,7 @@ test("two availability editors cannot overwrite the answer accepted from the sam
   const accepted = alternatives[attempts.findIndex((r) => r.status === 204)];
   const latest = await read(alice);
   assert.deepEqual(latest.availabilities, accepted);
-  assert.equal(latest.completion.availability, true);
+  assert.equal(latest.completion.availability, false);
   assert.equal(
     await db
       .prepare("SELECT count(*) FROM staff_availability_windows")
@@ -372,7 +372,7 @@ test("two availability editors cannot overwrite the answer accepted from the sam
   );
 });
 
-test("an unanswered day, a submitted unrestricted answer and nonparticipation remain distinct", async (t) => {
+test("an empty submission leaves days unanswered and explicit nonparticipation is stored", async (t) => {
   const { db, alice, read, save, setWindow } = await fixture(t);
   await setWindow(open);
   let state = await read(alice);
@@ -388,7 +388,7 @@ test("an unanswered day, a submitted unrestricted answer and nonparticipation re
     204,
   );
   state = await read(alice);
-  assert.equal(state.completion.availability, true);
+  assert.equal(state.completion.availability, false);
   assert.deepEqual(state.availabilities, []);
   const day = {
     kind: "unavailable",
@@ -407,6 +407,7 @@ test("an unanswered day, a submitted unrestricted answer and nonparticipation re
   );
   state = await read(alice);
   assert.deepEqual(state.availabilities, [day]);
+  assert.equal(state.completion.availability, false);
   assert.equal(
     await db
       .prepare("SELECT answer FROM staff_availability_days WHERE staff_id=1")
@@ -862,12 +863,19 @@ test("staff complete time ranges and each date independently, including explicit
     409,
   );
 
+  const dates = await db
+    .prepare("SELECT date FROM event_days")
+    .all<{ date: string }>();
   assert.equal(
     (
       await save(alice, {
         version: afterDay.version,
         complete: "availability",
-        availabilities: [],
+        availabilities: dates.results.map(({ date }) => ({
+          kind: "available",
+          start_time: date + "T09:00",
+          end_time: date + "T10:00",
+        })),
       })
     ).status,
     204,
@@ -1140,6 +1148,9 @@ test("withdrawn choices reopen only dates with remaining talks and preserve staf
     db.prepare("INSERT INTO assignments(staff_id,session_id) VALUES(1,1)"),
     db.prepare(
       "INSERT INTO staff_availability_submissions(staff_id) VALUES(1)",
+    ),
+    db.prepare(
+      "INSERT INTO staff_availability_days(staff_id,event_date,answer) SELECT 1,date,'nonparticipating' FROM event_days",
     ),
     db.prepare(
       "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(1,'2030-04-06')",

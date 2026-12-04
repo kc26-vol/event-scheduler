@@ -24,13 +24,12 @@ export function preferenceDays(
   ].sort();
 }
 
-// Only a staff submission counts. Daily submissions follow the current calendar,
-// while the former whole-form submission could explicitly leave dates open.
+// A submission counts once it covers every date on the current calendar.
 export function completedAvailabilitySql(staff: "st.id" | "c.staff_id") {
   return `EXISTS (SELECT 1 FROM staff_availability_submissions sub WHERE sub.staff_id=${staff}
-    AND (sub.submission_method='legacy' OR (EXISTS (SELECT 1 FROM event_days) AND NOT EXISTS (
+    AND EXISTS (SELECT 1 FROM event_days) AND NOT EXISTS (
       SELECT 1 FROM event_days d WHERE NOT EXISTS (
-        SELECT 1 FROM staff_availability_days a WHERE a.staff_id=sub.staff_id AND a.event_date=d.date)))))`;
+        SELECT 1 FROM staff_availability_days a WHERE a.staff_id=sub.staff_id AND a.event_date=d.date)))`;
 }
 
 // A submitted day with a withdrawn choice needs a fresh answer if there are still talks that day.

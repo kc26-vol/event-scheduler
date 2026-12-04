@@ -73,12 +73,12 @@ test("empty daily replies and the hours submission are independent and survive a
     before.version,
   );
   const restored = await state();
-  assert.deepEqual(restored.completion, { availability: true, sessionDays });
+  assert.deepEqual(restored.completion, { availability: false, sessionDays });
   assert.deepEqual(restored.preferences, []);
   assert.deepEqual(restored.availabilities, []);
 });
 
-test("new and restored daily submissions follow calendar and admin edits across My Page and reminders", async (t) => {
+test("daily and whole-form submissions need answers on every event day across My Page and reminders", async (t) => {
   const env = await scheduler(t);
   const db = env.DB;
   const first = "2032-05-01",
@@ -99,9 +99,9 @@ test("new and restored daily submissions follow calendar and admin edits across 
     ),
     db
       .prepare(
-        "INSERT INTO staff_availability_days(staff_id,event_date,answer) VALUES(3,?,'nonparticipating')",
+        "INSERT INTO staff_availability_days(staff_id,event_date,answer) VALUES(2,?,'nonparticipating'),(3,?,'nonparticipating')",
       )
-      .bind(first),
+      .bind(first, first),
   ]);
   const cookies = await Promise.all(
     ["daily", "old", "managed"].map((name) =>
@@ -114,8 +114,8 @@ test("new and restored daily submissions follow calendar and admin edits across 
     assert.equal(result.status, 200);
     return result.json<ShiftPreferences>();
   }
-  async function checkCompletion(daily: boolean) {
-    const expected = [daily, true, false];
+  async function checkCompletion(daily: boolean, wholeForm: boolean) {
+    const expected = [daily, wholeForm, false];
     const views = await Promise.all(cookies.map((_, i) => read(i)));
     assert.deepEqual(
       views.map((view) => view.completion.availability),
@@ -139,7 +139,7 @@ test("new and restored daily submissions follow calendar and admin edits across 
       { ...input, version: (await read(0)).version },
       cookies[0],
     );
-  await checkCompletion(false);
+  await checkCompletion(false, true);
   assert.equal(
     (
       await submit({
@@ -155,7 +155,7 @@ test("new and restored daily submissions follow calendar and admin edits across 
     ).status,
     200,
   );
-  await checkCompletion(true);
+  await checkCompletion(true, true);
   const snapshotBefore = await snapshot(db);
   const bytes = await backup(env, snapshotBefore.rows);
   await restore(
@@ -163,33 +163,24 @@ test("new and restored daily submissions follow calendar and admin edits across 
     new File([new Uint8Array(bytes)], "daily.zip"),
     snapshotBefore.version,
   );
-  await checkCompletion(true);
+  await checkCompletion(true, true);
   await db.prepare("INSERT INTO event_days(date) VALUES(?)").bind(second).run();
-  await checkCompletion(false);
+  await checkCompletion(false, false);
   await db.prepare("DELETE FROM event_days WHERE date=?").bind(second).run();
-  await checkCompletion(true);
+  await checkCompletion(true, true);
   await db
     .prepare(
       "DELETE FROM staff_availability_days WHERE staff_id=1 AND event_date=?",
     )
     .bind(first)
     .run();
-  await checkCompletion(false);
-  // The former whole-form operation intentionally submits even when everything is left unspecified.
+  await checkCompletion(false, true);
+  // The old form could save empty answers. That submission stays incomplete.
   assert.equal(
     (await submit({ complete: "availability", availabilities: [] })).status,
     204,
   );
-  await checkCompletion(true);
-  // First daily apply opts that person back into per-date completion.
-  assert.equal(
-    (await submit({ availabilityDay: first, availabilities: [] })).status,
-    200,
-  );
-  await checkCompletion(false);
-  await db
-    .prepare("DELETE FROM staff_availability_days WHERE staff_id=3")
-    .run();
+  await checkCompletion(false, true);
   await db.prepare("DELETE FROM event_days").run();
-  await checkCompletion(false);
+  await checkCompletion(false, false);
 });
