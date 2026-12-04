@@ -119,8 +119,34 @@ availabilityEditor(
     const schedule = editor.getByRole("figure", {
       name: /当日のスケジュール.*12月7日/,
     });
-    for (const label of ["08:00", "18:00", "09:00–10:00"])
-      await expect(schedule.getByText(label, { exact: true })).toBeVisible();
+    for (const label of ["08:00", "18:00", "09:00–10:00"]) {
+      const time = schedule.getByText(label, { exact: true });
+      try {
+        await expect(time).toBeVisible();
+      } catch (error) {
+        const geometry = await time.evaluateAll((matches) =>
+          matches.map((element) => {
+            const ancestors = [];
+            for (let node: Element | null = element; node; node = node.parentElement) {
+              const { display, visibility, contentVisibility, fontSize } = getComputedStyle(node);
+              const { x, y, width, height } = node.getBoundingClientRect();
+              ancestors.push({
+                tag: node.tagName, display, visibility, contentVisibility, fontSize,
+                x, y, width, height, hidden: node.hasAttribute("hidden"),
+              });
+              if (node.tagName === "FIELDSET") break;
+            }
+            return {
+              ancestors,
+              expandedDays: element.closest("fieldset")?.querySelectorAll('button[aria-expanded="true"]').length,
+              viewport: [innerWidth, innerHeight],
+            };
+          }),
+        );
+        console.error("Schedule time label layout", label, JSON.stringify(geometry));
+        throw error;
+      }
+    }
     await revealAvailabilityChart(days);
     await compareScreenshot(days, "availability-days.png");
     await revealAvailabilityChart(schedule);

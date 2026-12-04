@@ -335,7 +335,9 @@ test.describe("administrator's private shift preview", () => {
         },
       );
       await apply.click();
-      await expect(page.getByRole("alert")).toContainText("テスト用の保存失敗");
+      await expect(
+        page.getByRole("region", { name: "希望時間帯", exact: true }).getByRole("alert"),
+      ).toContainText("テスト用の保存失敗");
       await expect(first).toHaveAccessibleName(/未入力/);
       await expect(
         page.getByRole("radio", { name: "この日は参加しない" }),

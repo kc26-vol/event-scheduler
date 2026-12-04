@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import {
   activityTimestamp,
@@ -232,6 +232,7 @@ export function AvailabilityInput({
   onPendingDaysChange,
   onAllDaysApplied,
   missingDayWarning,
+  saveFeedback,
   disabled,
   showRangeDetails = false,
 }: {
@@ -243,6 +244,7 @@ export function AvailabilityInput({
   onPendingDaysChange?: (dates: string[] | null) => void;
   onAllDaysApplied?: () => void;
   missingDayWarning?: MissingDayWarning | null;
+  saveFeedback?: ReactNode;
   disabled?: boolean;
   showRangeDetails?: boolean;
 }) {
@@ -470,6 +472,7 @@ export function AvailabilityInput({
         disabled={disabled}
         missingDayWarning={missingDayWarning}
       />
+      {!day && saveFeedback}
       {day && (
         <div className={styles.detail}>
           <div className={styles.editHeading}>
@@ -484,6 +487,7 @@ export function AvailabilityInput({
               閉じる
             </button>
           </div>
+          {saveFeedback}
           {(day.meetingPlace || day.notes) && (
             <p className={styles.meeting}>
               {day.meetingPlace && <span>集合場所　{day.meetingPlace}</span>}

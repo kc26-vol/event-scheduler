@@ -488,6 +488,9 @@ function EntryForm({
                 showRangeDetails
                 ranges={ranges}
                 disabled={disabled || !saved.accepting}
+                saveFeedback={busy ? <span role="status">保存中…</span> :
+                  error ? <p role="alert">{error}</p> :
+                  message ? <p className={styles.feedback} role="status">{message}</p> : null}
                 onPendingDaysChange={rememberTime}
                 onAllDaysApplied={() => setFocusFinalAction(true)}
                 onSaveDay={saveDay}
@@ -548,14 +551,9 @@ function EntryForm({
       {saved.accepting && (
         <div className={availability ? styles.scheduleFooter : styles.footer}>
           {availability ? (
-            <div>
-              {busy && <span role="status">保存中…</span>}
-              {message && <p className={styles.feedback} role="status">{message}</p>}
-              {error && <p role="alert">{error}</p>}
-              {confirmedMissing === missingKey && missingDates.length > 0 && (
-                <p className={styles.hint} role="status">未入力の日が{missingDates.length}日あります。</p>
-              )}
-            </div>
+            confirmedMissing === missingKey && missingDates.length > 0 && (
+              <p className={styles.hint} role="status">未入力の日が{missingDates.length}日あります。</p>
+            )
           ) : (
             <span>
               選択したセッション　<strong>{choices.length} 件</strong>

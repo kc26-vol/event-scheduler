@@ -346,11 +346,3 @@
 .scheduleFooter .actions {
   margin-inline-start: auto;
 }
-.scheduleFooter {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  background: var(--surface);
-  padding: 12px 0;
-  box-shadow: 0 -3px 0 var(--surface);
-}
