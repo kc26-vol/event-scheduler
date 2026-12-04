@@ -38,6 +38,7 @@ async function seedSession(
     data: {
       title,
       kind,
+      program_format: kind === "program" ? "talk" : "other",
       speaker: "",
       room_id: 1,
       required_staff: 1,
@@ -201,6 +202,9 @@ test(
         const editor = page.getByRole("dialog");
         await editor.getByLabel("セッション名", { exact: true }).fill(first);
         await editor
+          .getByRole("combobox", { name: "プログラム種別（シフト希望）" })
+          .selectOption("talk");
+        await editor
           .getByLabel("開始", { exact: true })
           .fill("2026-12-07T11:00");
         await editor
@@ -212,7 +216,11 @@ test(
         const created = (await sessions(request)).find(
           (s) => s.title === first,
         );
-        expect(created).toMatchObject({ kind: "program", required_staff: 0 });
+        expect(created).toMatchObject({
+          kind: "program",
+          program_format: "talk",
+          required_staff: 0,
+        });
 
         await page.getByLabel("検索", { exact: true }).fill("地域連携");
         const day = page.getByRole("combobox", { name: /^日付/ });

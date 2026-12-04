@@ -15,17 +15,10 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { visualFixtureOrigin } from "./visual-origin.mjs";
 
 const web = fileURLToPath(new URL("../", import.meta.url));
-const origin = new URL(process.env.E2E_BASE_URL || "http://127.0.0.1:4173");
-if (
-  origin.protocol !== "http:" ||
-  origin.hostname !== "127.0.0.1" ||
-  !origin.port ||
-  origin.port === "3000" ||
-  origin.href !== origin.origin + "/"
-)
-  throw Error("E2E_BASE_URL must be a dedicated HTTP port on 127.0.0.1.");
+const origin = visualFixtureOrigin();
 
 await access(join(web, ".open-next/worker.js"));
 const probe = createServer();
@@ -70,6 +63,7 @@ async function wrangler(args) {
 const identities = [
   { file: "staff", account: 1 },
   { file: "admin", account: 2 },
+  { file: "admin-preview", account: 2 },
   { file: "member-editor", account: 5 },
   { file: "rated-editor", account: 6 },
 ];
@@ -114,7 +108,7 @@ try {
       domain: origin.hostname,
       path: "/",
       sameSite: "Lax",
-      secure: false,
+      secure: true,
       expires,
     };
     const storageState = {
@@ -158,6 +152,8 @@ try {
   ]);
   await wrangler([
     "dev",
+    "--local-protocol",
+    "https",
     "--ip",
     origin.hostname,
     "--port",

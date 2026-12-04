@@ -234,10 +234,10 @@ test.describe("member profile with an operator assessment", () => {
 });
 
 test.describe("administrator's private shift preview", () => {
-  test.use({ storageState: ".e2e/admin.json" });
+  test.use({ storageState: ".e2e/admin-preview.json" });
   test.afterEach(async ({ request }) => {
     await expect(
-      await request.post("/auth/development-view", { data: { role: "admin" } }),
+      await request.post("/auth/shift-preview", { data: { role: "admin" } }),
     ).toBeOK();
   });
   test(
