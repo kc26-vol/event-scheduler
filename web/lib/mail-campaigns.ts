@@ -1,4 +1,5 @@
 import { cookie, digest, emailAddress, type Account } from "./accounts";
+import { appOrigin } from "./app-origin";
 import { check, HttpError, type Bindings } from "./db";
 import { mailAudienceSql } from "./mail-audience";
 import { retryFailedNoticeRecipients } from "./notice-dispatch";
@@ -8,7 +9,12 @@ export type MailScope = "roster" | "manual" | "combined";
 export type MailDeliveryStatus =
   "queued" | "claimed" | "provider_accepted" | "failed" | "skipped" | "unknown";
 export type MailExclusion =
-  "opted_out" | "admin_stopped" | "inactive" | "removed" | "completed";
+  | "opted_out"
+  | "admin_stopped"
+  | "inactive"
+  | "removed"
+  | "completed"
+  | "excluded_by_sender";
 export type MailTemplate = {
   kind: MailKind;
   subject: string;
@@ -26,6 +32,9 @@ export type MailRecipient = {
 };
 export type MailPreview = {
   template: MailTemplate;
+  deliveryText: string;
+  myPageLink: string;
+  myPageLinkStart: number;
   token: string;
   people: number;
   rosterPeople: number;
@@ -67,7 +76,11 @@ export type MailCampaignDetail = MailCampaignSummary & {
   recipients: MailDelivery[];
 };
 
-type Audience = { scope: MailScope; emails: string[] };
+type Audience = {
+  scope: MailScope;
+  emails: string[];
+  excludedEmails: string[];
+};
 type Input = Record<string, unknown>;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const statuses: MailDeliveryStatus[] = [
@@ -80,7 +93,10 @@ const statuses: MailDeliveryStatus[] = [
 ];
 const adminSession = `EXISTS(SELECT 1 FROM login_sessions s JOIN login_accounts actor ON actor.id=s.account_id
   WHERE s.token_hash=? AND s.expires_at>unixepoch() AND s.shift_preview IS NULL AND actor.id=? AND actor.active=1 AND actor.role='admin')`;
-const audienceJson = `SELECT json_group_array(json_array(accountId,staffId,name,email,source,reason) ORDER BY email) AS snapshot FROM (${mailAudienceSql})`;
+const audienceJson = `WITH candidates AS (${mailAudienceSql}), excluded AS (SELECT value AS email FROM json_each(?))
+  SELECT json_group_array(json_array(accountId,staffId,name,email,source,
+    coalesce(reason, CASE WHEN email IN (SELECT email FROM excluded) THEN 'excluded_by_sender' END)
+  ) ORDER BY email) AS snapshot FROM candidates`;
 const templateSql =
   "SELECT kind,subject,text,version FROM notice_templates WHERE kind=?";
 
@@ -105,15 +121,9 @@ function kindOf(value: unknown): MailKind {
   );
   return value;
 }
-function audienceOf(input: Input): Audience {
-  const scope = input.scope ?? "roster",
-    values = input.emails ?? [];
-  check(
-    scope === "roster" || scope === "manual" || scope === "combined",
-    "送信対象を確認してください",
-  );
+function normalizedEmails(values: unknown): string[] {
   check(Array.isArray(values), "送信先を確認してください");
-  const emails = [
+  return [
     ...new Set(
       values.map((value) => {
         check(
@@ -124,12 +134,30 @@ function audienceOf(input: Input): Audience {
       }),
     ),
   ].sort();
+}
+function audienceOf(input: Input): Audience {
+  const scope = input.scope ?? "roster";
+  check(
+    scope === "roster" || scope === "manual" || scope === "combined",
+    "送信対象を確認してください",
+  );
+  const emails = normalizedEmails(input.emails ?? []);
+  const excludedEmails = normalizedEmails(
+    input.excludedEmails === undefined ? [] : input.excludedEmails,
+  );
   check(
     scope !== "roster" || !emails.length,
     "手入力した宛先の送信方法を確認してください",
   );
   check(scope !== "manual" || emails.length, "手入力の宛先を追加してください");
-  return { scope, emails };
+  return { scope, emails, excludedEmails };
+}
+
+// Preserve existing campaign receipt fingerprints when no addresses are excluded.
+function audienceKey({ scope, emails, excludedEmails }: Audience) {
+  return excludedEmails.length
+    ? [scope, emails, excludedEmails]
+    : [scope, emails];
 }
 async function inputOf(req: Request): Promise<Input> {
   check(
@@ -159,14 +187,56 @@ function templateContent(input: Input) {
   );
   return { subject: subject.trim(), text: text.trim() };
 }
+function textWithMyPage(text: string, base: string) {
+  const target = new URL("/#shift-preference-summary", base);
+  const instruction =
+    "以下のリンクからマイページを開き、シフト希望を登録・更新してください。";
+  const hasInstruction = text.includes(instruction);
+  for (const match of text.matchAll(
+    /https?:\/\/[^\s<>()"'「」『』【】（）［］、。]+/gi,
+  )) {
+    const link = match[0].replace(/[.,;!?]+$/, "");
+    const url = URL.parse(link);
+    if (
+      url?.origin === target.origin &&
+      url.pathname === target.pathname &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      (!url.hash || url.hash === target.hash)
+    ) {
+      const prefix = hasInstruction ? "" : instruction + "\n\n";
+      return {
+        deliveryText: prefix + text,
+        myPageLink: link,
+        myPageLinkStart: prefix.length + match.index,
+      };
+    }
+  }
+  const prefix = text ? text + "\n\n" : "";
+  const deliveryText =
+    prefix + (hasInstruction ? "" : instruction + "\n") + target.href;
+  return {
+    deliveryText,
+    myPageLink: target.href,
+    myPageLinkStart: deliveryText.length - target.href.length,
+  };
+}
+
 async function preview(
-  db: D1Database,
+  env: Bindings,
   actorId: number,
   session: string,
   kind: MailKind,
   audience: Audience,
 ) {
-  const args = [audience.scope, JSON.stringify(audience.emails), kind] as const;
+  const args = [
+    audience.scope,
+    JSON.stringify(audience.emails),
+    kind,
+    JSON.stringify(audience.excludedEmails),
+  ] as const;
+  const db = env.DB;
   const [templates, rec] = await readForAdmin(db, actorId, session, [
     db.prepare(templateSql).bind(kind),
     db.prepare(audienceJson).bind(...args),
@@ -201,14 +271,16 @@ async function preview(
   const rosterPeople = new Set(
     eligible.flatMap((r) => (r.staffId === null ? [] : [r.staffId])),
   ).size;
+  const delivery = textWithMyPage(template.text, appOrigin(env));
   const value: MailPreview = {
     template,
+    ...delivery,
     token: digest(
       JSON.stringify([
         actorId,
         template,
-        audience.scope,
-        audience.emails,
+        delivery.deliveryText,
+        ...audienceKey(audience),
         snapshot,
       ]),
     ),
@@ -266,7 +338,7 @@ async function confirm(
   );
   const id = input.requestId.toLowerCase();
   const fingerprint = digest(
-    JSON.stringify([input.token, kind, audience.scope, audience.emails]),
+    JSON.stringify([input.token, kind, ...audienceKey(audience)]),
   );
   const receiptSql =
     "SELECT actor_id,preview_hash FROM notice_campaigns WHERE id=?";
@@ -283,7 +355,7 @@ async function confirm(
   ]);
   if (receipts.results[0]) return receipt(receipts.results[0]);
   const { value, snapshot, args } = await preview(
-    env.DB,
+    env,
     actor.id,
     session,
     kind,
@@ -311,12 +383,13 @@ async function confirm(
     env.DB.prepare(`SELECT 1 WHERE ${adminSession}`).bind(session, actor.id),
     env.DB.prepare(
       `INSERT INTO notice_campaigns(id,kind,scope,subject,text,actor_id,preview_hash)
-      SELECT ?,t.kind,?,t.subject,t.text,?,? FROM notice_templates t WHERE t.kind=? AND t.version=? AND t.subject=? AND t.text=?
+      SELECT ?,t.kind,?,t.subject,?,?,? FROM notice_templates t WHERE t.kind=? AND t.version=? AND t.subject=? AND t.text=?
       AND ${adminSession} AND (${audienceJson})=?
       ON CONFLICT(id) DO NOTHING`,
     ).bind(
       id,
       audience.scope,
+      value.deliveryText,
       actor.id,
       fingerprint,
       kind,
@@ -399,7 +472,7 @@ export async function mailCampaignRoute(
     );
     const audience = audienceOf(req.method === "GET" ? {} : await inputOf(req));
     return Response.json(
-      (await preview(db, actor.id, session, kindOf(arg), audience)).value,
+      (await preview(env, actor.id, session, kindOf(arg), audience)).value,
     );
   }
   if (!parts.length) {

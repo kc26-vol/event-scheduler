@@ -350,3 +350,68 @@
   display: block;
   color: var(--success);
 }
+
+.picker,
+.addressEntry {
+  display: grid;
+  gap: 0.44rem 0.7rem;
+  align-items: end;
+  min-width: 0;
+}
+.picker {
+  grid-template-columns: minmax(7rem, 0.7fr) minmax(10rem, 1.3fr) auto;
+}
+.picker > label,
+.picker select,
+.addressEntry > textarea {
+  width: 100%;
+  min-width: 0;
+}
+.pickerError,
+.addressEntry > label {
+  grid-column: 1 / -1;
+}
+.addressEntry {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.address {
+  font-weight: 600;
+}
+.confirmLabel {
+  margin-block: 0.9rem 0.25rem;
+  font-size: 0.9rem;
+}
+.confirmRecipients {
+  max-height: min(13rem, 26dvh);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--outline);
+  border-radius: 6px;
+  list-style: none;
+}
+.confirmRecipients li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.65rem;
+  padding: 0.38rem 0.65rem;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.confirmRecipients li + li {
+  border-top: 1px solid var(--outline);
+}
+.confirmRecipients li span:first-child:not(:last-child) {
+  color: var(--muted);
+}
+@media (max-width: 40rem) {
+  .picker,
+  .addressEntry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .picker > button,
+  .addressEntry > button {
+    justify-self: end;
+    min-height: 44px;
+  }
+}

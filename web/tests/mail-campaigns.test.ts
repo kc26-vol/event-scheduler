@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { randomUUID } from "node:crypto";
+import { digest } from "../lib/accounts";
+import type { SchedulerMail } from "../lib/db";
 import { dispatchNoticeCampaigns } from "../lib/notice-dispatch";
 import { seedLocalAdmin } from "../scripts/seed-admin.mjs";
 import { scheduler, request, loginFixture } from "./scheduler-fixture";
@@ -12,7 +14,7 @@ import type {
 } from "../lib/mail-campaigns";
 
 async function setup(t: TestContext) {
-  const send = t.mock.fn(async () => {});
+  const send = t.mock.fn(async (_message: SchedulerMail) => {});
   const env = {
     ...(await scheduler(t)),
     MAILER: { send },
@@ -61,8 +63,13 @@ async function setup(t: TestContext) {
     kind = "announcement",
     scope = "roster",
     emails: string[] = [],
+    excludedEmails?: string[],
   ) => {
-    const r = await call("/preview/" + kind, "POST", { scope, emails });
+    const r = await call("/preview/" + kind, "POST", {
+      scope,
+      emails,
+      excludedEmails,
+    });
     assert.equal(r.status, 200, await r.clone().text());
     return r.json() as Promise<MailPreview>;
   };
@@ -231,6 +238,227 @@ test("roster, manual and reminder previews deduplicate aliases and honor opt out
   assert.equal(send.mock.callCount(), 0);
 });
 
+test("recipient edits affect only the reviewed campaign, retaining suppressions and separate aliases", async (t) => {
+  const { env, preview, call, send } = await setup(t);
+  const alias = "one-alias@example.test";
+  const blocked = "two@example.test";
+  const external = "outside@example.test";
+  const unused = "unused@example.test";
+  await env.DB.prepare(
+    "INSERT INTO notice_address_preferences(email,owner_stopped,version) VALUES(?,1,1)",
+  )
+    .bind(blocked)
+    .run();
+  const scope = "combined";
+  const emails = [external, alias];
+  const excludedEmails = [alias, blocked, unused];
+  const initial = await preview("announcement", scope, emails);
+  const edited = await preview("announcement", scope, emails, excludedEmails);
+  const normalized = await preview("announcement", scope, emails, [
+    unused,
+    blocked,
+    alias.toUpperCase(),
+    " " + alias + " ",
+  ]);
+  assert.deepEqual(normalized, edited);
+  assert.equal(edited.addresses, 3);
+  assert.equal(edited.skipped, 2);
+  assert.equal(
+    edited.recipients.find((r) => r.email === alias)?.reason,
+    "excluded_by_sender",
+  );
+  assert.equal(
+    edited.recipients.find((r) => r.email === blocked)?.reason,
+    "opted_out",
+  );
+  assert.ok(!edited.recipients.some((r) => r.email === unused));
+  const reminder = await preview("reminder", scope, emails, [alias]);
+  assert.equal(
+    reminder.recipients.find((r) => r.email === alias)?.reason,
+    "completed",
+  );
+  assert.deepEqual(await preview("announcement", scope, emails, []), initial);
+
+  const id = randomUUID();
+  const payload = {
+    kind: "announcement",
+    scope,
+    emails,
+    excludedEmails,
+    token: edited.token,
+    requestId: id,
+    confirmed: true,
+  };
+  assert.equal(
+    (await call("", "POST", { ...payload, token: initial.token })).status,
+    409,
+  );
+  assert.equal(
+    (await call("", "POST", { ...payload, excludedEmails: [] })).status,
+    409,
+  );
+  assert.equal((await call("", "POST", payload)).status, 200);
+  assert.equal((await call("", "POST", payload)).status, 200);
+  assert.equal(
+    (await call("", "POST", { ...payload, excludedEmails: [alias, blocked] }))
+      .status,
+    409,
+  );
+  assert.equal(send.mock.callCount(), 0);
+  await dispatchNoticeCampaigns(env);
+  assert.deepEqual(
+    send.mock.calls.map(({ arguments: [m] }) => "to" in m && m.to).sort(),
+    ["one@example.test", external, "three@example.test"],
+  );
+  assert.ok(
+    send.mock.calls.every(
+      ({ arguments: [message] }) => message.text === edited.deliveryText,
+    ),
+  );
+  const detail = (await (await call("/" + id)).json()) as MailCampaignDetail;
+  assert.equal(detail.text, edited.deliveryText);
+  assert.deepEqual(
+    detail.recipients
+      .filter((r) => r.status === "skipped")
+      .map((r) => [r.email, r.reason, r.attempts]),
+    [
+      [alias, "excluded_by_sender", 0],
+      [blocked, "opted_out", 0],
+    ],
+  );
+  assert.deepEqual(await preview("announcement", scope, emails), initial);
+});
+
+test("reviewed mail includes the configured My Page link in both templates and preserves the administrator's draft", async (t) => {
+  const { env, admin, preview, call } = await setup(t);
+  const page = "https://scheduler.test/#shift-preference-summary";
+  const instruction =
+    "以下のリンクからマイページを開き、シフト希望を登録・更新してください。";
+  for (const kind of ["announcement", "reminder"]) {
+    const reviewed = await preview(kind);
+    assert.equal(
+      reviewed.deliveryText,
+      reviewed.template.text + "\n\n" + instruction + "\n" + page,
+    );
+    assert.equal(reviewed.myPageLink, page);
+    assert.equal(reviewed.deliveryText.slice(reviewed.myPageLinkStart), page);
+    const draft = (await (
+      await call("/templates/" + kind)
+    ).json()) as MailTemplate;
+    assert.equal(draft.text, reviewed.template.text);
+  }
+
+  const setBody = async (text: string) => {
+    const { template } = await preview();
+    assert.equal(
+      (
+        await call("/templates/announcement", "PUT", {
+          version: template.version,
+          subject: template.subject,
+          text,
+        })
+      ).status,
+      200,
+    );
+    return preview();
+  };
+  const link = "https://SCHEDULER.test";
+  const custom =
+    "詳しくは " +
+    link +
+    "/sessions をご覧ください。マイページは「" +
+    link +
+    "」です。";
+  const withCustomLink = await setBody(custom);
+  assert.equal(withCustomLink.deliveryText, instruction + "\n\n" + custom);
+  assert.equal(withCustomLink.myPageLink, link);
+  assert.equal(
+    withCustomLink.myPageLinkStart,
+    withCustomLink.deliveryText.lastIndexOf(link),
+  );
+  const complete = instruction + "\n" + page;
+  assert.equal((await setBody(complete)).deliveryText, complete);
+  assert.equal(
+    (await setBody(instruction)).deliveryText,
+    instruction + "\n\n" + page,
+  );
+  const explicit = await setBody(custom);
+  const payload = {
+    kind: "announcement",
+    requestId: randomUUID(),
+    token: explicit.token,
+    confirmed: true,
+  };
+  const alt = { ...env, APP_ORIGIN: "https://stg.scheduler.test" };
+  const changed = await request(
+    alt,
+    "/api/mail-campaigns",
+    "POST",
+    payload,
+    admin,
+  );
+  assert.equal(changed.status, 409);
+  const otherOrigin: MailPreview = await (
+    await request(
+      alt,
+      "/api/mail-campaigns/preview/announcement",
+      "GET",
+      undefined,
+      admin,
+    )
+  ).json();
+  assert.ok(
+    otherOrigin.deliveryText.endsWith(
+      "https://stg.scheduler.test/#shift-preference-summary",
+    ),
+  );
+  assert.notEqual(otherOrigin.token, explicit.token);
+  const unsafe = { ...env, APP_ORIGIN: "http://stg.scheduler.test" };
+  assert.equal(
+    (
+      await request(
+        unsafe,
+        "/api/mail-campaigns/preview/announcement",
+        "GET",
+        undefined,
+        admin,
+      )
+    ).status,
+    503,
+  );
+});
+
+test("an empty final recipient list cannot be confirmed, and malformed exclusions do not fall back to sending", async (t) => {
+  const { call, preview, send } = await setup(t);
+  const path = "/preview/announcement";
+  for (const excludedEmails of [
+    null,
+    "one@example.test",
+    ["broken"],
+    ["a@example.test,b@example.test"],
+  ]) {
+    assert.equal((await call(path, "POST", { excludedEmails })).status, 400);
+  }
+  const emails = ["guest@example.test"];
+  const audience = { scope: "manual", emails, excludedEmails: emails };
+  const empty = await preview("announcement", audience.scope, emails, emails);
+  assert.equal(empty.addresses, 0);
+  assert.equal(
+    (
+      await call("", "POST", {
+        ...audience,
+        kind: "announcement",
+        confirmed: true,
+        token: empty.token,
+        requestId: randomUUID(),
+      })
+    ).status,
+    409,
+  );
+  assert.deepEqual(await (await call("")).json(), []);
+  assert.equal(send.mock.callCount(), 0);
+});
+
 test("confirmation is explicit and atomic, rejects changed audiences and queues once for concurrent identical requests", async (t) => {
   const { env, admin, call, preview, send } = await setup(t);
   const scope = "combined",
@@ -298,11 +526,28 @@ test("confirmation is explicit and atomic, rejects changed audiences and queues 
   const detail = (await (
     await call("/" + history.id)
   ).json()) as MailCampaignDetail;
-  assert.equal(detail.text, edit.text);
+  assert.equal(current.template.text, edit.text);
+  assert.equal(detail.text, current.deliveryText);
   assert.equal(detail.recipients.length, 5);
   assert.equal(
     detail.recipients.find((r) => r.email === "one-alias@example.test")?.reason,
     "opted_out",
+  );
+  const receipt = await env.DB.prepare(
+    "SELECT preview_hash FROM notice_campaigns WHERE id=?",
+  )
+    .bind(body.requestId)
+    .first<string>("preview_hash");
+  assert.equal(
+    receipt,
+    digest(
+      JSON.stringify([
+        current.token,
+        body.kind,
+        scope,
+        emails.map((email) => email.toLowerCase()).sort(),
+      ]),
+    ),
   );
   // Even an already accepted request never creates another campaign or sends synchronously.
   await env.DB.prepare("UPDATE login_accounts SET active=0 WHERE id=31").run();
