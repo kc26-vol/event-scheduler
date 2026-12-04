@@ -223,7 +223,7 @@ async function verifyPreferenceDrafts(page, date) {
     await start.waitFor();
     assert.equal(await start.inputValue(), "09");
     await page.getByRole("radio", { name: "この日は参加しない" }).check();
-    await page.getByRole("status").filter({ hasText: "未保存" }).waitFor();
+    assert.ok(await save.isDisabled());
 
     snapshot = {
       ...original,
@@ -848,9 +848,23 @@ async function verifyShiftPreferences(
     0,
   );
   const addTime = staffPage.getByRole("button", {
-    name: "続けて時間帯を入力",
+    name: "この時間帯を追加",
+    exact: true,
+  });
+  const applyDay = staffPage.getByRole("button", {
+    name: "この日の回答を適用",
+    exact: true,
+  });
+  const applyExclusion = staffPage.getByRole("button", {
+    name: "この時間帯を除く",
+    exact: true,
+  });
+  const discardTime = staffPage.getByRole("button", {
+    name: "この日の入力を取り消す",
+    exact: true,
   });
   const submitTimes = "希望時間帯を登録";
+  const submitHours = staffPage.getByRole("button", { name: submitTimes, exact: true });
   function clockControls(label) {
     const hour = staffPage.getByRole("combobox", {
       name: label + "の時",
@@ -913,20 +927,26 @@ async function verifyShiftPreferences(
   assert.equal(await endTime.value(), "24:00");
   assert.ok(await endTime.minute.isDisabled());
   const midnightDetails = staffPage.getByText("時間帯の明細（1件）", { exact: true });
+  assert.equal(await midnightDetails.count(), 0);
+  assert.ok(await submitHours.isDisabled());
+  await addTime.click();
   await midnightDetails.click();
   await staffPage
     .locator(".availability-list")
     .getByText(/13:00 〜 24:00$/)
     .waitFor();
-  await midnightDetails.click();
+  await startTime.select("09:00");
+  await endTime.select("11:00");
+  await staffPage.getByRole("button", { name: /13:00 〜 24:00の活動可能を削除/ }).click();
+  await midnightDetails.waitFor({ state: "detached" });
+  assert.equal(await startTime.value(), "09:00");
+  assert.equal(await endTime.value(), "11:00");
+  assert.ok(await submitHours.isDisabled());
+  await startTime.select("13:00");
   await endTime.hour.selectOption("13");
   assert.equal(await endTime.minute.locator('option[value="00"]').count(), 0);
   assert.equal(await endTime.minute.locator('option[value="10"]').count(), 1);
   assert.equal(await endTime.minute.inputValue(), "");
-  const submitHours = staffPage.getByRole("button", {
-    name: submitTimes,
-    exact: true,
-  });
   assert.ok(await addTime.isDisabled());
   assert.ok(await submitHours.isDisabled());
   assert.match(
@@ -935,27 +955,28 @@ async function verifyShiftPreferences(
   );
   await endTime.select("14:00");
   assert.ok(await addTime.isEnabled());
-  assert.ok(await submitHours.isEnabled());
+  assert.ok(await submitHours.isDisabled());
   await startTime.select("09:00");
-  await endTime.select("11:00");
+  await endTime.select("10:40");
   await addTime.click();
   await startTime.select("10:30");
   await endTime.select("11:20");
-  await detailBar.getByText("09:00–11:20", { exact: true }).waitFor();
+  await detailBar.getByText("09:00–10:40", { exact: true }).waitFor();
+  await discardTime.click();
+  await startTime.select("10:30");
+  await endTime.select("11:00");
+  await addTime.click();
+  await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
   assert.match(
     await dayRow(firstEventDay).getAttribute("aria-label"),
-    /活動可能 09:00–11:20/,
+    /活動可能 09:00–11:00/,
   );
   const breakdown = staffPage.getByText("時間帯の明細（1件）", { exact: true });
   await breakdown.click();
   await staffPage
     .locator(".availability-list")
-    .getByText(/09:00 〜 11:20/)
+    .getByText(/09:00 〜 11:00/)
     .waitFor();
-  await staffPage
-    .getByRole("button", { name: "この日の入力を取り消す" })
-    .click();
-  await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
   await breakdown.click();
   await removeTime.check();
   await startTime.select("10:00");
@@ -989,6 +1010,8 @@ async function verifyShiftPreferences(
   await allDay.check();
   assert.equal(await startTime.hour.count(), 0);
   assert.equal(await endTime.hour.count(), 0);
+  assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /未入力/);
+  await applyDay.click();
   await detailBar.getByText("参加なし", { exact: true }).waitFor();
   assert.ok(
     await staffPage.getByRole("button", { name: submitTimes }).isDisabled(),
@@ -997,6 +1020,9 @@ async function verifyShiftPreferences(
   assert.ok(await removeTime.isChecked());
   assert.equal(await startTime.value(), "10:00");
   await endTime.select("10:30");
+  await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
+  assert.ok(await submitHours.isDisabled());
+  await applyExclusion.click();
   await detailBar
     .getByText("09:00–10:00、10:30–11:00", { exact: true })
     .waitFor();
@@ -1055,6 +1081,8 @@ async function verifyShiftPreferences(
   await fullDay.check();
   assert.equal(await startTime.value(), "07:15");
   assert.equal(await endTime.value(), "19:15");
+  await detailBar.getByText("参加なし", { exact: true }).waitFor();
+  await applyDay.click();
   await detailBar.getByText("07:15–19:15", { exact: true }).waitFor();
   await submitPreferenceTask(staffPage, "希望時間帯を更新", firstDayPath);
   await staffPage.goto(url + availabilityPath);
@@ -1131,6 +1159,7 @@ async function verifyShiftPreferences(
   await chooseActivityDay(secondEventDay);
   assert.ok(await fullDay.isChecked());
   await allDay.check();
+  await applyDay.click();
   await submitPreferenceTask(staffPage, "希望時間帯を更新", firstDayPath);
   await staffPage.goto(url + "/");
 

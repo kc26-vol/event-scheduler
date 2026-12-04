@@ -36,12 +36,17 @@ test(
     await expect(days.getByRole("button")).toHaveCount(4);
     await days.getByRole("button", { name: /12月6日/ }).tap();
     await editor.getByRole("radio", { name: "この日は参加しない" }).check();
+    await editor.getByRole("button", { name: "この日の回答を適用" }).tap();
     await days.getByRole("button", { name: /12月7日/ }).tap();
     await editor.getByRole("radio", { name: "時間帯を指定" }).check();
     await editor.getByRole("combobox", { name: "開始の時" }).selectOption("09");
     await editor.getByRole("combobox", { name: "開始の分" }).selectOption("00");
     await editor.getByRole("combobox", { name: "終了の時" }).selectOption("10");
     await editor.getByRole("combobox", { name: "終了の分" }).selectOption("00");
+    await expect(
+      days.getByRole("button", { name: /12月7日.*未入力/ }),
+    ).toBeVisible();
+    await editor.getByRole("button", { name: "この時間帯を追加" }).tap();
     await expect(
       days.getByRole("button", { name: /12月6日.*参加なし/ }),
     ).toBeVisible();
@@ -58,6 +63,10 @@ test(
     // Missing or changed baselines have already failed the comparison above.
     if (test.info().errors.length === 0) {
       await editor.getByRole("radio", { name: "終日活動可能" }).check();
+      await expect(
+        schedule.getByText("09:00–10:00", { exact: true }),
+      ).toBeVisible();
+      await editor.getByRole("button", { name: "この日の回答を適用" }).tap();
       await expect(
         schedule.getByText("08:00–18:00", { exact: true }),
       ).toBeVisible();

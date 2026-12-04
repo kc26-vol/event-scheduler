@@ -561,7 +561,7 @@ export default function Manager({
           <h2>{extra.name || extra.title}</h2>
           {feedback}
           {resource === "staffs" ? (
-            <StaffDetails id={extra.id} data={data} task={dialogTask} />
+            <StaffDetails id={extra.id} data={data} task={dialogTask} busy={busy} />
           ) : (
             <Talks id={extra.id} data={data} task={dialogTask} />
           )}
@@ -574,10 +574,12 @@ function StaffDetails({
   id,
   data,
   task,
+  busy,
 }: {
   id: number;
   data: Schedule;
   task: Task;
+  busy: boolean;
 }) {
   const st = data.staffs.find((s) => s.id === id)!;
   const days = activityDays(data.sessions, data.groups);
@@ -594,6 +596,7 @@ function StaffDetails({
       )}
       <h3>活動時間（日本時間）</h3>
       <AvailabilityInput
+        disabled={busy}
         showRangeDetails
         days={days}
         ranges={st.availabilities}
