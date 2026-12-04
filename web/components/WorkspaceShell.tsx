@@ -14,7 +14,7 @@ export const sessionAdminPages = [
 export const workspaceLinks = [
   ["/", "マイページ", "home"],
   ["/profile", "プロフィール設定", "profile"],
-  ["/shift-preferences", "シフト希望", "shifts"],
+  ["/shift-preferences", "セッション希望", "shifts"],
   ["/schedule", "全体スケジュール", "schedule"],
   ["/members", "メンバー一覧", "members"],
   ["/staff-detail", "スタッフ別担当", "staff"],

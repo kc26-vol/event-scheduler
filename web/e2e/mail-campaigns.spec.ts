@@ -143,7 +143,7 @@ test(
       });
     });
     const draft = page.getByRole("region", {
-      name: "シフト希望の案内の文面",
+      name: "セッション希望の案内の文面",
       exact: true,
     });
     const reminder = page.getByRole("region", {

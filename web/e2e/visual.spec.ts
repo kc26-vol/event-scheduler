@@ -21,7 +21,7 @@ test(
     await page.goto("/");
     const todos = page.getByRole("region", { name: "TODO一覧", exact: true });
     const shifts = todos.getByRole("region", {
-      name: "シフト希望",
+      name: "セッション希望",
       exact: true,
     });
     await expect(
@@ -49,7 +49,7 @@ test(
       "/shift-preferences?section=availability",
     );
     await expect(
-      shifts.getByRole("link", { name: /12月7日.*のシフト希望/ }),
+      shifts.getByRole("link", { name: /12月7日.*のセッション希望/ }),
     ).toContainText("未登録");
     await compareScreenshot(todos, "home-todos.png");
     const viewport = page.viewportSize()!;
@@ -156,9 +156,9 @@ test.describe("administrator", () => {
     { tag: "@desktop" },
     async ({ page }) => {
       await page.goto("/settings");
-      const panel = page.getByRole("region", { name: "シフト希望の受付設定" });
+      const panel = page.getByRole("region", { name: "セッション希望の受付設定" });
       const accepting = panel.getByRole("checkbox", {
-        name: "シフト希望を受け付ける",
+        name: "セッション希望を受け付ける",
       });
       const showPeriod = panel.getByRole("checkbox", {
         name: "スタッフ画面に受付期間を表示する",

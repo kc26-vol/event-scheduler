@@ -216,7 +216,7 @@ function summaries(data: Schedule) {
 const noContent = () => new Response(null, { status: 204 });
 async function adminPreferenceGuard(db: D1Database) {
   const { canEditPreferences } = await getPreferenceWindow(db);
-  check(canEditPreferences, "シフト希望の受付を停止しています", 409);
+  check(canEditPreferences, "セッション希望の受付を停止しています", 409);
   return preferenceWindowGuard(db, true);
 }
 function checkAdminPreferenceRanks(

@@ -7,7 +7,7 @@ for (const width of [320, 390, 480]) {
     async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/shift-preferences?day=2026-12-07");
-      const list = page.getByRole("list", { name: "希望できるシフト" });
+      const list = page.getByRole("list", { name: "希望できるセッション" });
       const title = "コミュニティ活動の始め方";
       const row = list.getByRole("listitem").filter({ hasText: title });
       const checkbox = row.getByRole("checkbox");

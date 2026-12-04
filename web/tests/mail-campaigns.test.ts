@@ -333,7 +333,7 @@ test("reviewed mail includes the configured My Page link in both templates and p
   const { env, admin, preview, call } = await setup(t);
   const page = "https://scheduler.test/#shift-preference-summary";
   const instruction =
-    "以下のリンクからマイページを開き、シフト希望を登録・更新してください。";
+    "以下のリンクからマイページを開き、セッション希望を登録・更新してください。";
   for (const kind of ["announcement", "reminder"]) {
     const reviewed = await preview(kind);
     assert.equal(
@@ -382,6 +382,9 @@ test("reviewed mail includes the configured My Page link in both templates and p
     (await setBody(instruction)).deliveryText,
     instruction + "\n\n" + page,
   );
+  const previous = "以下のリンクからマイページを開き、シフト希望を登録・更新してください。";
+  const savedBeforeRename = previous + "\n" + page;
+  assert.equal((await setBody(savedBeforeRename)).deliveryText, savedBeforeRename);
   const explicit = await setBody(custom);
   const payload = {
     kind: "announcement",

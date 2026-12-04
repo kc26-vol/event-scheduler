@@ -84,10 +84,10 @@ function DailyChoices({
     <>
       <div className={styles.filters}>
         <label>
-          シフトを検索
+          セッションを検索
           <input
             type="search"
-            placeholder="シフト名・登壇者・部屋"
+            placeholder="セッション名・登壇者・部屋"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -102,7 +102,7 @@ function DailyChoices({
         </label>
       </div>
       {visible.length > 0 ? (
-        <ul className={styles.choices} aria-label="希望できるシフト">
+        <ul className={styles.choices} aria-label="希望できるセッション">
           {visible.map((s) => {
             const priority = selected.get(s.id);
             const tied = choices.some(
@@ -184,7 +184,7 @@ function DailyChoices({
           })}
         </ul>
       ) : (
-        <p className="shift-muted">条件に一致するシフトはありません。</p>
+        <p className="shift-muted">条件に一致するセッションはありません。</p>
       )}
     </>
   );
@@ -280,10 +280,10 @@ function EntryForm({
   const nextLabel = !next
     ? "マイページに戻る"
     : availability
-      ? "シフト希望登録へ"
+      ? "セッション希望の登録へ"
       : next === "availability"
         ? "希望時間帯の登録へ"
-        : eventDayLabel(next) + "のシフト希望へ";
+        : eventDayLabel(next) + "のセッション希望へ";
   const action = done ? "更新" : "登録";
   const subject = availability
     ? "希望時間帯を"
@@ -363,7 +363,7 @@ function EntryForm({
       }
       setMessage(
         !next
-          ? "シフト希望の登録が完了しました。"
+          ? "セッション希望の登録が完了しました。"
           : "保存しました。次の項目に進むには、再読み込みしてください。",
       );
     } catch (e) {
@@ -379,7 +379,7 @@ function EntryForm({
     <section className={styles.card} aria-labelledby="preference-entry-title">
       <div className={styles.cardHeading}>
         <h2 id="preference-entry-title">
-          {availability ? "希望時間帯" : dayLabel + "のシフト希望"}
+          {availability ? "希望時間帯" : dayLabel + "のセッション希望"}
         </h2>
         <span className={styles.state} data-done={done}>
           {done ? "登録済み" : "未登録"}
@@ -391,7 +391,7 @@ function EntryForm({
         </p>
       )}
       {!availability && sessionDays.length > 1 && (
-        <nav className={styles.dayLinks} aria-label="シフト希望の日程">
+        <nav className={styles.dayLinks} aria-label="セッション希望の日程">
           {sessionDays.map((date) => (
             <a
               key={date}
@@ -442,7 +442,7 @@ function EntryForm({
       ) : saved.accepting ? (
         <>
           <p className={styles.hint}>
-            担当したいシフトを選んで、第1希望から順位を付けてください。選択した順位が重なると、2件の順位が入れ替わります。
+            担当したいセッションを選んで、第1希望から順位を付けてください。選択した順位が重なると、2件の順位が入れ替わります。
           </p>
           <DailyChoices
             sessions={sessions}
@@ -477,7 +477,7 @@ function EntryForm({
         <p className="shift-muted">
           {done
             ? "この日は希望なしで登録済みです。"
-            : "保存したシフト希望はありません。"}
+            : "保存したセッション希望はありません。"}
         </p>
       )}
       {saved.accepting && (
@@ -488,7 +488,7 @@ function EntryForm({
             )
           ) : (
             <span>
-              選択したシフト　<strong>{choices.length} 件</strong>
+              選択したセッション　<strong>{choices.length} 件</strong>
               {draft && "（未保存）"}
             </span>
           )}
@@ -513,7 +513,7 @@ function EntryForm({
       )}
       {!saved.accepting && next && (
         <a className={styles.back} href={nextHref}>
-          {eventDayLabel(next)}のシフト希望を見る →
+          {eventDayLabel(next)}のセッション希望を見る →
         </a>
       )}
       {pendingDays && !stale && saved.accepting && (
@@ -596,7 +596,7 @@ export function PreferenceEntry({
         ref={stepper}
         tabIndex={-1}
         className={styles.stepper}
-        aria-label="シフト希望の登録手順"
+        aria-label="セッション希望の登録手順"
       >
         <li aria-current={step === "availability" ? "step" : undefined}>
           {step === "availability" ? (
@@ -611,7 +611,7 @@ export function PreferenceEntry({
         </li>
         <li aria-current={step !== "availability" ? "step" : undefined}>
           <span>
-            <small>ステップ2</small> シフト希望登録
+            <small>ステップ2</small> セッション希望登録
           </span>
         </li>
       </ol>
@@ -631,10 +631,10 @@ export function PreferenceEntry({
           onSessionDetails={onSessionDetails}
         />
       ) : (
-        <p role="status">この日程に希望を入力できるシフトはありません。</p>
+        <p role="status">この日程に希望を入力できるセッションはありません。</p>
       )}
       {days.length === 0 && (
-        <p className="shift-muted">希望を募集するシフトはまだありません。</p>
+        <p className="shift-muted">希望を募集するセッションはまだありません。</p>
       )}
     </>
   );

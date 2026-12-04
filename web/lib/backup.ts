@@ -413,7 +413,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
         Number.isSafeInteger(entry.staff_id) &&
         entry.staff_id > 0 &&
         typeof entry.event_date === "string",
-      "日ごとのシフト登録状況を確認してください",
+      "日ごとのセッション希望の登録状況を確認してください",
     );
     changes.push(
       insert(db, "staff_shift_day_submissions", {

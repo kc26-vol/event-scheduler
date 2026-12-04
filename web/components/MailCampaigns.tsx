@@ -12,13 +12,13 @@ import css from "./MailCampaigns.module.css";
 
 const base = "/api/mail-campaigns";
 const kinds: Record<MailKind, string> = {
-  announcement: "シフト希望の案内",
+  announcement: "セッション希望の案内",
   reminder: "未提出のリマインド",
 };
 const criteria: Record<MailKind, string> = {
   announcement: "有効なスタッフの登録アドレスが対象です。",
   reminder:
-    "希望時間帯の登録、またはいずれかの日のシフト希望の提出が済んでいないスタッフが対象です。",
+    "希望時間帯の登録、またはいずれかの日のセッション希望の提出が済んでいないスタッフが対象です。",
 };
 type Audience = {
   scope: "roster" | "manual" | "combined";

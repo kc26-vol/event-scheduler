@@ -248,10 +248,10 @@ test.describe("administrator's private shift preview", () => {
       const before = await read<MemberProfileState>(page.request, profile);
       await page.goto("/");
       await page
-        .getByRole("button", { name: "シフト希望をプレビュー" })
+        .getByRole("button", { name: "セッション希望をプレビュー" })
         .click();
       await expect(
-        page.getByText("シフト希望受付中のプレビュー", { exact: true }),
+        page.getByText("セッション希望受付中のプレビュー", { exact: true }),
       ).toBeVisible();
       await page.goto(shift);
       await expect(
@@ -280,7 +280,7 @@ test.describe("administrator's private shift preview", () => {
       expect(saved.availabilities).toHaveLength(1);
       expect(saved).not.toHaveProperty("englishLevel");
       await expect(missing).toHaveCount(0, { timeout: 10000 });
-      await page.getByRole("link", { name: "シフト希望登録へ" }).click();
+      await page.getByRole("link", { name: "セッション希望の登録へ" }).click();
       await expect(page).toHaveURL(/shift-preferences\?day=/);
       await page.goto("/profile");
       await noEnglishQuestion(page);
@@ -288,7 +288,7 @@ test.describe("administrator's private shift preview", () => {
         .getByRole("button", { name: "管理者表示に切り替える" })
         .click();
       await expect(
-        page.getByRole("button", { name: "シフト希望をプレビュー" }),
+        page.getByRole("button", { name: "セッション希望をプレビュー" }),
       ).toBeVisible();
       expect(
         (await read<MemberProfileState>(page.request, profile)).member,

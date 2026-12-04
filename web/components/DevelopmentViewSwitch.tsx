@@ -45,7 +45,7 @@ export function ShiftPreviewButton() {
         onClick={() => switchView("shift-preview", "staff")}
         disabled={busy}
       >
-        シフト希望をプレビュー
+        セッション希望をプレビュー
       </button>
       {error && <p role="alert">{error}</p>}
     </>
@@ -76,12 +76,12 @@ export default function DevelopmentViewSwitch({
             {admin
               ? "管理者表示"
               : previewMode === "shift"
-                ? "シフト希望受付中のプレビュー"
+                ? "セッション希望受付中のプレビュー"
                 : "スタッフ表示のプレビュー"}
           </strong>
           {previewMode && (
             <small>
-              ここで登録したシフト希望は自分だけに表示され、管理者表示に戻ると破棄されます。
+              ここで登録したセッション希望は自分だけに表示され、管理者表示に戻ると破棄されます。
             </small>
           )}
         </div>
@@ -92,7 +92,7 @@ export default function DevelopmentViewSwitch({
               onClick={() => switchView("shift-preview", "staff")}
               disabled={busy}
             >
-              シフト希望をプレビュー
+              セッション希望をプレビュー
             </button>
           )}
           {(canSwitchView || previewMode) && (
