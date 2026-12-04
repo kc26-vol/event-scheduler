@@ -40,7 +40,7 @@ function hoursCtes(oneStaff: boolean) {
   return `
   ${oneStaff ? "preference_owner AS (SELECT ? AS staff_id)," : ""}
   picked AS MATERIALIZED (
-    SELECT staff_id,session_id FROM staff_preferred_sessions ${oneStaff ? `WHERE staff_id=${owner}` : ""}
+    SELECT DISTINCT staff_id,session_id FROM staff_preferred_sessions ${oneStaff ? `WHERE staff_id=${owner}` : ""}
   ),
   picked_program AS MATERIALIZED (
     SELECT s.id,s.event_date,(${requestableSessionSql}) AS requestable,
