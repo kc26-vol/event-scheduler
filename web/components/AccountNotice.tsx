@@ -24,7 +24,7 @@ export default function AccountNotice({
   >([]);
   const [reading, setReading] = useState(false);
   const eligible = (addresses ?? [])
-    .filter((a) => a.enabled)
+    .filter((a) => a.enabled && !a.stagingExcluded)
     .map((a) => a.email);
   async function readAddresses() {
     setReading(true);
@@ -134,7 +134,12 @@ export default function AccountNotice({
               <ul>
                 {addresses?.map((row) => (
                   <li key={row.email}>
-                    {row.email}　{row.enabled ? "配信対象" : "配信停止中"}
+                    {row.email}　
+                    {row.stagingExcluded
+                      ? "ステージングの対象外"
+                      : row.enabled
+                        ? "配信対象"
+                        : "配信停止中"}
                   </li>
                 ))}
               </ul>

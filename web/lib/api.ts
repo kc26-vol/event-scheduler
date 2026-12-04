@@ -129,7 +129,7 @@ async function dispatch(
     if (area === "mail-campaigns")
       return await mailCampaignRoute(req, env, account, parts);
     if (area === "notification-preferences")
-      return await notificationPreferences(req, env.DB, account, parts);
+      return await notificationPreferences(req, env, account, parts);
     if (area === "member-profile" && !parts.length)
       return await memberProfileRoute(req, env, account);
     if (!parts.length && area === "shift-preferences") {

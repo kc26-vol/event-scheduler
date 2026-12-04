@@ -1,5 +1,6 @@
 import { digest, emailAddress } from "./accounts";
 import { check, HttpError, type Bindings } from "./db";
+import { mailAllowedSql } from "./staging-mail";
 
 export const noticeAdminSession = `EXISTS (SELECT 1 FROM login_sessions s JOIN login_accounts actor ON actor.id=s.account_id
   WHERE s.token_hash=? AND s.expires_at>unixepoch() AND s.shift_preview IS NULL
@@ -45,7 +46,7 @@ export async function sendAccountNotice(
   const payloadHash = digest(
     JSON.stringify([accountId, expected, subject.trim(), text.trim()]),
   );
-  const eligible = `NOT EXISTS (SELECT 1 FROM notice_address_preferences p
+  const eligible = `${mailAllowedSql(env, "e.email")} AND NOT EXISTS (SELECT 1 FROM notice_address_preferences p
     WHERE p.email=e.email AND (p.owner_stopped=1 OR p.admin_stopped=1))`;
   // Claim only when the displayed addresses still match the active account at send time.
   const [, claimed, , receipt] = await db.batch<{

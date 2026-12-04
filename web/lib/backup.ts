@@ -23,10 +23,12 @@ import { isEnglishLevel } from "./english-level";
 import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
 import { eventDayRecord } from "./event-days";
 import { validSessionExternalId } from "./session-source";
+import { stagingMailboxKey } from "./staging-mail";
 
 const safeImage = /^uploads\/[\w.-]+\.(jpg|jpeg|gif|webp|png)$/i;
 const maxBytes = 32 * 1024 * 1024;
 const installationSettings = [
+  stagingMailboxKey,
   "reset_password",
   "login_password",
   "setup_completed",

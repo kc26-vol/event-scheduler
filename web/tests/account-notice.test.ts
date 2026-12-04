@@ -351,7 +351,7 @@ test("entering preview in another tab invalidates captured notification privileg
     [alias, ["address"]],
   ] as const)
     await assert.rejects(
-      notificationPreferences(update(target), env.DB, actor, [...parts]),
+      notificationPreferences(update(target), env, actor, [...parts]),
       /再読み込み/,
     );
   assert.equal(

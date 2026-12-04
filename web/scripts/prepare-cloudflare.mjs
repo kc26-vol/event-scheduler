@@ -104,6 +104,9 @@ export async function prepare(
     Object.assign(config, authBindings(auth, workersUrl));
     if (target === "staging") config.vars.DEVELOPMENT_ROLE_SWITCH = "1";
   }
+  if (target === "staging") {
+    config.vars = { ...config.vars, STAGING_MAIL_ONLY: "1" };
+  }
   const databaseName = name + "-v2";
   const databases = await api("/d1/database?name=" + databaseName);
   const db =

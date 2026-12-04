@@ -40,7 +40,7 @@ def test_current_event_round_trip(tmp_path):
             INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(27,'2030-05-11');
             INSERT INTO app_settings(key,value) VALUES('shift_preferences_accepting','1'),
                 ('login_password','fixture-private'),('public_api_github_token','fixture-private'),
-                ('public_api_key','fixture-private'),('public_api_active_snapshot','fixture-pointer');
+                ('staging_mailbox','sink@example.test'),('public_api_key','fixture-private'),('public_api_active_snapshot','fixture-pointer');
             INSERT INTO login_accounts(email,role,staff_id) VALUES('sample@example.test','staff',27);
         """)
         note = "quoted 'schedule'\nline\x00end"

@@ -96,6 +96,7 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       auth,
     );
     assert.equal(result.config.account_id, account);
+    assert.equal(result.config.vars.STAGING_MAIL_ONLY, "1");
     assert.equal(result.config.observability.redact_query_string, true);
     assert.equal(result.config.d1_databases[0].database_id, uuid);
     assert.equal(result.config.d1_databases[0].database_name, name + "-v2");
@@ -125,6 +126,14 @@ test("provision missing environment resources, then reuse their IDs on retry", a
       attempt ? "1234" : undefined,
     );
   }
+  const storageOnly = await prepare(
+    "staging",
+    account,
+    "test-token",
+    request as typeof fetch,
+    null,
+  );
+  assert.equal(storageOnly.config.vars.STAGING_MAIL_ONLY, "1");
   assert.deepEqual(writes, ["/d1/database", "/r2/buckets"]);
   await assert.rejects(
     prepare("prod", account, "test", request as typeof fetch),
@@ -150,9 +159,11 @@ test("production supports email-only sign-in and omits the development role swit
     {
       AUTH_EMAIL_FROM: "staff@example.org",
       DEVELOPMENT_ROLE_SWITCH: "1",
+      STAGING_MAIL_ONLY: "1",
     },
   );
   assert.equal(config.vars.DEVELOPMENT_ROLE_SWITCH, undefined);
+  assert.equal(config.vars.STAGING_MAIL_ONLY, undefined);
 });
 
 test("reject incomplete login settings before provisioning storage", async () => {

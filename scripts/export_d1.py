@@ -23,7 +23,7 @@ TABLES = (
 )
 LOCAL_SETTINGS = (
     "login_password", "reset_password", "setup_completed", "public_api_enabled",
-    "public_api_key", "public_api_cors_origins", "public_api_webhook_url",
+    "staging_mailbox", "public_api_key", "public_api_cors_origins", "public_api_webhook_url",
     "public_api_github_dispatch_url", "public_api_github_token", "public_api_active_snapshot",
 )
 

@@ -25,6 +25,7 @@ export interface Bindings {
   IMAGES?: ImagesBinding;
   GEOIP_ENABLED?: string;
   DEVELOPMENT_ROLE_SWITCH?: string;
+  STAGING_MAIL_ONLY?: string;
   APP_ORIGIN?: string;
   AUTH_EMAIL_FROM?: string;
   MAILER?: {

@@ -1,11 +1,13 @@
 import { cookie, digest, emailAddress, type Account } from "./accounts";
-import { check } from "./db";
+import { check, type Bindings } from "./db";
+import { mailAllowedSql } from "./staging-mail";
 import { jsonObject } from "./shift-preferences";
 
 type Viewer = Account & { previewMode: "shift" | "staff" | null };
 export interface NotificationAddress {
   email: string;
   enabled: boolean;
+  stagingExcluded?: boolean;
   version: number;
   ownerStopped: boolean;
   adminStopped: boolean;
@@ -21,10 +23,11 @@ export interface NotificationAddress {
 
 export async function notificationPreferences(
   req: Request,
-  db: D1Database,
+  env: Bindings,
   actor: Viewer,
   parts: string[],
 ) {
+  const db = env.DB;
   check(!actor.previewMode, "プレビュー中は通知先を管理できません。", 403);
   check(parts.length <= 1, "Not found", 404);
   const admin = parts.length === 1;
@@ -110,7 +113,7 @@ export async function notificationPreferences(
     : "";
   const list = await db
     .prepare(
-      `SELECT e.email, COALESCE(p.owner_stopped,0) AS owner_stopped,
+      `SELECT e.email, NOT ${mailAllowedSql(env, "e.email")} AS staging_excluded, COALESCE(p.owner_stopped,0) AS owner_stopped,
     COALESCE(p.admin_stopped,0) AS admin_stopped, COALESCE(p.version,0) AS version ${auditHistory}
     FROM (${addresses}) e LEFT JOIN notice_address_preferences p ON p.email=e.email COLLATE NOCASE
     WHERE ${auth} ORDER BY e.is_primary DESC,e.email`,
@@ -119,6 +122,7 @@ export async function notificationPreferences(
     .all<{
       email: string;
       owner_stopped: number;
+      staging_excluded: number;
       admin_stopped: number;
       version: number;
       change?: string | null;
@@ -128,6 +132,7 @@ export async function notificationPreferences(
     {
       addresses: list.results.map((row): NotificationAddress => ({
         email: row.email,
+        ...(row.staging_excluded && { stagingExcluded: true }),
         enabled: !(row.owner_stopped || row.admin_stopped),
         version: row.version,
         ownerStopped: !!row.owner_stopped,

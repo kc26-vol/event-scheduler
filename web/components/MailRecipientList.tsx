@@ -8,6 +8,7 @@ import { api } from "./client";
 import css from "./MailCampaigns.module.css";
 
 const exclusionLabel: Record<string, string> = {
+  staging_recipient: "ステージングの対象外",
   opted_out: "本人が配信を停止",
   admin_stopped: "管理者が配信を停止",
   inactive: "無効なアカウント",
