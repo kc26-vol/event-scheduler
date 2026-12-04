@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./client";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 import { Dialog } from "./Dialog";
+import NotificationPreferences from "./NotificationPreferences";
 import AccountNotice from "./AccountNotice";
 import styles from "./AccountDirectory.module.css";
 
@@ -163,9 +164,7 @@ export default function AccountDirectory({
           <p>
             <strong>{names.get(selected.staff_id) ?? selected.email}</strong>
           </p>
-          <p>
-            どのアドレスでも同じアカウントにログインできます。お知らせは登録したすべてのアドレスに届きます。
-          </p>
+          <p>どのアドレスでも同じアカウントにログインできます。</p>
           <ul
             className={styles.addressList}
             aria-label="登録済みのメールアドレス"
@@ -227,6 +226,10 @@ export default function AccountDirectory({
               </button>
             </div>
           </form>
+          <NotificationPreferences
+            key={selected.id + selected.emails.join(",")}
+            accountId={selected.id}
+          />
         </Dialog>
       )}
       {edit && !changingEmails && (

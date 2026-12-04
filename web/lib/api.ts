@@ -1,6 +1,7 @@
 import { cookie, currentAccount, digest } from "./accounts";
 import { accountRoute, directoryRoute } from "./account-routes";
 import { speakerPortrait } from "./speaker-portrait";
+import { notificationPreferences } from "./notification-preferences";
 import { memberProfileRoute } from "./member-profile";
 import { participantRead, participantRows } from "./visibility";
 import {
@@ -18,6 +19,7 @@ import { resources, readonlySettings, bodyOf } from "./resources";
 import { preferenceRoute } from "./shift-preferences";
 import { previewPreferences } from "./shift-preview";
 import { publishing } from "./publish";
+import { mailCampaignRoute } from "./mail-campaigns";
 import {
   backup,
   binary,
@@ -124,6 +126,10 @@ async function dispatch(
     check(prefix === "api", "Not found", 404);
     if (area === "speaker-portrait")
       return await speakerPortrait(req, env, parts, ctx);
+    if (area === "mail-campaigns")
+      return await mailCampaignRoute(req, env, account, parts);
+    if (area === "notification-preferences")
+      return await notificationPreferences(req, env.DB, account, parts);
     if (area === "member-profile" && !parts.length)
       return await memberProfileRoute(req, env, account);
     if (!parts.length && area === "shift-preferences") {

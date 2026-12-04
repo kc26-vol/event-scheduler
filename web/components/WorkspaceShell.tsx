@@ -21,6 +21,7 @@ export const workspaceLinks = [
   ["/venue", "会場案内", "pin"],
   ["/sessions", "セッション・シフト枠管理", "sessions"],
   ["/staffs", "スタッフ管理", "members"],
+  ["/mail-campaigns", "メール配信", "mail"],
   ["/rooms", "部屋管理", "door"],
   ["/venue-maps", "会場地図管理", "map"],
   ["/groups", "グループ", "group"],

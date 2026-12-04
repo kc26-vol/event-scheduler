@@ -7,6 +7,7 @@ import { isEnglishLevel } from "./english-level";
 import type { EnglishAnswer } from "./types";
 import { cookie, digest, type Account } from "./accounts";
 import { normalizeAvailabilityRanges } from "./activity-timeline";
+import { requestableSessionSql } from "./preference-days";
 import { check, HttpError, putSetting, type Bindings } from "./db";
 import type { AvailabilityRange, StaffPreferredSession } from "./types";
 
@@ -506,12 +507,10 @@ async function sessionChanges(
   const enforceDailyRanks = input.preferences !== undefined;
   const invalidSelection = `SELECT 1 FROM json_each(?) pick WHERE NOT EXISTS (
     SELECT 1 FROM sessions s WHERE s.id=pick.value AND (? IS NULL OR s.event_date=?)
-      AND (s.required_staff>=0 OR EXISTS (SELECT 1 FROM staff_preferred_sessions p
-        WHERE p.staff_id=? AND p.session_id=s.id)))`;
+      AND ${requestableSessionSql("?")})`;
   const invalidDay = `SELECT 1 WHERE ? IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM sessions s WHERE s.event_date=?
-      AND (s.required_staff>=0 OR EXISTS (SELECT 1 FROM staff_preferred_sessions p
-        WHERE p.staff_id=? AND p.session_id=s.id)))`;
+      AND ${requestableSessionSql("?")})`;
   if (day !== null) {
     check(
       !(await db.prepare(invalidDay).bind(day, day, staffId).first()),
