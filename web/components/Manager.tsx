@@ -1,6 +1,8 @@
 "use client";
 import { StaffExclusions, AdminPreferenceEditor } from "./ShiftPreferences";
 import { activityDays } from "@/lib/activity-days";
+import { englishAnswer } from "@/lib/english-level";
+import { englishLabel } from "@/lib/english-label";
 import { AvailabilityInput } from "./Availability";
 import { Dialog } from "./Dialog";
 import { VenueLabel } from "./VenueLabel";
@@ -41,7 +43,7 @@ const forms: Record<string, Field[]> = {
     ["slack_name", "Slack 名"],
     ["role", "配置可能な担当ロール（カンマ区切り）"],
     ["skills", "スキル（カンマ区切り）"],
-    ["english_ok", "英語対応", "checkbox"],
+    ["english_level", "英語対応", "english"],
     ["experience_count", "経験回数", "number"],
     ["max_hours", "1日の最大稼働時間", "number"],
     ["emergency_contact", "緊急連絡先"],
@@ -159,6 +161,11 @@ export default function Manager({
     sessionSaving.current = false;
     setSessionWritten(false);
     const initial: Editor = { ...defaults, ...r };
+    if (resource === "staffs")
+      initial.english_level = englishAnswer({
+        english_level: r?.english_level,
+        english_ok: r?.english_ok,
+      });
     if (!r && parts.length > 1) {
       if (parts[0] === "groups") initial.group_id = Number(parts[1]);
       else initial.category = parts[0] === "overall" ? "overall" : parts[1];
@@ -188,6 +195,13 @@ export default function Manager({
     }
     for (const [k, , t] of forms[resource]) {
       const v = form.get(k);
+      if (t === "english") {
+        if (v && v !== edit.english_level) {
+          body.english_level = v;
+          if (edit.id) body.expected_english_answer = edit.english_level;
+        }
+        continue;
+      }
       if (t === "file") {
         if (v instanceof File && v.size && k !== "photo") body[k] = v;
         continue;
@@ -302,10 +316,12 @@ export default function Manager({
             clearFeedback();
             setExtra(person);
           }}
-          onDelete={(person) => void task(
-            () => api(prefix + "/" + person.id, "DELETE"),
-            "削除しました",
-          )}
+          onDelete={(person) =>
+            void task(
+              () => api(prefix + "/" + person.id, "DELETE"),
+              "削除しました",
+            )
+          }
         />
       ) : (
         <div className="filters">
@@ -393,7 +409,9 @@ export default function Manager({
           </div>
         </article>
       ))}
-      {resource !== "sessions" && resource !== "staffs" && !rows.length && <p>登録がありません。</p>}
+      {resource !== "sessions" && resource !== "staffs" && !rows.length && (
+        <p>登録がありません。</p>
+      )}
       {actionsRow && (
         <Dialog
           title={actionsRow.title + "の操作"}
@@ -480,7 +498,25 @@ export default function Manager({
                 return (
                   <label key={k}>
                     {label}
-                    {options ? (
+                    {t === "english" ? (
+                      <select name={k} defaultValue={value}>
+                        {!value && (
+                          <option value="">{englishLabel(null)}</option>
+                        )}
+                        {value === "ungraded" && (
+                          <option value="ungraded">
+                            {englishLabel("ungraded")}
+                          </option>
+                        )}
+                        {(["none", "conversational", "business"] as const).map(
+                          (level) => (
+                            <option key={level} value={level}>
+                              {englishLabel(level)}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    ) : options ? (
                       <select name={k} defaultValue={String(value)}>
                         {options.map(([v, l]) => (
                           <option key={v} value={v}>
@@ -561,7 +597,12 @@ export default function Manager({
           <h2>{extra.name || extra.title}</h2>
           {feedback}
           {resource === "staffs" ? (
-            <StaffDetails id={extra.id} data={data} task={dialogTask} busy={busy} />
+            <StaffDetails
+              id={extra.id}
+              data={data}
+              task={dialogTask}
+              busy={busy}
+            />
           ) : (
             <Talks id={extra.id} data={data} task={dialogTask} />
           )}

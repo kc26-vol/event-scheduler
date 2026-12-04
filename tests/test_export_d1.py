@@ -90,3 +90,17 @@ def test_invalid_reference_fails_before_publishing(tmp_path):
     with pytest.raises(ValueError, match="Invalid source reference in staff_blocked_sessions"):
         export(source, output)
     assert not output.exists()
+
+
+def test_event_without_english_levels_keeps_its_original_flags(tmp_path):
+    source, output = tmp_path / "previous.sqlite", tmp_path / "current.sql"
+    with sqlite3.connect(source) as db:
+        db.executescript((MIGRATIONS / "0001_initial.sql").read_text())
+        db.execute("INSERT INTO staffs(id,name,english_ok) VALUES(1,'Fixture A',1),(2,'Fixture B',0)")
+    export(source, output)
+    with sqlite3.connect(":memory:") as restored:
+        create_current_schema(restored)
+        restored.executescript(output.read_text())
+        assert restored.execute("SELECT english_ok,english_level FROM staffs ORDER BY id").fetchall() == [
+            (1, None), (0, None)
+        ]

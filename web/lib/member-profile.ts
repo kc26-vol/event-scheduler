@@ -1,5 +1,6 @@
 import { cookie, digest, type Account } from "./accounts";
 import { check, HttpError, type Bindings } from "./db";
+import { englishAnswer, isEnglishLevel } from "./english-level";
 import { upload } from "./resources";
 import {
   memberSocialSettings,
@@ -10,15 +11,20 @@ import {
   memberBioMaxLength,
   memberHeadlineMaxLength,
   memberPhotoMaxBytes,
+  type EnglishAnswer,
+  type EnglishLevel,
   type MemberProfile,
   type MemberProfileState,
 } from "./types";
 
 type Viewer = Account & { previewMode: "shift" | "staff" | null };
-type ProfileRow = Omit<MemberProfile, "social"> &
-  Record<(typeof socialColumns)[number], string | number>;
+type ProfileRow = Omit<MemberProfile, "social" | "englishLevel"> & {
+  english_level: EnglishLevel | null;
+  english_ok: number | null;
+} & Record<(typeof socialColumns)[number], string | number>;
 const profileFields =
-  "id,name,bio,headline,COALESCE(photo,'') AS photo," + socialColumns.join(",");
+  "id,name,bio,headline,english_level,english_ok,COALESCE(photo,'') AS photo," +
+  socialColumns.join(",");
 const conflict =
   "プロフィールが更新されました。再読み込みしてから保存してください。";
 
@@ -26,6 +32,7 @@ function state(
   row: ProfileRow | null,
   viewer: Viewer,
   team: string | null,
+  previewEnglish: EnglishAnswer = null,
 ): MemberProfileState {
   const member = row && {
     id: row.id,
@@ -33,6 +40,7 @@ function state(
     bio: row.bio,
     headline: row.headline,
     photo: row.photo,
+    englishLevel: viewer.previewMode ? previewEnglish : englishAnswer(row),
     social: memberSocialSettings(row, team),
   };
   const socialVersion =
@@ -51,6 +59,9 @@ function state(
             member.photo,
             ...(member.headline ? [member.headline] : []),
             ...socialVersion,
+            ...(member.englishLevel !== null
+              ? [["english", member.englishLevel]]
+              : []),
           ]),
         )
       : null,
@@ -124,7 +135,16 @@ export async function memberProfileRoute(
         .prepare("SELECT value FROM app_settings WHERE key='slack_team_id'")
         .first<string>("value")
     : null;
-  const initial = state(member, viewer, team);
+  const previewEnglish =
+    viewer.previewMode && member
+      ? await db
+          .prepare(
+            "SELECT shift_preview->>'englishLevel' AS level FROM login_sessions WHERE token_hash=?",
+          )
+          .bind(digest(cookie(req, "es_session")))
+          .first<EnglishAnswer>("level")
+      : null;
+  const initial = state(member, viewer, team, previewEnglish);
   if (req.method === "GET") return Response.json(initial);
   check(
     !viewer.previewMode,
@@ -157,6 +177,7 @@ export async function memberProfileRoute(
         "version",
         "bio",
         "headline",
+        "englishLevel",
         "photo",
         "removePhoto",
         "github_url",
@@ -183,6 +204,16 @@ export async function memberProfileRoute(
     bio.length <= memberBioMaxLength && !bio.includes("\0"),
     "自己紹介は800文字以内で入力してください。",
   );
+  const submittedEnglish = form.get("englishLevel");
+  check(
+    submittedEnglish === null || isEnglishLevel(submittedEnglish),
+    "英語対応と会話レベルを選んでください。",
+  );
+  const englishLevel = submittedEnglish ?? member.english_level;
+  const englishOk =
+    submittedEnglish === null
+      ? member.english_ok
+      : Number(submittedEnglish !== "none");
   const file = form.get("photo");
   const readUrl = (provider: "github" | "linkedin") => {
     const key = provider === "github" ? "github_url" : "linkedin_url";
@@ -235,13 +266,15 @@ export async function memberProfileRoute(
   const [updated] = await db.batch<ProfileRow>([
     db
       .prepare(
-        `UPDATE staffs SET bio=?,photo=?,headline=?,github_url=?,linkedin_url=?,github_visible=?,linkedin_visible=?,slack_visible=?
-      WHERE id=? AND bio=? AND COALESCE(photo,'')=? AND headline=? AND ${socialColumns.map((k) => k + "=?").join(" AND ")}
+        `UPDATE staffs SET english_level=?,english_ok=?,bio=?,photo=?,headline=?,github_url=?,linkedin_url=?,github_visible=?,linkedin_visible=?,slack_visible=?
+      WHERE id=? AND english_level IS ? AND english_ok IS ? AND bio=? AND COALESCE(photo,'')=? AND headline=? AND ${socialColumns.map((k) => k + "=?").join(" AND ")}
       AND EXISTS (SELECT 1 FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
         WHERE s.token_hash=? AND s.expires_at>unixepoch() AND a.active=1 AND a.id=? AND a.staff_id=staffs.id)
       RETURNING ${profileFields}`,
       )
       .bind(
+        englishLevel,
+        englishOk,
         bio,
         photo,
         headline,
@@ -251,6 +284,8 @@ export async function memberProfileRoute(
         linkedin ? linkedinVisible : 0,
         slackVisible,
         member.id,
+        member.english_level,
+        member.english_ok,
         member.bio,
         member.photo,
         member.headline,

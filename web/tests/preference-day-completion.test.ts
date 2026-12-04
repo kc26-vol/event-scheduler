@@ -38,7 +38,7 @@ test("empty daily replies and the hours submission are independent and survive a
         version,
         complete,
         ...(complete === "availability"
-          ? { availabilities: [] }
+          ? { availabilities: [], englishLevel: "none" }
           : { preferences: [] }),
       },
       cookie,

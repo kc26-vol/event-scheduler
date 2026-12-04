@@ -342,7 +342,12 @@ test("two availability editors cannot overwrite the answer accepted from the sam
   ]);
   const attempts = await Promise.all(
     alternatives.map((availabilities) =>
-      save(alice, { version, complete: "availability", availabilities }),
+      save(alice, {
+        version,
+        complete: "availability",
+        englishLevel: "none",
+        availabilities,
+      }),
     ),
   );
   assert.deepEqual(attempts.map((r) => r.status).sort(), [204, 409]);
@@ -368,6 +373,7 @@ test("an unanswered day, a submitted unrestricted answer and nonparticipation re
       await save(alice, {
         version: state.version,
         complete: "availability",
+        englishLevel: "none",
         availabilities: [],
       })
     ).status,
@@ -386,6 +392,7 @@ test("an unanswered day, a submitted unrestricted answer and nonparticipation re
       await save(alice, {
         version: state.version,
         complete: "availability",
+        englishLevel: "none",
         availabilities: [day],
       })
     ).status,
@@ -410,6 +417,7 @@ test("an unanswered day, a submitted unrestricted answer and nonparticipation re
       await save(alice, {
         version: state.version,
         complete: "availability",
+        englishLevel: "none",
         availabilities: [
           {
             ...day,
@@ -544,6 +552,7 @@ test("overlaps are merged and exclusions are subtracted before storing day windo
       await save(alice, {
         version: initial.version,
         complete: "availability",
+        englishLevel: "none",
         availabilities,
       })
     ).status,
@@ -567,6 +576,7 @@ test("overlaps are merged and exclusions are subtracted before storing day windo
       await save(alice, {
         version: before.version,
         complete: "availability",
+        englishLevel: "none",
         availabilities: [
           ...before.availabilities,
           {
@@ -810,7 +820,12 @@ test("staff complete time ranges and each date independently, including explicit
     { complete: first, sessionIds: [2] },
     { complete: first },
     { complete: "availability" },
-    { complete: "availability", availabilities: [], staffId: 2 },
+    {
+      complete: "availability",
+      englishLevel: "none",
+      availabilities: [],
+      staffId: 2,
+    },
   ]) {
     assert.equal(
       (await save(alice, { ...invalid, version: original.version })).status,
@@ -842,6 +857,7 @@ test("staff complete time ranges and each date independently, including explicit
       await save(alice, {
         version: original.version,
         complete: "availability",
+        englishLevel: "none",
         availabilities: [],
       })
     ).status,
@@ -853,6 +869,7 @@ test("staff complete time ranges and each date independently, including explicit
       await save(alice, {
         version: afterDay.version,
         complete: "availability",
+        englishLevel: "none",
         availabilities: [],
       })
     ).status,
@@ -947,6 +964,7 @@ test("admin time edits and staff replies share normalized windows with stable ID
       await save(alice, {
         version: staff.version,
         complete: "availability",
+        englishLevel: "none",
         availabilities: staff.availabilities,
       })
     ).status,

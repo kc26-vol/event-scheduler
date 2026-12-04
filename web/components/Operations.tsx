@@ -2,11 +2,21 @@
 import { useState, useEffect, type FormEvent } from "react";
 import { api, shortTime, type Task } from "./client";
 import type { Schedule } from "@/lib/db";
+import type { Staff } from "@/lib/types";
+import { englishAnswer } from "@/lib/english-level";
+import { englishLabel } from "@/lib/english-label";
 import type { plan } from "@/lib/assign";
 import { EventDaySettings } from "./EventDaySettings";
 import { PreferenceWindowSettings } from "./ShiftPreferences";
 
 type Props = { path: string; data: Schedule; task: Task; admin: boolean };
+function assignmentName(staff: Staff | undefined, admin: boolean) {
+  if (!staff) return "";
+  return admin
+    ? staff.name + "（英語 " + englishLabel(englishAnswer(staff)) + "）"
+    : staff.name;
+}
+
 const form = (e: FormEvent<HTMLFormElement>) => {
   e.preventDefault();
   return Object.fromEntries(new FormData(e.currentTarget));
@@ -173,12 +183,18 @@ export default function Operations(props: Props) {
           </label>
           {session && (
             <>
+              {props.admin && !!session.english_required && (
+                <p>このセッションは英語対応が必要です。</p>
+              )}
               <ul>
                 {data.assignments
                   .filter((a) => a.session_id === session.id)
                   .map((a) => (
                     <li key={a.id}>
-                      {data.staffs.find((st) => st.id === a.staff_id)?.name}{" "}
+                      {assignmentName(
+                        data.staffs.find((st) => st.id === a.staff_id),
+                        props.admin,
+                      )}{" "}
                       <button
                         className="light"
                         onClick={() =>
@@ -210,7 +226,7 @@ export default function Operations(props: Props) {
                   <select name="staff_id">
                     {data.staffs.map((st) => (
                       <option key={st.id} value={st.id}>
-                        {st.name}
+                        {assignmentName(st, props.admin)}
                       </option>
                     ))}
                   </select>

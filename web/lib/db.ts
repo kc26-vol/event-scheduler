@@ -178,6 +178,9 @@ export function view(rows: Rows, times: "event" | "stored" = "event") {
           .split(",")
           .filter(Boolean),
         english_ok: !!r.english_ok,
+        ...(r.english_level !== undefined && {
+          english_level: r.english_level,
+        }),
         skills: rows.staff_skills_v2.filter((v) => v.staff_id === r.id),
         preferred_sessions: rows.staff_preferred_sessions
           .filter((v) => v.staff_id === r.id)

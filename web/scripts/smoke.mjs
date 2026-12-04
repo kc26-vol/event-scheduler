@@ -834,6 +834,7 @@ async function verifyShiftPreferences(
   }
   await dayRow(firstEventDay).waitFor();
   await verifyPreferenceDrafts(staffPage, firstEventDay);
+  await staffPage.getByRole("radio", { name: "対応不可", exact: true }).check();
   await assertSimpleEntry(staffPage);
   assert.equal(await detailBar.count(), 0);
   assert.equal(

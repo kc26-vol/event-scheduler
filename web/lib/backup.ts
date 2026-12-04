@@ -19,6 +19,7 @@ import type { Session } from "./types";
 import { isWebpImage } from "./speaker-portrait-source";
 import { sessionSpeakers } from "./session-speakers";
 import { memberHeadline } from "./member-profile";
+import { isEnglishLevel } from "./english-level";
 import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
 import { eventDayRecord } from "./event-days";
 import { validSessionExternalId } from "./session-source";
@@ -271,7 +272,21 @@ export async function restore(env: Bindings, file: File, revision: number) {
       );
       flags[key] = Number(value);
     }
+    const level = s.english_level ?? null;
+    check(
+      s.english_ok == null ||
+        typeof s.english_ok === "boolean" ||
+        s.english_ok === 0 ||
+        s.english_ok === 1,
+      "バックアップの英語対応情報が不正です",
+    );
+    check(
+      level === null ||
+        (isEnglishLevel(level) && Boolean(s.english_ok) === (level !== "none")),
+      "バックアップの英語対応情報が不正です",
+    );
     add("staffs", s, {
+      english_level: level,
       restore_key: key,
       headline: memberHeadline(s.headline ?? ""),
       github_url: github,

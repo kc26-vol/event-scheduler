@@ -34,6 +34,7 @@ import {
   replaceDayRanges,
 } from "./activity-timeline";
 import { eventDateTime } from "./event-time";
+import { englishAnswer, isEnglishLevel } from "./english-level";
 import { participantRows } from "./visibility";
 import { sessionKind, type AvailabilityRange, type Session } from "./types";
 import { eventDayRecord } from "./event-days";
@@ -853,6 +854,34 @@ export async function resources(
   )
     body.required_staff = 0;
   const values = fields(table, body);
+  if (table === "staffs" && body.english_level !== undefined) {
+    check(
+      isEnglishLevel(body.english_level),
+      "英語対応と会話レベルを選んでください。",
+    );
+    check(!("english_ok" in body), "英語対応の指定を確認してください。");
+    if (record)
+      check(
+        body.expected_english_answer === englishAnswer(record),
+        "英語対応が更新されています。再読み込みしてください。",
+        409,
+      );
+    values.english_level = body.english_level;
+    values.english_ok = Number(body.english_level !== "none");
+  } else if (
+    table === "staffs" &&
+    record &&
+    values.english_ok !== undefined &&
+    Number(!!record.english_ok) !== values.english_ok
+  ) {
+    // Older forms resend the checkbox even for unrelated edits. Never discard a confirmed level.
+    check(
+      record.english_level == null,
+      "英語対応が更新されています。再読み込みしてください。",
+      409,
+    );
+  }
+
   if (
     table === "sessions" &&
     record &&

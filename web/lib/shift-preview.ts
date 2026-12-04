@@ -9,12 +9,13 @@ import {
   readPreferences,
   readRanges,
   submissionSection,
+  submissionEnglishLevel,
   type ShiftPreferences,
 } from "./shift-preferences";
 
 type PreviewAnswers = Pick<
   ShiftPreferences,
-  "completion" | "preferences" | "availabilities"
+  "completion" | "preferences" | "availabilities" | "englishLevel"
 > & {
   attempt: string;
 };
@@ -22,6 +23,7 @@ type PreviewAnswers = Pick<
 export function newShiftPreview(): string {
   return JSON.stringify({
     attempt: token(),
+    englishLevel: null,
     completion: { availability: false, sessionDays: [] },
     preferences: [],
     availabilities: [],
@@ -60,6 +62,8 @@ export async function previewPreferences(
     "プレビューが更新または終了しました。再読み込みしてください。";
   check(raw, changed, 409);
   const answers: PreviewAnswers = JSON.parse(raw);
+  answers.englishLevel ??= null;
+  if (answers.englishLevel === null) answers.completion.availability = false;
   const accepting = mode === "shift" || settings.accepting;
   const version = digest(raw);
   if (request.method === "GET")
@@ -69,6 +73,7 @@ export async function previewPreferences(
       opensAt: settings.showPeriod ? settings.opensAt : null,
       closesAt: settings.showPeriod ? settings.closesAt : null,
       preview: true,
+      englishLevel: answers.englishLevel,
       staffId: null,
       version,
       preferences: answers.preferences,
@@ -83,6 +88,10 @@ export async function previewPreferences(
   check(section !== undefined, "登録する項目を確認してください");
   check(input.version === version, changed, 409);
   if (section === "availability") {
+    answers.englishLevel = submissionEnglishLevel(
+      input.englishLevel,
+      answers.englishLevel,
+    );
     answers.availabilities = readRanges(
       input.availabilities,
       answers.availabilities,
