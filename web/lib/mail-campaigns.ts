@@ -193,8 +193,11 @@ function templateContent(input: Input) {
 function textWithMyPage(text: string, base: string) {
   const target = new URL("/#shift-preference-summary", base);
   const instruction =
-    "以下のリンクからマイページを開き、シフト希望を登録・更新してください。";
-  const hasInstruction = text.includes(instruction);
+    "以下のリンクからマイページを開き、セッション希望を登録・更新してください。";
+  // An administrator may have saved the previous link instruction in a custom draft.
+  const hasInstruction =
+    text.includes(instruction) ||
+    text.includes("以下のリンクからマイページを開き、シフト希望を登録・更新してください。");
   for (const match of text.matchAll(
     /https?:\/\/[^\s<>()"'「」『』【】（）［］、。]+/gi,
   )) {

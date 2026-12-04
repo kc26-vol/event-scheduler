@@ -103,7 +103,7 @@ export async function previewPreferences(
       sessionIds: eligiblePreferences.map((p) => p.session_id),
     } satisfies ShiftPreferences);
 
-  check(accepting, "シフト希望の受付を停止しています", 409);
+  check(accepting, "セッション希望の受付を停止しています", 409);
   const input = await jsonObject(request);
   const section = submissionSection(input);
   check(section !== undefined, "登録する項目を確認してください");
@@ -126,7 +126,7 @@ export async function previewPreferences(
     );
     check(
       day.size && picks.every((p) => day.has(p.session_id)),
-      "選択できない日程またはシフトがあります",
+      "選択できない日程またはセッションがあります",
     );
     check(
       new Set(picks.map((p) => p.priority)).size === picks.length,

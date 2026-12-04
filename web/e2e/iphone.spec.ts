@@ -54,7 +54,7 @@ test(
   async ({ page }) => {
     await page.goto("/");
     await page
-      .getByRole("region", { name: "シフト希望", exact: true })
+      .getByRole("region", { name: "セッション希望", exact: true })
       .getByRole("link", { name: /^希望時間帯/ })
       .tap();
     const days = page.getByRole("region", { name: "日付別の希望時間帯" });

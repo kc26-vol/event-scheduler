@@ -78,7 +78,7 @@ test.describe("admin on a narrow phone", () => {
     async ({ page }) => {
       await page.setViewportSize({ width: 320, height: 700 });
       for (const [path, heading] of [
-        ["/settings", "シフト希望の受付設定"],
+        ["/settings", "セッション希望の受付設定"],
         ["/algorithm", "日程ごとの自動配置"],
         ["/export", "バックアップから復元"],
       ]) {

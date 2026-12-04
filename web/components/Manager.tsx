@@ -51,7 +51,7 @@ const forms: Record<string, Field[]> = {
   ],
   sessions: [
     ["title", "セッション名"],
-    ["program_format", "プログラム種別（シフト希望）", "format"],
+    ["program_format", "プログラム種別（セッション希望）", "format"],
     ["speaker", "登壇者"],
     ["start_time", "開始", "datetime-local"],
     ["end_time", "終了", "datetime-local"],

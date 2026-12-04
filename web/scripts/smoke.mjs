@@ -270,7 +270,7 @@ async function submitPreferenceTask(page, name, nextPath) {
   } else {
     await page
       .getByRole("status")
-      .filter({ hasText: "シフト希望の登録が完了しました。" })
+      .filter({ hasText: "セッション希望の登録が完了しました。" })
       .waitFor();
     const home = page.getByRole("link", { name: "マイページに戻る" });
     await home.waitFor();
@@ -281,7 +281,7 @@ async function submitPreferenceTask(page, name, nextPath) {
 function taskLink(page, path) {
   return page
     .getByRole("region", { name: "TODO一覧", exact: true })
-    .getByRole("region", { name: "シフト希望", exact: true })
+    .getByRole("region", { name: "セッション希望", exact: true })
     .getByRole("list")
     .locator(`a[href="${path}"]`);
 }
@@ -302,7 +302,7 @@ async function assertSimpleEntry(page) {
 }
 
 async function verifyShiftPreview(page) {
-  await page.getByRole("button", { name: "シフト希望をプレビュー" }).click();
+  await page.getByRole("button", { name: "セッション希望をプレビュー" }).click();
   await taskLink(page, firstDayPath).getByText("未登録").waitFor();
   const profile = page
     .getByRole("region", { name: "TODO一覧", exact: true })
@@ -568,9 +568,9 @@ async function verifyMobileReception(adminPage, staffPage, openingId) {
     baseline.preferences.some((choice) => choice.session_id === openingId),
   );
   const controls = adminPage.getByRole("region", {
-    name: "シフト希望の受付設定",
+    name: "セッション希望の受付設定",
   });
-  const accepting = controls.getByLabel("シフト希望を受け付ける");
+  const accepting = controls.getByLabel("セッション希望を受け付ける");
   const period = controls.getByLabel("スタッフ画面に受付期間を表示する");
   const status = staffPage.getByRole("region", { name: "受付状況" });
 
@@ -660,7 +660,7 @@ async function verifyShiftPreferences(
     exact: true,
   });
   const todos = checklist.getByRole("region", {
-    name: "シフト希望",
+    name: "セッション希望",
     exact: true,
   });
   const profile = checklist.getByRole("region", {
@@ -670,7 +670,7 @@ async function verifyShiftPreferences(
   const bio = profile.getByRole("link", { name: /自己紹介/ });
   const portrait = profile.getByRole("link", { name: /プロフィール画像/ });
   await todos.getByText("受付停止中", { exact: true }).waitFor();
-  await todos.getByRole("link", { name: "シフト希望を確認" }).waitFor();
+  await todos.getByRole("link", { name: "セッション希望を確認" }).waitFor();
   await bio.getByText("未登録", { exact: true }).waitFor();
   await portrait.getByText("登録済み", { exact: true }).waitFor();
   assert.equal(await portrait.getAttribute("href"), "/profile#member-photo");
@@ -755,9 +755,9 @@ async function verifyShiftPreferences(
 
   await adminPage.goto(url + "/settings");
   const adminWindow = adminPage.getByRole("region", {
-    name: "シフト希望の受付設定",
+    name: "セッション希望の受付設定",
   });
-  await adminWindow.getByLabel("シフト希望を受け付ける").check();
+  await adminWindow.getByLabel("セッション希望を受け付ける").check();
   await adminWindow.getByLabel("受付開始（日本時間）").fill("2000-01-01T09:00");
   await adminWindow.getByLabel("受付終了（日本時間）").fill("2001-01-01T09:00");
   const receptionUrl = url + "/api/preference-window";
@@ -799,7 +799,7 @@ async function verifyShiftPreferences(
   await availabilityTask.click();
   await staffPage.waitForURL(url + availabilityPath);
   const currentStep = staffPage
-    .getByRole("list", { name: "シフト希望の登録手順" })
+    .getByRole("list", { name: "セッション希望の登録手順" })
     .locator('[aria-current="step"]');
   await currentStep.getByText("ステップ1", { exact: true }).waitFor();
   const monthDay = new Intl.DateTimeFormat("ja-JP", {
@@ -1034,7 +1034,7 @@ async function verifyShiftPreferences(
   await submitPreferenceTask(staffPage, submitTimes, firstDayPath);
   await currentStep.getByText("ステップ2", { exact: true }).waitFor();
   const currentSessionDay = staffPage
-    .getByRole("navigation", { name: "シフト希望の日程" })
+    .getByRole("navigation", { name: "セッション希望の日程" })
     .locator('a[aria-current="page"]');
   assert.equal(await currentSessionDay.getAttribute("href"), firstDayPath);
   await staffPage.getByRole("checkbox", { name: /Opening/ }).waitFor();
@@ -1098,7 +1098,7 @@ async function verifyShiftPreferences(
   const openingDetails = staffPage.getByRole("button", { name: "Openingの詳細" });
   await openingDetails.click();
   const sessionDetails = staffPage.getByRole("dialog", { name: "Opening" });
-  await sessionDetails.getByRole("button", { name: "シフト希望の入力に戻る" }).click();
+  await sessionDetails.getByRole("button", { name: "セッション希望の入力に戻る" }).click();
   await sessionDetails.waitFor({ state: "detached" });
   assert.ok(await openingDetails.evaluate((el) => el === document.activeElement));
   assert.ok(await opening.isChecked());
@@ -1220,7 +1220,7 @@ async function verifyShiftPreferences(
     "2000-01-01T09:00",
   );
   assert.equal(
-    await adminWindow.getByLabel("シフト希望を受け付ける").isChecked(),
+    await adminWindow.getByLabel("セッション希望を受け付ける").isChecked(),
     false,
   );
   await verifyMobileReception(adminPage, staffPage, sessionId);

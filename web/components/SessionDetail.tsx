@@ -329,7 +329,7 @@ export function SessionDetail({
       <div className={styles.navigation}>
         {returnToPreferences ? (
           <button type="button" className="light" onClick={returnToPreferences}>
-            シフト希望の入力に戻る
+            セッション希望の入力に戻る
           </button>
         ) : variant === "dialog" ? (
           <a href={`/sessions/${session.id}`}>

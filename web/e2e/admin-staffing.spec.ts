@@ -202,7 +202,7 @@ test(
         const editor = page.getByRole("dialog");
         await editor.getByLabel("セッション名", { exact: true }).fill(first);
         await editor
-          .getByRole("combobox", { name: "プログラム種別（シフト希望）" })
+          .getByRole("combobox", { name: "プログラム種別（セッション希望）" })
           .selectOption("talk");
         await editor
           .getByLabel("開始", { exact: true })
@@ -437,7 +437,7 @@ test(
 
       await page.context().setStorageState(".e2e/staff.json");
       await page.goto("/shift-preferences?day=2026-12-07");
-      const options = page.getByRole("list", { name: "希望できるシフト" });
+      const options = page.getByRole("list", { name: "希望できるセッション" });
       await expect(
         options.getByRole("checkbox", { name: /コミュニティ活動の始め方/ }),
       ).toBeVisible();
@@ -448,7 +448,7 @@ test(
         options.getByRole("checkbox", { name: reception }),
       ).toHaveCount(0);
       // December 8 contains only a community gathering and an independent duty.
-      const days = page.getByRole("navigation", { name: "シフト希望の日程" });
+      const days = page.getByRole("navigation", { name: "セッション希望の日程" });
       await expect(days.getByRole("link", { name: /12月8日/ })).toHaveCount(0);
       const denied = await page.request.patch("/api/sessions/required-staff", {
         data: {

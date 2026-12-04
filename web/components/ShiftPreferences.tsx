@@ -272,7 +272,7 @@ function ShiftPreferenceTasks({
       }
       return {
         href: preferenceHref(day),
-        title: `${eventDayLabel(day)}のシフト希望`,
+        title: `${eventDayLabel(day)}のセッション希望`,
         detail,
         done,
       };
@@ -284,7 +284,7 @@ function ShiftPreferenceTasks({
       <p className={homeStyles.taskIntro}>
         {completed === tasks.length
           ? "受付中は各項目から回答を変更できます。"
-          : "活動できる時間と、各日に担当したいシフトを希望順に登録してください。"}
+          : "活動できる時間と、各日に担当したいセッションを希望順に登録してください。"}
       </p>
       <div className="shift-task-progress">
         <span>
@@ -294,7 +294,7 @@ function ShiftPreferenceTasks({
           {completed} / {tasks.length} 件完了
         </span>
         <progress
-          aria-label="シフト希望の登録状況"
+          aria-label="セッション希望の登録状況"
           value={completed}
           max={tasks.length}
         />
@@ -329,7 +329,7 @@ export function ShiftPreferenceSummary({
       aria-labelledby="shift-preference-summary"
     >
       <div className={homeStyles.groupHeading}>
-        <h3 id="shift-preference-summary">シフト希望</h3>
+        <h3 id="shift-preference-summary">セッション希望</h3>
         {value && <ReceptionBadge accepting={value.accepting} />}
       </div>
       {value && <ReceptionPeriod saved={value} />}
@@ -342,14 +342,14 @@ export function ShiftPreferenceSummary({
           <div className="shift-task-intro">
             <p>
               この管理者アカウントはスタッフ名簿に紐付いていません。
-              プレビューで、活動できる時間と日ごとのシフト希望の入力を試せます。
+              プレビューで、活動できる時間と日ごとのセッション希望の入力を試せます。
             </p>
             <ShiftPreviewButton/>
           </div>
         ) : value.accepting ? (
           <div className="shift-task-intro">
             <p>
-              シフト希望の登録には、アカウントとスタッフ名簿の紐付けが必要です。登録メールアドレスと氏名を管理者にお知らせください。
+              セッション希望の登録には、アカウントとスタッフ名簿の紐付けが必要です。登録メールアドレスと氏名を管理者にお知らせください。
             </p>
             <a className="button" href="/profile">
               登録メールアドレスを確認する
@@ -357,7 +357,7 @@ export function ShiftPreferenceSummary({
           </div>
         ) : (
           <div className="actions">
-            <a href="/shift-preferences">シフト希望を確認</a>
+            <a href="/shift-preferences">セッション希望を確認</a>
           </div>
         ))}
     </section>
@@ -384,7 +384,7 @@ export function MyShiftPreferences({
   } = useRemoteValue<ShiftPreferences>(endpoint, online);
   useWindowStatus(reload, online);
   if (!online && !saved)
-    return <p>シフト希望の確認・入力にはインターネット接続が必要です。</p>;
+    return <p>セッション希望の確認・入力にはインターネット接続が必要です。</p>;
   return (
     <div className="shift-preference-page">
       {!online && (
@@ -393,7 +393,7 @@ export function MyShiftPreferences({
         </p>
       )}
       <LoadError message={error} retry={reload}/>
-      {!saved && !error && <p>シフト希望を読み込み中…</p>}
+      {!saved && !error && <p>セッション希望を読み込み中…</p>}
       {saved && (
         <>
           <section className="shift-reception-panel" aria-label="受付状況">
@@ -401,7 +401,7 @@ export function MyShiftPreferences({
             <ReceptionPeriod saved={saved} />
             {!saved.accepting && (
               <p className="shift-muted">
-                保存した希望時間帯と日程ごとのシフト希望を確認できます。
+                保存した希望時間帯と日程ごとのセッション希望を確認できます。
               </p>
             )}
           </section>
@@ -417,7 +417,7 @@ export function MyShiftPreferences({
             />
           ) : (
             <p>
-              シフト希望を入力するには、管理者にスタッフ情報との紐付けを依頼してください。
+              セッション希望を入力するには、管理者にスタッフ情報との紐付けを依頼してください。
             </p>
           )}
         </>
@@ -473,7 +473,7 @@ export function PreferenceWindowSettings() {
 
   return (
     <section aria-labelledby="shift-preference-settings">
-      <h2 id="shift-preference-settings">シフト希望の受付設定</h2>
+      <h2 id="shift-preference-settings">セッション希望の受付設定</h2>
       <LoadError message={readError} retry={reload}/>
       {saved && fields && (
         <form
@@ -519,7 +519,7 @@ export function PreferenceWindowSettings() {
               disabled={busy || stale}
               onChange={(e) => update({accepting: e.target.checked})}
             />
-            シフト希望を受け付ける
+            セッション希望を受け付ける
           </label>
           <p className="shift-muted">
             オンにすると、スタッフ画面に「受付中」と表示され、希望と活動時間を保存できます。受付の開始・停止はこの設定で切り替えます。
@@ -740,16 +740,16 @@ export function AdminPreferenceEditor({
   let nextRank = 1;
   while (usedRanks.has(nextRank)) nextRank++;
   return (
-    <section aria-label="シフト希望">
-      <h3>シフト希望</h3>
+    <section aria-label="セッション希望">
+      <h3>セッション希望</h3>
       <LoadError message={error} retry={reload} />
-      {saved && !editable && <p>シフト希望の受付を停止しています。</p>}
+      {saved && !editable && <p>セッション希望の受付を停止しています。</p>}
       {!staff.preferred_sessions.length && <p>保存済みの希望はありません。</p>}
       {staff.preferred_sessions.map((p) => {
         const session = sessions.find((s) => s.id === p.session_id);
         const label = session
           ? preferenceSessionLabel(session)
-          : p.session?.title || `シフト #${p.session_id}`;
+          : p.session?.title || `セッション #${p.session_id}`;
         return (
           <p key={p.id}>
             {p.priority} · {label}{" "}
@@ -775,7 +775,7 @@ export function AdminPreferenceEditor({
           }}
         >
           <label>
-            シフト
+            セッション
             <select
               name="session_id"
               value={selected?.id}

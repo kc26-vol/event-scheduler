@@ -217,7 +217,7 @@ export function readPreferences(
       Array.isArray(ids) &&
         ids.every(positiveInteger) &&
         new Set(ids).size === ids.length,
-      "シフトの選択を確認してください",
+      "セッションの選択を確認してください",
     );
     return ids.map((session_id) => ({
       session_id,
@@ -234,11 +234,11 @@ export function readPreferences(
           positiveInteger(p.session_id) &&
           positiveInteger(p.priority),
       ),
-    "シフトと優先順位を確認してください",
+    "セッションと優先順位を確認してください",
   );
   check(
     new Set(picked.map((p) => p.session_id)).size === picked.length,
-    "シフト希望が重複しています",
+    "セッション希望が重複しています",
   );
   return picked.map(({ session_id, priority }) => ({ session_id, priority }));
 }
@@ -395,7 +395,7 @@ export async function preferenceRoute(
     "管理者にスタッフ情報との紐付けを依頼してください",
     403,
   );
-  check(window.accepting, "シフト希望の受付を停止しています", 409);
+  check(window.accepting, "セッション希望の受付を停止しています", 409);
   const input = await jsonObject(req);
   const complete = submissionSection(input);
   check(input.version === version, conflict, 409);
@@ -487,12 +487,12 @@ async function sessionChanges(
   if (day !== null) {
     check(
       !(await db.prepare(invalidDay).bind(day, day).first()),
-      "シフト希望を登録できる日程を選択してください",
+      "セッション希望を登録できる日程を選択してください",
     );
   }
   check(
     !(await db.prepare(invalidSelection).bind(selected, day, day).first()),
-    "選択できないシフトがあります",
+    "選択できないセッションがあります",
   );
   if (enforceDailyRanks) {
     check(
@@ -555,7 +555,7 @@ async function guardedBatch(db: D1Database, statements: D1PreparedStatement[]) {
     )
       throw new HttpError(
         400,
-        "登録されている開催日とシフトを確認してください",
+        "登録されている開催日とセッションを確認してください",
       );
     throw error;
   }

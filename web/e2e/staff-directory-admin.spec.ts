@@ -135,6 +135,17 @@ test(
         row.getByText(slack).filter({ visible: true }),
       ).toBeVisible();
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const column = table.getByRole("columnheader", { name: /^セッション\s*希望$/ });
+      await expect(column).toBeVisible();
+      const withinColumn = await column.evaluate((header) => {
+        const bounds = header.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(header);
+        return [...text.getClientRects()].every(
+          (rect) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1,
+        );
+      });
+      expect(withinColumn, "セッション希望の見出しが隣の操作欄に重ならない").toBe(true);
       const geometry = await table.evaluate((element) => ({
         viewport: document.documentElement.clientWidth,
         pageWidth: document.documentElement.scrollWidth,
