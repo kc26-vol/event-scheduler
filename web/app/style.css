@@ -952,12 +952,6 @@ figure img {
   --summary-padding: clamp(1rem, 2.7vw, 1.5rem);
   padding: var(--summary-padding);
 }
-.shift-reception {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.85rem;
-}
 .shift-reception-panel .actions {
   margin-top: 1rem;
   column-gap: 1rem;

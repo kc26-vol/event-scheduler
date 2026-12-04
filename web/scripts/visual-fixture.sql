@@ -3,8 +3,8 @@ INSERT INTO app_settings (key, value) VALUES
   ('setup_completed', '1'),
   ('shift_preferences_accepting', '1'),
   ('shift_preferences_show_period', '1'),
-  ('shift_preferences_open_at', '2026-11-20T09:00'),
-  ('shift_preferences_close_at', '2026-12-05T18:00'),
+  ('shift_preferences_open_at', '2026-11-20T00:00:00.000Z'),
+  ('shift_preferences_close_at', '2026-12-05T09:00:00.000Z'),
   ('slack_team_id', 'T12345678');
 
 INSERT INTO rooms (id, name, capacity) VALUES

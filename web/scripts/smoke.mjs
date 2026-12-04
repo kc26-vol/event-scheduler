@@ -605,7 +605,7 @@ async function verifyMobileReception(adminPage, staffPage, openingId) {
       .getByText(isOpen ? "受付中" : "受付停止中", { exact: true })
       .waitFor();
     await status
-      .getByText(/受付期間（日本時間）/)
+      .getByRole("group", { name: "受付期間（日本時間）" })
       .waitFor({ state: showPeriod ? "visible" : "hidden" });
   }
 
@@ -780,27 +780,23 @@ async function verifyShiftPreferences(
   await staffPage.reload();
   await todos.getByText("受付中", { exact: true }).waitFor();
   assert.equal(await profile.getByText("登録済み", { exact: true }).count(), 2);
-  await todos.getByText(/受付期間（日本時間）/).waitFor();
+  const period = todos.getByRole("group", { name: "受付期間（日本時間）" });
+  await period.waitFor();
+  assert.deepEqual(
+    await period.locator("time").evaluateAll((times) =>
+      times.map((time) => time.dateTime),
+    ),
+    [savedWindow.opensAt, savedWindow.closesAt],
+  );
   const availabilityTask = taskLink(staffPage, availabilityPath);
   const firstDayTask = taskLink(staffPage, firstDayPath);
   const secondDayTask = taskLink(staffPage, secondDayPath);
-  const start = todos.getByRole("link", {
-    name: "シフト希望を登録する",
-    exact: true,
-  });
-  const resume = todos.getByRole("link", {
-    name: "続きから登録する",
-    exact: true,
-  });
-  const review = todos.getByRole("link", {
-    name: "登録内容を確認する",
-    exact: true,
-  });
+  const taskLinks = todos.getByRole("link");
   for (const item of [availabilityTask, firstDayTask, secondDayTask])
     await item.getByText("未登録").waitFor();
 
-  assert.equal(await start.getAttribute("href"), availabilityPath);
-  await start.click();
+  assert.equal(await taskLinks.count(), 3);
+  await availabilityTask.click();
   await staffPage.waitForURL(url + availabilityPath);
   const currentStep = staffPage
     .getByRole("list", { name: "シフト希望の登録手順" })
@@ -1049,7 +1045,7 @@ async function verifyShiftPreferences(
   await staffPage.goto(url + "/");
   await availabilityTask.getByText("登録済み").waitFor();
   await availabilityTask.getByText("活動可能 2件・参加なし 1日").waitFor();
-  assert.equal(await resume.getAttribute("href"), firstDayPath);
+  assert.equal(await taskLinks.count(), 3);
   await availabilityTask.click();
   await chooseActivityDay(secondEventDay);
   assert.ok(await allDay.isChecked());
@@ -1092,7 +1088,7 @@ async function verifyShiftPreferences(
   );
   await staffPage.goto(url + "/");
   await firstDayTask.getByText("未登録").waitFor();
-  await resume.click();
+  await firstDayTask.click();
   await staffPage.waitForURL(url + firstDayPath);
   const opening = staffPage.getByRole("checkbox", { name: /Opening/ });
   const workshop = staffPage.getByRole("checkbox", { name: /Technical Talk/ });
@@ -1126,8 +1122,7 @@ async function verifyShiftPreferences(
   await firstDayTask.getByText("第1希望 Technical Talk（ほか1件）").waitFor();
   await secondDayTask.getByText("未登録").waitFor();
 
-  assert.equal(await resume.getAttribute("href"), secondDayPath);
-  await resume.click();
+  await secondDayTask.click();
   await staffPage.waitForURL(url + secondDayPath);
   assert.equal(await opening.count(), 0);
   await submitPreferenceTask(staffPage, "この日は希望なしで登録");
@@ -1137,8 +1132,8 @@ async function verifyShiftPreferences(
   await secondDayTask.getByText("希望なし", { exact: true }).waitFor();
   for (const item of [availabilityTask, firstDayTask, secondDayTask])
     await item.getByText("登録済み").waitFor();
-  assert.equal(await review.getAttribute("href"), availabilityPath);
-  await review.click();
+  assert.equal(await taskLinks.count(), 3);
+  await availabilityTask.click();
   await staffPage.waitForURL(url + availabilityPath);
   await chooseActivityDay(secondEventDay);
   assert.ok(await fullDay.isChecked());
@@ -1181,7 +1176,10 @@ async function verifyShiftPreferences(
   assert.ok(hidePeriod.ok());
   await staffPage.reload();
   await staffPage.getByText("受付中", { exact: true }).waitFor();
-  assert.equal(await staffPage.getByText(/受付期間（日本時間）/).count(), 0);
+  assert.equal(
+    await staffPage.getByRole("group", { name: "受付期間（日本時間）" }).count(),
+    0,
+  );
   await opening.uncheck();
 
   await adminWindow.getByLabel("受付開始（日本時間）").fill("1999-01-01T09:00");

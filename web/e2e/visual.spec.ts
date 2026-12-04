@@ -27,13 +27,50 @@ test(
     await expect(
       todos.getByRole("link", { name: /プロフィール画像/ }),
     ).toBeVisible();
-    await expect(
-      shifts.getByRole("link", { name: "シフト希望を登録する" }),
-    ).toHaveAttribute("href", "/shift-preferences?section=availability");
+    const period = shifts.getByRole("group", { name: "受付期間（日本時間）" });
+    await expect(period.getByText("開始", { exact: true })).toBeVisible();
+    await expect(period.getByText("締切", { exact: true })).toBeVisible();
+    const times = period.locator("time");
+    await expect(times).toHaveCount(2);
+    await expect(times.nth(0)).toHaveAttribute(
+      "datetime",
+      "2026-11-20T00:00:00.000Z",
+    );
+    await expect(times.nth(1)).toHaveAttribute(
+      "datetime",
+      "2026-12-05T09:00:00.000Z",
+    );
+    await expect(times.nth(0)).toContainText(/0?9:00/);
+    await expect(times.nth(1)).toContainText("18:00");
+    await expect(shifts.getByRole("link")).toHaveCount(3);
+    const availability = shifts.getByRole("link", { name: /^希望時間帯/ });
+    await expect(availability).toHaveAttribute(
+      "href",
+      "/shift-preferences?section=availability",
+    );
     await expect(
       shifts.getByRole("link", { name: /12月7日.*のシフト希望/ }),
     ).toContainText("未登録");
     await compareScreenshot(todos, "home-todos.png");
+    const viewport = page.viewportSize()!;
+    if (test.info().project.name === "mobile") {
+      await page.setViewportSize({ width: 320, height: viewport.height });
+      const fits = await period.evaluate((element) => {
+        const panel = element.getBoundingClientRect();
+        if (panel.left < 0 || panel.right > innerWidth) return false;
+        return [...element.querySelectorAll("dt, time")].every((field) => {
+          const range = document.createRange();
+          range.selectNodeContents(field);
+          return [...range.getClientRects()].every(
+            (rect) => rect.left >= panel.left - 1 && rect.right <= panel.right + 1,
+          );
+        });
+      });
+      expect(fits, "受付期間の開始・締切が320px幅のパネルに収まる").toBe(true);
+      await availability.tap();
+      await expect(page).toHaveURL(/\/shift-preferences\?section=availability$/);
+      await page.setViewportSize(viewport);
+    }
   },
 );
 

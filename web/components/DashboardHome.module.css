@@ -52,10 +52,73 @@
   justify-content: space-between;
 }
 
-.groupHeading :global(.shift-muted),
 .profileNote {
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.6rem;
+  margin-block-start: 0.65rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  background: var(--surface-tint);
+}
+
+.periodHeading {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--primary-ink);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.periodHeading small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.periodBounds {
+  display: grid;
+  flex: 0 1 24rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.periodBounds > div + div {
+  padding-inline-start: 0.7rem;
+  border-inline-start: 1px solid var(--outline);
+}
+
+.periodBounds dt {
+  color: var(--muted);
+  font-size: 0.73rem;
+}
+
+.periodBounds dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.91rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.periodBounds time span {
+  white-space: nowrap;
+}
+
+.taskIntro {
+  margin: 0.65rem 0 0;
+  font-size: 0.94rem;
+  line-height: 1.7;
 }
 
 .profileNote {
