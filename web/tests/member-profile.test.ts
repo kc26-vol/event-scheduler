@@ -77,6 +77,7 @@ test("members edit their own profile and share only member-facing details", asyn
   const initial = await read(env, alice);
   assert.deepEqual(initial.member, {
     social: privateSocial,
+    englishLevel: null,
     id: 1,
     name: "Alice",
     bio: "",
@@ -293,6 +294,7 @@ test("portraits and profile text survive invalid input, competing saves and even
   assert.equal(removed.status, 200);
   assert.deepEqual((await read(env, alice)).member, {
     social: privateSocial,
+    englishLevel: null,
     id: 1,
     name: "Alice",
     photo: "",
@@ -430,4 +432,232 @@ test("each member chooses which links others can see; roster IDs cannot be chang
     linkedin_visible: 1,
     slack_visible: 0,
   });
+});
+
+test("aliases share one English answer across profile and hours, with privacy, stale-write and restore protection", async (t) => {
+  const { env, alice, bob, admin } = await setup(t);
+  const db = env.DB;
+  const alias = await loginFixture(db, "alice@example.test");
+  await db.batch([
+    db.prepare(
+      "INSERT INTO login_account_emails(email,account_id) VALUES('alias@example.test',11)",
+    ),
+    db
+      .prepare(
+        "UPDATE login_sessions SET email='alias@example.test' WHERE token_hash=?",
+      )
+      .bind(digest(alias.slice("es_session=".length))),
+    db.prepare("UPDATE staffs SET english_ok=1 WHERE id=1"),
+    db.prepare(
+      "INSERT INTO staff_availability_submissions(staff_id) VALUES(1)",
+    ),
+    db.prepare(
+      "INSERT INTO app_settings(key,value) VALUES('shift_preferences_accepting','1')",
+    ),
+    db.prepare(
+      "INSERT INTO rooms(id,name,capacity) VALUES(1,'Fixture room',5)",
+    ),
+    db.prepare(
+      "INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id) VALUES(1,'Fixture session','','2030-05-10T09:00','2030-05-10T10:00',1)",
+    ),
+    db.prepare(
+      "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(1,'2030-05-10')",
+    ),
+    db.prepare(
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1)",
+    ),
+  ]);
+  const preferences = "/api/shift-preferences";
+  const shifts = async (cookie = alice) =>
+    (await request(env, preferences, "GET", undefined, cookie)).json<
+      import("../lib/shift-preferences").ShiftPreferences
+    >();
+  const submit = (
+    cookie: string,
+    version: string,
+    availabilities: unknown,
+    englishLevel?: unknown,
+  ) =>
+    request(
+      env,
+      preferences,
+      "PUT",
+      { version, complete: "availability", availabilities, englishLevel },
+      cookie,
+    );
+  const initial = await shifts();
+  assert.equal(initial.englishLevel, "ungraded");
+  assert.equal(initial.completion.availability, false);
+  const ranges = [
+    {
+      start_time: "2030-05-10T09:00",
+      end_time: "2030-05-10T11:00",
+      kind: "available",
+    },
+  ];
+  for (const invalid of [undefined, null, true, "ungraded", "yes"]) {
+    assert.equal(
+      (await submit(alice, initial.version, ranges, invalid)).status,
+      400,
+    );
+    assert.deepEqual(await shifts(), initial);
+  }
+  const initialProfile = await read(env, alias);
+  const revision = (await snapshot(db)).version;
+  assert.equal(
+    (await submit(alias, initial.version, ranges, "business")).status,
+    204,
+  );
+  const current = await shifts();
+  assert.equal(current.englishLevel, "business");
+  assert.equal(current.completion.availability, true);
+  assert.deepEqual(current.availabilities, ranges);
+  assert.deepEqual(current.preferences, initial.preferences);
+  assert.ok((await snapshot(db)).version > revision);
+  assert.equal((await read(env, alice)).member?.englishLevel, "business");
+  assert.equal(
+    (
+      await put(env, alice, {
+        version: initialProfile.version!,
+        bio: "",
+        englishLevel: "none",
+      })
+    ).status,
+    409,
+  );
+
+  const adminRow = async () =>
+    (await request(env, "/api/staffs/1", "GET", undefined, admin)).json<{
+      english_ok: boolean;
+      english_level: string;
+    }>();
+  assert.equal((await adminRow()).english_level, "business");
+  assert.equal((await adminRow()).english_ok, true);
+  for (const path of ["/api/workspace", "/api/offline", "/api/staffs/1"]) {
+    const other = await request(env, path, "GET", undefined, bob);
+    assert.equal(other.status, 200);
+    assert.doesNotMatch(await other.text(), /business/);
+  }
+  // Email aliases and closed shift reception do not prevent the member updating their profile.
+  await db
+    .prepare(
+      "UPDATE app_settings SET value='0' WHERE key='shift_preferences_accepting'",
+    )
+    .run();
+  const ready = await read(env, alice);
+  assert.equal(
+    (
+      await put(env, alias, {
+        version: ready.version!,
+        bio: "",
+        englishLevel: "none",
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await adminRow()).english_ok, false);
+  assert.equal((await adminRow()).english_level, "none");
+  await db
+    .prepare(
+      "UPDATE app_settings SET value='1' WHERE key='shift_preferences_accepting'",
+    )
+    .run();
+  assert.equal(
+    (await submit(alias, current.version, [], "conversational")).status,
+    409,
+  );
+  const changed = await shifts();
+  assert.deepEqual(changed.completion, current.completion);
+  assert.deepEqual(changed.availabilities, current.availabilities);
+  assert.deepEqual(changed.preferences, current.preferences);
+  assert.equal(
+    (await request(env, "/api/staffs/1", "PUT", { english_ok: true }, admin))
+      .status,
+    409,
+  );
+  assert.equal(
+    (
+      await request(
+        env,
+        "/api/staffs/1",
+        "PUT",
+        {
+          english_level: "conversational",
+          expected_english_answer: "business",
+        },
+        admin,
+      )
+    ).status,
+    409,
+  );
+  assert.equal(
+    (
+      await request(
+        env,
+        "/api/staffs/1",
+        "PUT",
+        { english_level: "conversational", expected_english_answer: "none" },
+        admin,
+      )
+    ).status,
+    200,
+  );
+  // Updating the hours through a client that omitted the projectable answer retains the saved level.
+  const updated = await shifts();
+  assert.equal((await submit(alice, updated.version, ranges)).status, 204);
+  assert.equal((await read(env, alias)).member?.englishLevel, "conversational");
+  const snap = await snapshot(db);
+  const archive = await backup(env, snap.rows);
+  await restore(
+    env,
+    new File([new Uint8Array(archive)], "event.zip"),
+    snap.version,
+  );
+  assert.equal((await adminRow()).english_level, "conversational");
+  assert.equal((await adminRow()).english_ok, true);
+  assert.deepEqual((await shifts()).completion, changed.completion);
+});
+
+test("simultaneous profile and hours replies cannot overwrite each other's English answer", async (t) => {
+  const { env, alice } = await setup(t);
+  await env.DB.prepare(
+    "INSERT INTO app_settings(key,value) VALUES('shift_preferences_accepting','1')",
+  ).run();
+  const preferences = "/api/shift-preferences";
+  const shifts = async () =>
+    (await request(env, preferences, "GET", undefined, alice)).json<
+      import("../lib/shift-preferences").ShiftPreferences
+    >();
+  const [profile, initial] = await Promise.all([read(env, alice), shifts()]);
+  const [byProfile, byHours] = await Promise.all([
+    put(env, alice, {
+      version: profile.version!,
+      bio: "",
+      englishLevel: "business",
+    }),
+    request(
+      env,
+      preferences,
+      "PUT",
+      {
+        version: initial.version,
+        complete: "availability",
+        availabilities: [],
+        englishLevel: "none",
+      },
+      alice,
+    ),
+  ]);
+  const fromProfile = byProfile.status === 200;
+  assert.deepEqual(
+    [byProfile.status, byHours.status],
+    fromProfile ? [200, 409] : [409, 204],
+  );
+  const saved = await shifts();
+  assert.equal(saved.englishLevel, fromProfile ? "business" : "none");
+  assert.equal(saved.completion.availability, !fromProfile);
+  assert.equal(
+    (await read(env, alice)).member?.englishLevel,
+    saved.englishLevel,
+  );
 });

@@ -130,6 +130,9 @@ export interface StaffAvailability extends AvailabilityRange {
   id: number;
 }
 
+export type EnglishLevel = "none" | "conversational" | "business";
+export type EnglishAnswer = EnglishLevel | "ungraded" | null;
+
 export interface Staff {
   id: number;
   name: string;
@@ -139,6 +142,7 @@ export interface Staff {
   headline: string;
   social_links: MemberLinks;
   english_ok: boolean;
+  english_level?: EnglishLevel | null;
   role: string[];
   max_hours: number;
   experience_count: number;
@@ -160,7 +164,7 @@ export type MemberSocialSettings = {
 export type MemberProfile = Pick<
   Staff,
   "id" | "name" | "photo" | "bio" | "headline"
-> & { social: MemberSocialSettings };
+> & { social: MemberSocialSettings; englishLevel: EnglishAnswer };
 export interface MemberProfileState {
   member: MemberProfile | null;
   version: string | null;

@@ -44,6 +44,10 @@ def export(source: Path, output: Path) -> None:
             physical_table = reader.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)
             ).fetchone()
+            # The previous release stored only the planner's yes/no flag.
+            # Its rows restore with an unknown level until the member answers.
+            if table == "staffs" and "english_level" not in source_schema:
+                schema.pop("english_level", None)
             if not physical_table or not schema or source_schema != schema:
                 raise ValueError(f"Current event schema required: incompatible table {table}.")
             # The session insert trigger creates missing days; reject broken source

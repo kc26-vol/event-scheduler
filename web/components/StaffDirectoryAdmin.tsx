@@ -1,6 +1,8 @@
 "use client";
 import { useState } from "react";
 import type { Staff } from "@/lib/types";
+import { englishAnswer } from "@/lib/english-level";
+import { englishLabel } from "@/lib/english-label";
 import { Dialog } from "./Dialog";
 import { MemberAvatar } from "./MemberDirectory";
 import styles from "./StaffDirectoryAdmin.module.css";
@@ -81,6 +83,7 @@ export default function StaffDirectoryAdmin({
           </thead>
           <tbody>
             {visible.map((person) => {
+              const english = englishAnswer(person);
               const roles = person.role
                 .map((role) => (role === "session" ? "セッション" : role))
                 .join("・");
@@ -111,12 +114,10 @@ export default function StaffDirectoryAdmin({
                   <td className={styles.english}>
                     <span
                       className={styles.answer}
-                      data-capable={person.english_ok}
-                      aria-label={
-                        person.english_ok ? "対応可" : "英語対応の登録なし"
-                      }
+                      data-capable={english !== null && english !== "none"}
+                      title={englishLabel(english)}
                     >
-                      {person.english_ok ? "対応可" : "—"}
+                      {englishLabel(english, true)}
                     </span>
                   </td>
                   <td className={styles.preferences}>
@@ -168,6 +169,7 @@ export default function StaffDirectoryAdmin({
           dismissOnBackdrop
         >
           <h2>{actions.name}</h2>
+          <p>英語対応　{englishLabel(englishAnswer(actions))}</p>
           <div className="actions">
             {actions.name !== "全体" && (
               <button

@@ -3,6 +3,8 @@ import {
   normalizeDayAnswers,
   replaceStaffAvailability,
 } from "./staff-availability";
+import { isEnglishLevel } from "./english-level";
+import type { EnglishAnswer } from "./types";
 import { cookie, digest, type Account } from "./accounts";
 import { normalizeAvailabilityRanges } from "./activity-timeline";
 import { check, HttpError, putSetting, type Bindings } from "./db";
@@ -27,6 +29,7 @@ export type SessionPreference = Pick<
 
 export interface ShiftPreferences extends PreferenceWindow {
   preview?: boolean;
+  englishLevel: EnglishAnswer;
   completion: { availability: boolean; sessionDays: string[] };
   sessionIds: number[];
   preferences: SessionPreference[];
@@ -98,6 +101,13 @@ const liveLogin = `FROM login_sessions s JOIN login_accounts a ON a.id=s.account
   AND a.active=1 AND a.id=?`;
 const choices = `SELECT json_group_array(json_array(p.id,p.session_id,p.priority,s.event_date) ORDER BY p.id)
   FROM staff_preferred_sessions p JOIN sessions s ON s.id=p.session_id WHERE p.staff_id=?`;
+const englishAnswerQuery = `SELECT CASE WHEN english_level IS NOT NULL THEN english_level
+  WHEN english_ok THEN 'ungraded' END FROM staffs WHERE id=?`;
+export function submissionEnglishLevel(value: unknown, current: EnglishAnswer) {
+  const level = value === undefined ? current : value;
+  check(isEnglishLevel(level), "英語対応と会話レベルを選んでください。");
+  return level;
+}
 const completedTasks = `SELECT json_object(
     'availability', EXISTS(SELECT 1 FROM staff_availability_submissions WHERE staff_id=c.staff_id),
     'sessionDays', json((SELECT json_group_array(event_date ORDER BY event_date)
@@ -287,7 +297,9 @@ export function submissionSection(input: Record<string, unknown>) {
       : [
           "version",
           "complete",
-          complete === "availability" ? "availabilities" : "preferences",
+          ...(complete === "availability"
+            ? ["availabilities", "englishLevel"]
+            : ["preferences"]),
         ];
   check(
     Object.keys(input).every((key) => allowedFields.includes(key)),
@@ -319,13 +331,20 @@ export async function preferenceRoute(
   const { staff_id: staffId } = account;
   const state = await db
     .prepare(
-      `SELECT w.*, (${choices}) AS selections, (${timeRanges}) AS ranges, (${completedTasks}) AS tasks
+      `SELECT w.*, (${choices}) AS selections, (${timeRanges}) AS ranges, (${completedTasks}) AS tasks, (${englishAnswerQuery}) AS englishLevel
       FROM (${windowQuery}) w WHERE EXISTS (SELECT 1 ${liveLogin} AND a.staff_id IS ?)`,
     )
-    .bind(staffId, staffId, staffId, hash, account.id, staffId)
-    .first<WindowRow & { selections: string; ranges: string; tasks: string }>();
+    .bind(staffId, staffId, staffId, staffId, hash, account.id, staffId)
+    .first<
+      WindowRow & {
+        selections: string;
+        ranges: string;
+        tasks: string;
+        englishLevel: EnglishAnswer;
+      }
+    >();
   check(state, "アカウントの状態が変わりました。再読み込みしてください", 409);
-  const { selections, ranges, tasks, ...row } = state;
+  const { selections, ranges, tasks, englishLevel, ...row } = state;
   const window = windowView(row);
   const saved = new Map<number, number>();
   for (const [, sessionId, priority] of JSON.parse(selections) as [
@@ -356,11 +375,19 @@ export async function preferenceRoute(
   const submitted: { availability: number; sessionDays: string[] } =
     JSON.parse(tasks);
   const completion = {
-    availability: Boolean(submitted.availability),
+    availability:
+      Boolean(submitted.availability) && isEnglishLevel(englishLevel),
     sessionDays: submitted.sessionDays,
   };
   const version = digest(
-    JSON.stringify([account.id, staffId, selections, ranges, tasks]),
+    JSON.stringify([
+      account.id,
+      staffId,
+      selections,
+      ranges,
+      tasks,
+      englishLevel,
+    ]),
   );
 
   if (req.method === "GET") {
@@ -370,6 +397,7 @@ export async function preferenceRoute(
         opensAt: window.showPeriod ? window.opensAt : null,
         closesAt: window.showPeriod ? window.closesAt : null,
         staffId,
+        englishLevel,
         version,
         completion,
         sessionIds: [...saved.keys()],
@@ -397,7 +425,7 @@ export async function preferenceRoute(
       .prepare(
         `UPDATE scheduler_revision SET version=CASE WHEN
         EXISTS (SELECT 1 ${liveLogin} AND a.staff_id=?) AND (${choices})=? AND (${timeRanges})=?
-        AND (${completedTasks})=? AND EXISTS (SELECT 1 FROM (${windowQuery}) WHERE ${staffOpen})
+        AND (${completedTasks})=? AND (${englishAnswerQuery}) IS ? AND EXISTS (SELECT 1 FROM (${windowQuery}) WHERE ${staffOpen})
         THEN version+1 ELSE -1 END WHERE id=1`,
       )
       .bind(
@@ -410,6 +438,8 @@ export async function preferenceRoute(
         ranges,
         staffId,
         tasks,
+        staffId,
+        englishLevel,
       ),
   ];
   if (complete !== "availability")
@@ -425,7 +455,11 @@ export async function preferenceRoute(
       ),
     );
   if (complete === "availability") {
+    const level = submissionEnglishLevel(input.englishLevel, englishLevel);
     changes.push(
+      db
+        .prepare("UPDATE staffs SET english_level=?,english_ok=? WHERE id=?")
+        .bind(level, Number(level !== "none"), staffId),
       db
         .prepare(
           "INSERT INTO staff_availability_submissions(staff_id) VALUES (?) ON CONFLICT DO NOTHING",

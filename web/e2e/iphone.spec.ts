@@ -54,6 +54,7 @@ test(
   async ({ page }) => {
     await page.goto("/");
     await page.getByRole("link", { name: "シフト希望を登録する" }).tap();
+    await page.getByRole("radio", { name: "対応不可", exact: true }).check();
     const days = page.getByRole("region", { name: "日付別の希望時間帯" });
     await expect(days).toBeVisible();
     await enlargeText(page);

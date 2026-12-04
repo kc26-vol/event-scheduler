@@ -10,6 +10,8 @@ import {
   type MemberSocialSettings,
 } from "@/lib/types";
 import { api, ApiError } from "./client";
+import { isEnglishLevel } from "@/lib/english-level";
+import { EnglishSupportFields } from "./EnglishSupportFields";
 import { MemberAvatar } from "./MemberDirectory";
 import styles from "./MemberProfileEditor.module.css";
 
@@ -44,6 +46,9 @@ function Editor({
 }) {
   const [bio, setBio] = useState(member.bio);
   const [headline, setHeadline] = useState(member.headline ?? "");
+  const [englishLevel, setEnglishLevel] = useState(member.englishLevel);
+  const englishChanged = englishLevel !== member.englishLevel;
+  const incompleteEnglish = englishChanged && !isEnglishLevel(englishLevel);
   const initialSocial = member.social ?? emptySocial;
   const [social, setSocial] = useState(initialSocial);
   const [photo, setPhoto] = useState<PhotoChange>(null);
@@ -54,6 +59,7 @@ function Editor({
   const selected = photo && photo !== "remove" ? photo : null;
   const portrait = photo === "remove" ? "" : (selected?.url ?? member.photo);
   const changed =
+    englishChanged ||
     bio !== member.bio ||
     headline !== (member.headline ?? "") ||
     profileServices.some(
@@ -105,12 +111,14 @@ function Editor({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!changed || conflict || saving.current) return;
+    if (!changed || incompleteEnglish || conflict || saving.current) return;
     saving.current = true;
     setBusy(true);
     setError("");
     const body = new FormData();
     body.set("version", version);
+    if (englishChanged && isEnglishLevel(englishLevel))
+      body.set("englishLevel", englishLevel);
     body.set("headline", headline);
     body.set("bio", bio);
     for (const { url, visible } of profileServices) {
@@ -278,13 +286,25 @@ function Editor({
           )}
         </fieldset>
       </fieldset>
+      <EnglishSupportFields
+        saved={member.englishLevel}
+        value={englishLevel}
+        onChange={(value) => {
+          setEnglishLevel(value);
+          setError("");
+        }}
+        disabled={busy || conflict}
+      />
+      {incompleteEnglish && (
+        <p className={styles.hint}>英語のレベルを選択してください。</p>
+      )}
       {error && <p role="alert">{error}</p>}
       {conflict ? (
         <button type="button" className="light" onClick={reload}>
           変更を破棄して再読み込み
         </button>
       ) : (
-        <button type="submit" disabled={!changed || busy}>
+        <button type="submit" disabled={!changed || incompleteEnglish || busy}>
           {busy ? "保存中…" : "プロフィールを保存"}
         </button>
       )}

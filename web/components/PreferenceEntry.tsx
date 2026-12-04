@@ -14,7 +14,9 @@ import type {
   SessionPreference,
   ShiftPreferences,
 } from "@/lib/shift-preferences";
-import type { AvailabilityRange, Session } from "@/lib/types";
+import { isEnglishLevel } from "@/lib/english-level";
+import { EnglishSupportFields } from "./EnglishSupportFields";
+import type { EnglishAnswer, AvailabilityRange, Session } from "@/lib/types";
 import {
   AvailabilityInput,
   availabilityKey,
@@ -191,6 +193,7 @@ function DailyChoices({
 
 type Draft = {
   version: string;
+  englishLevel: EnglishAnswer;
   choices: SessionPreference[];
   ranges: AvailabilityRange[];
 };
@@ -226,6 +229,7 @@ function EntryForm({
   const dayIds = new Set(sessions.map((s) => s.id));
   const baseline = {
     version: saved.version,
+    englishLevel: saved.englishLevel,
     choices: saved.preferences.filter((p) => dayIds.has(p.session_id)),
     ranges: saved.availabilities,
   };
@@ -245,13 +249,14 @@ function EntryForm({
           days,
           base: previous?.base ?? {
             version: saved.version,
+            englishLevel: saved.englishLevel,
             ranges: saved.availabilities,
             choices: [],
           },
         };
       });
     },
-    [saved.version, saved.availabilities],
+    [saved.version, saved.englishLevel, saved.availabilities],
   );
   const [timeEditorKey, setTimeEditorKey] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -262,7 +267,8 @@ function EntryForm({
     (!!editing && editing.version !== saved.version) ||
     !!pendingDays?.some((date) => !eventDates.some((day) => day.date === date));
   const current = editing ?? baseline;
-  const { ranges } = current;
+  const { ranges, englishLevel } = current;
+  const needsEnglish = availability && !isEnglishLevel(englishLevel);
   const choices = saved.accepting ? current.choices : baseline.choices;
   const disabled = !online || busy || stale;
   const nextHref = next ? preferenceHref(next) : "/";
@@ -290,13 +296,14 @@ function EntryForm({
     return () => window.removeEventListener("beforeunload", warn);
   }, [draft, pendingDays]);
 
-  function update(fields: Partial<Pick<Draft, "ranges" | "choices">>) {
+  function update(fields: Partial<Pick<Draft, "ranges" | "choices" | "englishLevel">>) {
     const updated = { ...current, ...fields };
     const originalRanks = new Map(
       baseline.choices.map((p) => [p.session_id, p.priority]),
     );
     const originalRanges = new Set(baseline.ranges.map(availabilityKey));
     const changed =
+      updated.englishLevel !== baseline.englishLevel ||
       updated.choices.length !== baseline.choices.length ||
       updated.choices.some(
         (p) => originalRanks.get(p.session_id) !== p.priority,
@@ -313,6 +320,7 @@ function EntryForm({
       !saved.accepting ||
       disabled ||
       pendingDays ||
+      needsEnglish ||
       (done && !draft)
     )
       return;
@@ -324,7 +332,7 @@ function EntryForm({
         version: current.version,
         complete: step,
         ...(availability
-          ? { availabilities: ranges }
+          ? { availabilities: ranges, englishLevel }
           : { preferences: choices }),
       });
       setDraft(null);
@@ -385,6 +393,14 @@ function EntryForm({
       )}
       {availability ? (
         <>
+          <EnglishSupportFields
+            compact
+            readOnly={!saved.accepting}
+            disabled={disabled}
+            saved={baseline.englishLevel}
+            value={englishLevel}
+            onChange={(value) => update({ englishLevel: value })}
+          />
           {(saved.accepting || editing) && (
             <div hidden={!saved.accepting}>
               <p className={styles.hint}>
@@ -465,8 +481,11 @@ function EntryForm({
               {draft && "（未保存）"}
             </span>
           )}
+          {needsEnglish && (
+            <span>{englishLevel === "ungraded" ? "英語のレベルを選択してください" : "英語対応の可否を選択してください"}</span>
+          )}
           <div className={styles.actions}>
-            {done && !draft && !pendingDays ? (
+            {done && !draft && !pendingDays && !needsEnglish ? (
               <a className={styles.primary} href={nextHref}>
                 {nextLabel}
                 <span aria-hidden="true"> →</span>
@@ -476,7 +495,7 @@ function EntryForm({
                 type="button"
                 className={styles.primary}
                 onClick={submit}
-                disabled={disabled || !!pendingDays}
+                disabled={disabled || !!pendingDays || needsEnglish}
               >
                 {busy ? "保存中…" : subject + action}
               </button>
