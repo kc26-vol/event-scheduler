@@ -66,7 +66,7 @@ test("subtracting an input preserves separate dates and distinguishes no partici
   assert.deepEqual(readRanges(expected, [lunch, positive]), expected);
   assert.deepEqual(excludeAvailabilityRange([], day, lunch), []);
   assert.throws(() => readRanges([lunch], []), /活動できる時間帯/);
-  assert.deepEqual(readRanges([lunch], [lunch]), [lunch]);
+  assert.throws(() => readRanges([lunch], [lunch]), /活動できる時間帯/);
   const blocked = { ...positive, kind: "unavailable" as const };
   const tomorrow = range("2026-12-08T08:00", "2026-12-08T09:00", "available");
   assert.deepEqual(
@@ -198,7 +198,7 @@ test("replacing a day preserves the precise portions of earlier overnight import
   );
 });
 
-test("new answers stop at 24:00 and retain exact shift minutes and previously saved overnight answers", () => {
+test("new answers stop at 24:00 and retain exact shift minutes and reject overnight answers", () => {
   const exact = range(day + "T07:15", day + "T19:15", "available");
   const lateShift = range(day + "T23:50", "2026-12-08T00:00", "available");
   const fullDay = range(day + "T00:00", "2026-12-08T00:00", "unavailable");
@@ -219,7 +219,7 @@ test("new answers stop at 24:00 and retain exact shift minutes and previously sa
   }
   const saved = range("2026-12-06T20:30", "2026-12-10T08:00", "available");
   const interior = range(day + "T00:00", "2026-12-09T00:00", "available");
-  assert.deepEqual(readRanges([saved], [saved]), [saved]);
-  assert.deepEqual(readRanges([interior], [saved]), [interior]);
+  assert.throws(() => readRanges([saved], [saved]), /同じ日/);
+  assert.throws(() => readRanges([interior], [saved]), /同じ日/);
   assert.throws(() => readRanges([interior], []));
 });

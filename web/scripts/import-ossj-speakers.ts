@@ -5,10 +5,12 @@ import { pathToFileURL } from "node:url";
 import { strFromU8, unzipSync } from "fflate";
 import { getPlatformProxy } from "wrangler";
 import { check, write, type Bindings, type Row } from "../lib/db";
+import { validSessionExternalId } from "../lib/session-source";
 import { sessionSpeakers } from "../lib/session-speakers";
 import type { SessionSpeaker } from "../lib/types";
 
-const sourcePrefix = "https://ossjapan2026.sched.com/event/";
+const provider = "ossjapan2026.sched.com";
+type AgendaEvent = { speakers: SessionSpeaker[]; keys: Map<string, number> };
 
 export async function importOssjSpeakers(env: Bindings, archive: Uint8Array) {
   const maxBytes = 32 * 1024 * 1024;
@@ -24,49 +26,99 @@ export async function importOssjSpeakers(env: Bindings, archive: Uint8Array) {
       );
     },
   });
-  const sources = new Map<string, SessionSpeaker[]>();
   const program = JSON.parse(strFromU8(files["data.json"]));
+  const byArchiveId = new Map<number, AgendaEvent>();
+  const byKey = new Map<string, AgendaEvent>();
+  const addKey = (event: AgendaEvent, key: string, canonical: number) => {
+    const previous = byKey.get(key);
+    check(!previous || previous === event, "Duplicate source identity in ZIP");
+    check(
+      !canonical ||
+        ![...event.keys.entries()].some(([id, c]) => c && id !== key),
+      "Multiple canonical IDs for one source session",
+    );
+    event.keys.set(key, Math.max(canonical, event.keys.get(key) ?? 0));
+    byKey.set(key, event);
+  };
   for (const session of program.sessions) {
-    if (
-      !session.description?.startsWith(sourcePrefix) ||
-      !Array.isArray(session.speakers)
-    )
-      continue;
-    check(!sources.has(session.description), "Duplicate source event in ZIP");
-    sources.set(
-      session.description,
-      sessionSpeakers(session.speakers, (path) =>
+    if (!Array.isArray(session.speakers)) continue;
+    const event: AgendaEvent = {
+      speakers: sessionSpeakers(session.speakers, (path) =>
         path.startsWith("/uploads/") && Object.hasOwn(files, path.slice(1))
           ? path
           : undefined,
       ),
+      keys: new Map(),
+    };
+    check(
+      Number.isSafeInteger(session.id) && !byArchiveId.has(session.id),
+      "Duplicate or invalid archive session",
     );
+    byArchiveId.set(session.id, event);
   }
   check(
-    [...sources.values()].some((people) => people.length),
+    program.version === 6 && Array.isArray(program.session_external_ids),
+    "A v6 ZIP with official source identities is required",
+  );
+  for (const row of program.session_external_ids) {
+    if (row.provider !== provider) continue;
+    const event = byArchiveId.get(row.session_id);
+    check(
+      event &&
+        validSessionExternalId(row.provider, row.external_id) &&
+        (row.is_canonical === 0 || row.is_canonical === 1),
+      "Invalid ZIP source identity",
+    );
+    addKey(event, row.external_id, row.is_canonical);
+  }
+  check(
+    [...byArchiveId.values()].some(
+      (event) => event.keys.size && event.speakers.length,
+    ),
     "ZIP has no official speaker credits",
   );
-  const [revision, sessions] = await env.DB.batch<Row>([
+  const [revision, sessions, ids] = await env.DB.batch<Row>([
     env.DB.prepare("SELECT version FROM scheduler_revision WHERE id=1"),
+    env.DB.prepare("SELECT id,speaker,speakers_json FROM sessions"),
     env.DB.prepare(
-      "SELECT id, speaker, description, speakers_json FROM sessions",
-    ),
+      "SELECT session_id,external_id,is_canonical FROM session_external_ids WHERE provider=?",
+    ).bind(provider),
   ]);
+  const stored = new Map<number, Map<string, number>>();
+  for (const row of ids.results) {
+    const session = Number(row.session_id);
+    if (!stored.has(session)) stored.set(session, new Map());
+    stored.get(session)!.set(String(row.external_id), Number(row.is_canonical));
+  }
   const photos = new Set<string>();
   const changes: D1PreparedStatement[] = [];
-  const matched = new Set<string>();
+  const matched = new Set<AgendaEvent>();
   let changedNames = 0;
   for (const session of sessions.results) {
-    const url =
-      String(session.description ?? "")
-        .trim()
-        .split(/\r?\n/)
-        .at(-1)
-        ?.trim() || "";
-    const speakers = sources.get(url);
-    if (!speakers?.length) continue;
-    check(!matched.has(url), "Database contains duplicate rows for " + url);
-    matched.add(url);
+    const existingIds =
+      stored.get(Number(session.id)) ?? new Map<string, number>();
+    const keys = [...existingIds.keys()];
+    const matches = new Set(
+      keys.map((key) => byKey.get(key)).filter((value) => value !== undefined),
+    );
+    check(
+      matches.size <= 1,
+      "Session identities point to different source events",
+    );
+    const [event] = matches;
+    if (!event?.speakers.length) continue;
+    check(
+      !matched.has(event),
+      "One source event matches multiple database sessions",
+    );
+    matched.add(event);
+    const canonical = [...event.keys].find(([, flag]) => flag)?.[0];
+    check(
+      !canonical ||
+        ![...existingIds].some(([id, flag]) => flag && id !== canonical),
+      "Canonical identity differs from the stored event",
+    );
+    const speakers = event.speakers;
     const label = speakers
       .map((p) => p.name + (p.role === "moderator" ? " (moderator)" : ""))
       .join(", ");
@@ -89,13 +141,14 @@ export async function importOssjSpeakers(env: Bindings, archive: Uint8Array) {
         ? { ...person, photo_url: previous.photo_url }
         : person;
     });
-    if (JSON.stringify(existing) !== JSON.stringify(merged))
+    if (JSON.stringify(existing) !== JSON.stringify(merged)) {
       changes.push(
         env.DB.prepare("UPDATE sessions SET speakers_json=? WHERE id=?").bind(
           JSON.stringify(merged),
           session.id,
         ),
       );
+    }
   }
 
   // Content-addressed keys make partial uploads and concurrent retries safe.
@@ -123,8 +176,9 @@ export async function importOssjSpeakers(env: Bindings, archive: Uint8Array) {
     updated: changes.length,
     changedNames,
     photos: photos.size,
-    missing: [...sources].filter(
-      ([url, people]) => people.length && !matched.has(url),
+    missing: [...byArchiveId.values()].filter(
+      (event) =>
+        event.keys.size && event.speakers.length && !matched.has(event),
     ).length,
   };
 }

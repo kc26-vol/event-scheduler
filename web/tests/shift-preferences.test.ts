@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { plan } from "../lib/assign";
+import { snapshot, view } from "../lib/db";
+import { replaceStaffAvailability } from "../lib/staff-availability";
 import type { Staff, StaffPreferredSession } from "../lib/types";
 import type {
   PreferenceSettings,
@@ -19,14 +22,17 @@ async function fixture(t: TestContext) {
   const env = await scheduler(t);
   const db = env.DB;
   await db.batch([
+    db.prepare(
+      "INSERT INTO event_days(date) VALUES('2026-12-02'),('2026-12-07')",
+    ),
     db.prepare("INSERT INTO rooms(id,name,capacity) VALUES(1,'Test room',30)"),
     db.prepare("INSERT INTO staffs(id,name) VALUES(1,'Alice'),(2,'Bob')"),
     db.prepare(`INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id,category,required_staff)
-      VALUES(1,'Morning','', '09:00','10:00',1,'general',1),
-            (2,'Afternoon','', '13:00','14:00',1,'general',2),
-            (3,'Whole day','', '09:00','17:00',1,'overall',1),
-            (4,'Break','', '12:00','13:00',1,'general',0),
-            (5,'All hands','', '17:00','18:00',1,'overall',-1)`),
+      VALUES(1,'Morning','', '2030-04-01T09:00','2030-04-01T10:00',1,'general',1),
+            (2,'Afternoon','', '2030-04-02T13:00','2030-04-02T14:00',1,'general',2),
+            (3,'Whole day','', '2030-04-03T09:00','2030-04-03T17:00',1,'overall',1),
+            (4,'Break','', '2030-04-04T12:00','2030-04-04T13:00',1,'general',0),
+            (5,'All hands','', '2030-04-05T17:00','2030-04-05T18:00',1,'overall',-1)`),
     db.prepare(`INSERT INTO login_accounts(email,role,staff_id) VALUES
       ('admin@example.test','admin',NULL),('alice@example.test','staff',1),
       ('bob@example.test','staff',2),('unlinked@example.test','staff',NULL)`),
@@ -344,16 +350,78 @@ test("two availability editors cannot overwrite the answer accepted from the sam
   const latest = await read(alice);
   assert.deepEqual(latest.availabilities, accepted);
   assert.equal(latest.completion.availability, true);
-  assert.deepEqual(
-    (
-      await db
-        .prepare(
-          "SELECT start_time,end_time,kind FROM staff_availabilities WHERE staff_id=1",
-        )
-        .all()
-    ).results,
-    accepted,
+  assert.equal(
+    await db
+      .prepare("SELECT count(*) FROM staff_availability_windows")
+      .first("count(*)"),
+    1,
   );
+});
+
+test("an unanswered day, a submitted unrestricted answer and nonparticipation remain distinct", async (t) => {
+  const { db, alice, read, save, setWindow } = await fixture(t);
+  await setWindow(open);
+  let state = await read(alice);
+  assert.equal(state.completion.availability, false);
+  assert.equal(
+    (
+      await save(alice, {
+        version: state.version,
+        complete: "availability",
+        availabilities: [],
+      })
+    ).status,
+    204,
+  );
+  state = await read(alice);
+  assert.equal(state.completion.availability, true);
+  assert.deepEqual(state.availabilities, []);
+  const day = {
+    kind: "unavailable",
+    start_time: "2026-12-07T00:00",
+    end_time: "2026-12-08T00:00",
+  };
+  assert.equal(
+    (
+      await save(alice, {
+        version: state.version,
+        complete: "availability",
+        availabilities: [day],
+      })
+    ).status,
+    204,
+  );
+  state = await read(alice);
+  assert.deepEqual(state.availabilities, [day]);
+  assert.equal(
+    await db
+      .prepare("SELECT answer FROM staff_availability_days WHERE staff_id=1")
+      .first("answer"),
+    "nonparticipating",
+  );
+  assert.equal(
+    await db
+      .prepare("SELECT count(*) AS total FROM staff_availability_windows")
+      .first("total"),
+    0,
+  );
+  assert.equal(
+    (
+      await save(alice, {
+        version: state.version,
+        complete: "availability",
+        availabilities: [
+          {
+            ...day,
+            start_time: "2026-12-10T00:00",
+            end_time: "2026-12-11T00:00",
+          },
+        ],
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual(await read(alice), state);
 });
 
 test("stopping acceptance during a save rolls back additions, removals and the revision together", async (t) => {
@@ -445,18 +513,42 @@ test("the same acceptance setting governs the admin preference editor and profil
   assert.deepEqual(result.preferred_sessions, snapshot.preferred_sessions);
 });
 
-test("old overlaps are merged and exclusions subtracted on both read and save", async (t) => {
+test("overlaps are merged and exclusions are subtracted before storing day windows", async (t) => {
   const { db, alice, read, save, setWindow } = await fixture(t);
   await setWindow(open);
-  await db
-    .prepare(
-      `INSERT INTO staff_availabilities(staff_id,start_time,end_time,kind) VALUES
-    (1,'2026-12-07T11:00','2026-12-07T17:10','available'),
-    (1,'2026-12-07T02:00','2026-12-07T11:20','available'),
-    (1,'2026-12-07T12:00','2026-12-07T13:00','unavailable'),
-    (1,'2026-12-07T12:00','2026-12-07T13:00','unavailable')`,
-    )
-    .run();
+  const initial = await read(alice);
+  const availabilities = [
+    {
+      start_time: "2026-12-07T11:00",
+      end_time: "2026-12-07T17:10",
+      kind: "available",
+    },
+    {
+      start_time: "2026-12-07T02:00",
+      end_time: "2026-12-07T11:20",
+      kind: "available",
+    },
+    {
+      start_time: "2026-12-07T12:00",
+      end_time: "2026-12-07T13:00",
+      kind: "unavailable",
+    },
+    {
+      start_time: "2026-12-07T12:00",
+      end_time: "2026-12-07T13:00",
+      kind: "unavailable",
+    },
+  ];
+  assert.equal(
+    (
+      await save(alice, {
+        version: initial.version,
+        complete: "availability",
+        availabilities,
+      })
+    ).status,
+    204,
+  );
   const before = await read(alice);
   assert.deepEqual(before.availabilities, [
     {
@@ -493,30 +585,38 @@ test("old overlaps are merged and exclusions subtracted on both read and save", 
     (
       await db
         .prepare(
-          "SELECT start_time,end_time,kind FROM staff_availabilities WHERE staff_id=1 ORDER BY start_time",
+          "SELECT start_ms,end_ms FROM staff_availability_windows ORDER BY start_ms",
         )
         .all()
     ).results,
-    after.availabilities,
+    [
+      { start_ms: 2 * 3600000, end_ms: 12 * 3600000 },
+      { start_ms: 13 * 3600000, end_ms: 18 * 3600000 },
+    ],
   );
 });
 
-test("staff can save priorities and time ranges together while preserving legacy rows", async (t) => {
+test("staff can save priorities and time ranges together while preserving unrelated priorities", async (t) => {
   const { db, alice, bob, setWindow, read, save } = await fixture(t);
   await db.batch([
     db.prepare(
       "INSERT INTO staff_preferred_sessions(id,staff_id,session_id,priority) VALUES(80,1,1,3)",
     ),
-    db.prepare(`INSERT INTO staff_availabilities(id,staff_id,start_time,end_time)
-      VALUES(40,1,'2026-12-02 09:00:00','2026-12-02 17:00:00')`),
+    ...replaceStaffAvailability(db, 1, [
+      {
+        start_time: "2026-12-02T09:00",
+        end_time: "2026-12-02T17:00",
+        kind: "available",
+      },
+    ]),
   ]);
   await setWindow(open);
   const before = await read(alice);
   assert.deepEqual(before.preferences, [{ session_id: 1, priority: 3 }]);
   assert.deepEqual(before.availabilities, [
     {
-      start_time: "2026-12-02 09:00:00",
-      end_time: "2026-12-02 17:00:00",
+      start_time: "2026-12-02T09:00",
+      end_time: "2026-12-02T17:00",
       kind: "available",
     },
   ]);
@@ -556,7 +656,7 @@ test("staff can save priorities and time ranges together while preserving legacy
   assert.equal(
     await db
       .prepare(
-        "SELECT COUNT(*) FROM staff_availabilities WHERE staff_id=1 AND kind='unavailable'",
+        "SELECT COUNT(*) FROM staff_availability_days WHERE staff_id=1 AND answer='nonparticipating'",
       )
       .first("COUNT(*)"),
     0,
@@ -583,10 +683,10 @@ test("admin additions and replacements share daily rank rules and retain legacy 
   const { env, db, admin, alice, read } = await fixture(t);
   await db.batch([
     db.prepare(
-      "UPDATE sessions SET start_time='2030-05-10T'||start_time WHERE id IN (1,2,3)",
+      "UPDATE sessions SET start_time='2030-05-10'||substr(start_time,11), end_time='2030-05-10'||substr(end_time,11) WHERE id IN (1,2,3)",
     ),
     db.prepare(
-      "UPDATE sessions SET start_time='2030-05-11T'||start_time WHERE id=4",
+      "UPDATE sessions SET start_time='2030-05-11'||substr(start_time,11), end_time='2030-05-11'||substr(end_time,11) WHERE id=4",
     ),
     db.prepare(
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1),(1,2,1)",
@@ -634,10 +734,10 @@ test("staff ranks are unique within each day and can be reused on other days", a
   const { db, alice, setWindow, read, save } = await fixture(t);
   await db.batch([
     db.prepare(
-      `UPDATE sessions SET start_time='2030-05-10T'||start_time WHERE id IN (1,2)`,
+      `UPDATE sessions SET start_time='2030-05-10'||substr(start_time,11), end_time='2030-05-10'||substr(end_time,11) WHERE id IN (1,2)`,
     ),
     db.prepare(
-      `UPDATE sessions SET start_time='2030-05-11T'||start_time WHERE id=3`,
+      `UPDATE sessions SET start_time='2030-05-11'||substr(start_time,11), end_time='2030-05-11'||substr(end_time,11) WHERE id=3`,
     ),
     db.prepare(
       `INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1),(1,2,1)`,
@@ -684,11 +784,13 @@ test("staff complete time ranges and each date independently, including explicit
   await db.batch([
     db
       .prepare(
-        "UPDATE sessions SET start_time=?||'T'||start_time WHERE id IN (1,2)",
+        "UPDATE sessions SET start_time=?1||substr(start_time,11), end_time=?1||substr(end_time,11) WHERE id IN (1,2)",
       )
       .bind(first),
     db
-      .prepare("UPDATE sessions SET start_time=?||'T'||start_time WHERE id=3")
+      .prepare(
+        "UPDATE sessions SET start_time=?1||substr(start_time,11), end_time=?1||substr(end_time,11) WHERE id=3",
+      )
       .bind(second),
     db.prepare(
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,2,1),(1,3,3)",
@@ -791,4 +893,221 @@ test("staff complete time ranges and each date independently, including explicit
     409,
   );
   assert.deepEqual((await read(alice)).completion, done.completion);
+});
+
+test("admin time edits and staff replies share normalized windows with stable IDs and precise Japan-day boundaries", async (t) => {
+  const { env, db, admin, alice, read, save, setWindow } = await fixture(t);
+  const path = "/api/staffs/1";
+  const add = (range: unknown) =>
+    request(env, path + "/availabilities", "POST", range, admin);
+  const edit = (body: unknown) => request(env, path, "PUT", body, admin);
+  const profile = async () =>
+    (await request(env, path, "GET", undefined, admin)).json<Staff>();
+  const first = {
+    start_time: "2026-12-06T15:00:00.123Z",
+    end_time: "2026-12-07T00:09:59.875+09:00",
+    kind: "available" as const,
+  };
+  const midnight = {
+    start_time: "2026-12-07T23:00",
+    end_time: "2026-12-08T00:00",
+    kind: "available" as const,
+  };
+  assert.equal((await add(first)).status, 201);
+  assert.equal((await add(midnight)).status, 201);
+  const initial = (await profile()).availabilities;
+  const ids = initial.map((r) => r.id);
+  assert.deepEqual(initial, [
+    {
+      id: ids[0],
+      staff_id: 1,
+      start_time: "2026-12-07T00:00:00.123",
+      end_time: "2026-12-07T00:09:59.875",
+      kind: "available",
+    },
+    { id: ids[1], staff_id: 1, ...midnight },
+  ]);
+  assert.deepEqual(
+    (
+      await db
+        .prepare(
+          "SELECT start_ms,end_ms FROM staff_availability_windows ORDER BY start_ms",
+        )
+        .all()
+    ).results,
+    [
+      { start_ms: 123, end_ms: 599875 },
+      { start_ms: 82800000, end_ms: 86400000 },
+    ],
+  );
+  await setWindow(open);
+  const staff = await read(alice);
+  assert.equal(
+    (
+      await save(alice, {
+        version: staff.version,
+        complete: "availability",
+        availabilities: staff.availabilities,
+      })
+    ).status,
+    204,
+  );
+  assert.deepEqual((await profile()).availabilities, initial);
+  assert.equal((await edit({ availabilities: null })).status, 400);
+  assert.equal(
+    (await edit({ expected_availability_ids: [], availabilities: [] })).status,
+    409,
+  );
+  assert.deepEqual((await profile()).availabilities, initial);
+
+  assert.equal(
+    (
+      await add({
+        ...midnight,
+        kind: "unavailable",
+        start_time: "2026-12-07T23:30",
+      })
+    ).status,
+    204,
+  );
+  const clipped = (await profile()).availabilities;
+  assert.equal(clipped[0].id, ids[0]);
+  assert.notEqual(clipped[1].id, ids[1]);
+  assert.equal(clipped[1].end_time, "2026-12-07T23:30");
+  const unknown = {
+    ...midnight,
+    start_time: "2099-12-07T08:00",
+    end_time: "2099-12-07T09:00",
+  };
+  assert.equal(
+    (
+      await edit({
+        expected_availability_ids: clipped.map((r) => r.id),
+        availabilities: [unknown],
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual((await profile()).availabilities, clipped);
+
+  const absent = {
+    ...midnight,
+    kind: "unavailable",
+    start_time: "2026-12-07T00:00",
+  };
+  const none = await add(absent);
+  assert.equal(none.status, 201);
+  const saved = await none.json<{ id: number }>();
+  assert.deepEqual((await read(alice)).availabilities, [absent]);
+  assert.equal(
+    (
+      await request(
+        env,
+        path + "/availabilities/" + ids[0],
+        "DELETE",
+        undefined,
+        admin,
+      )
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await request(
+        env,
+        path + "/availabilities/" + saved.id,
+        "DELETE",
+        undefined,
+        admin,
+      )
+    ).status,
+    204,
+  );
+  assert.deepEqual((await read(alice)).availabilities, []);
+});
+
+test("storage rejects overlapping, adjacent, out-of-day and contradictory availability windows", async (t) => {
+  const { db } = await fixture(t);
+  await db.batch([
+    db.prepare(
+      "INSERT INTO staff_availability_days(id,staff_id,event_date,answer) VALUES(21,1,'2026-12-07','windows'),(22,2,'2026-12-07','nonparticipating')",
+    ),
+    db.prepare(
+      "INSERT INTO staff_availability_windows(day_id,start_ms,end_ms) VALUES(21,0,300),(21,600,900)",
+    ),
+  ]);
+  for (const [day, start, end] of [
+    [21, 200, 301],
+    [21, 300, 500],
+    [21, 320, 600],
+    [21, -20, 0],
+    [21, 420, 420],
+    [21, 9000, 86400001],
+    [21, 400.5, 410],
+    [22, 0, 86400000],
+  ]) {
+    await assert.rejects(
+      db
+        .prepare(
+          "INSERT INTO staff_availability_windows(day_id,start_ms,end_ms) VALUES(?,?,?)",
+        )
+        .bind(day, start, end)
+        .run(),
+    );
+  }
+  await assert.rejects(
+    db
+      .prepare(
+        "UPDATE staff_availability_windows SET end_ms=600 WHERE start_ms=0",
+      )
+      .run(),
+  );
+  await assert.rejects(
+    db
+      .prepare(
+        "UPDATE staff_availability_days SET answer='nonparticipating' WHERE id=21",
+      )
+      .run(),
+  );
+  assert.equal(
+    await db
+      .prepare("SELECT count(*) AS n FROM staff_availability_windows")
+      .first("n"),
+    2,
+  );
+});
+
+test("the assignment planner uses each saved day answer and allows an unrestricted day", async (t) => {
+  const { db } = await fixture(t);
+  const available = {
+    start_time: "2030-04-01T09:00",
+    end_time: "2030-04-01T10:00",
+    kind: "available" as const,
+  };
+  const absent = {
+    start_time: "2030-04-01T00:00",
+    end_time: "2030-04-02T00:00",
+    kind: "unavailable" as const,
+  };
+  await db.batch([
+    db.prepare("UPDATE staffs SET role='session'"),
+    db.prepare("UPDATE sessions SET required_staff=2 WHERE id=1"),
+    ...replaceStaffAvailability(db, 1, [available]),
+    ...replaceStaffAvailability(db, 2, [absent]),
+  ]);
+  async function assigned() {
+    const { rows } = await snapshot(db);
+    return plan(view(rows), {}, { session_ids: [1] }).added.map(
+      (item) => item.staff_id,
+    );
+  }
+  assert.deepEqual(await assigned(), [1]);
+  await db.batch(
+    replaceStaffAvailability(db, 1, [
+      { ...available, end_time: "2030-04-01T09:59:59.999" },
+    ]),
+  );
+  assert.deepEqual(await assigned(), []);
+  await db.batch(replaceStaffAvailability(db, 2, []));
+  assert.deepEqual(await assigned(), [2]);
 });

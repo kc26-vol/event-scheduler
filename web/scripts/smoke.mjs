@@ -1413,9 +1413,8 @@ try {
   const room = await (
     await call("/api/rooms", "POST", { name: "Hall", capacity: 60 })
   ).json();
-  const volunteerDay = await call("/api/session-groups", "POST", {
-    date: secondEventDay,
-    label: "2日目",
+  const volunteerDay = await call("/api/event-days/" + secondEventDay, "PUT", {
+    activity_label: "2日目",
     activity_start: "07:15",
     activity_end: "19:15",
     meeting_place: "集合ホール",

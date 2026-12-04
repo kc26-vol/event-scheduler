@@ -378,9 +378,9 @@ test("only admins can manage the email directory or access administration routes
     env.DB.prepare(
       "INSERT INTO assignments(staff_id,session_id) VALUES(802,803)",
     ),
-    env.DB.prepare(
-      "INSERT INTO staff_availabilities(staff_id,start_time,end_time) VALUES(802,'2031-04-22T17:21','2031-04-22T18:02')",
-    ),
+    env.DB.prepare("INSERT INTO event_days(date) VALUES('2031-04-22')"),
+    env.DB.prepare("INSERT INTO staff_availability_days(id,staff_id,event_date,answer) VALUES(615,802,'2031-04-22','windows')"),
+    env.DB.prepare("INSERT INTO staff_availability_windows(day_id,start_ms,end_ms) VALUES(615,62460000,64920000)"),
     env.DB.prepare(
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(802,803,98765)",
     ),

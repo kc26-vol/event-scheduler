@@ -1,44 +1,92 @@
 import sqlite3
+import stat
 
 import pytest
 
 from scripts.export_d1 import MIGRATIONS, export
 
 
-@pytest.mark.parametrize("explicit_kind", [False, True])
-def test_sqlite_import_preserves_shift_kinds_and_legacy_counts(tmp_path, explicit_kind):
+def create_current_schema(db):
+    db.execute("PRAGMA foreign_keys=ON")
+    for migration in sorted(MIGRATIONS.glob("*.sql")):
+        db.executescript(migration.read_text())
+
+
+def test_current_event_round_trip(tmp_path):
     source = tmp_path / "source.sqlite"
     output = tmp_path / "event.sql"
-    migrations = sorted(MIGRATIONS.glob("*.sql"))
-
-    with sqlite3.connect(source) as old:
-        old.executescript(migrations[0].read_text())
-        old.execute("INSERT INTO rooms(id,name,capacity) VALUES(1,'Test hall',10)")
-        old.executemany(
-            """INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,category,required_staff)
-               VALUES(?,'Test','',1,'2030-05-10T09:00','2030-05-10T10:00',?,?)""",
-            [(1, "track-1", None), (2, "volunteer-ops", -1), (3, "desk", 2)],
-        )
-        if explicit_kind:
-            old.executescript((MIGRATIONS / "0016_session_kind.sql").read_text())
-            old.execute("UPDATE sessions SET kind='volunteer', required_staff=NULL WHERE id=1")
-            old.execute("UPDATE sessions SET kind='program' WHERE id=2")
-        old.execute("INSERT INTO staffs(id,name) VALUES(1,'Test volunteer')")
-        old.execute("INSERT INTO assignments(staff_id,session_id) VALUES(1,3)")
-        old.execute("INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,2)")
-
+    with sqlite3.connect(source) as db:
+        create_current_schema(db)
+        db.executescript("""
+            INSERT INTO rooms(id,name,capacity) VALUES(13,'Test room',20);
+            INSERT INTO session_groups(id,label) VALUES(11,'Track A');
+            INSERT INTO event_days(date,meeting_place) VALUES
+              ('2030-05-10','North entrance'),('2030-05-11','Planning office');
+            INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,kind,group_id,required_staff)
+            VALUES(32,'A talk','',13,'2030-05-09T16:30:00Z','2030-05-09T17:30:00Z','program',11,0),
+                  (47,'Setup','',13,'2030-05-10T08:00','2030-05-10T09:00','volunteer',NULL,2);
+            INSERT INTO session_external_ids(session_id,provider,external_id,is_canonical)
+            VALUES(32,'sample.sched.com','0123456789abcdef0123456789abcdef',1),
+                  (32,'sample.sched.com','Short-a',0);
+            INSERT INTO staffs(id,name,bio,headline) VALUES(27,'Sample volunteer','Introduction','Hello');
+            INSERT INTO staff_preferred_sessions(id,staff_id,session_id,priority) VALUES(17,27,32,2);
+            INSERT INTO staff_blocked_sessions(staff_id,session_id) VALUES(27,47);
+            INSERT INTO assignments(id,staff_id,session_id) VALUES(43,27,32);
+            INSERT INTO staff_availability_days(id,staff_id,event_date,answer) VALUES
+                (26,27,'2030-05-10','windows'),(12,27,'2030-05-11','nonparticipating');
+            INSERT INTO staff_availability_windows(id,day_id,start_ms,end_ms)
+            VALUES(19,26,0,1500000),(22,26,3600000,86400000);
+            INSERT INTO staff_availability_submissions(staff_id) VALUES(27);
+            INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(27,'2030-05-11');
+            INSERT INTO app_settings(key,value) VALUES('shift_preferences_accepting','1'),
+                ('login_password','fixture-private'),('public_api_github_token','fixture-private'),
+                ('public_api_key','fixture-private'),('public_api_active_snapshot','fixture-pointer');
+            INSERT INTO login_accounts(email,role,staff_id) VALUES('sample@example.test','staff',27);
+        """)
+        note = "quoted 'schedule'\nline\x00end"
+        db.execute("UPDATE sessions SET notes=? WHERE id=32", (note,))
     export(source, output)
-    with sqlite3.connect(":memory:") as restored:
-        restored.execute("PRAGMA foreign_keys=ON")
-        for migration in migrations:
-            restored.executescript(migration.read_text())
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    with sqlite3.connect(":memory:") as restored, sqlite3.connect(source) as original:
+        create_current_schema(restored)
         restored.executescript(output.read_text())
-        rows = restored.execute("SELECT id, kind, required_staff FROM sessions ORDER BY id").fetchall()
-        assert rows == [
-            (1, "volunteer" if explicit_kind else "program", 0),
-            (2, "program" if explicit_kind else "volunteer", -1),
-            (3, "program", 2),
+        for table in (
+            "event_days", "session_groups", "rooms", "sessions", "session_external_ids", "staffs",
+            "staff_availability_days", "staff_availability_windows", "staff_preferred_sessions",
+            "staff_blocked_sessions", "staff_availability_submissions", "staff_shift_day_submissions", "assignments",
+        ):
+            # Sort complete rows: dependency ordering can legitimately change rowids of composite keys.
+            query = f'SELECT * FROM "{table}"'
+            assert sorted(restored.execute(query)) == sorted(original.execute(query)), table
+        assert restored.execute("SELECT notes,event_date FROM sessions WHERE id=32").fetchone() == (
+            note, "2030-05-10"
+        )
+        assert restored.execute("SELECT key,value FROM app_settings").fetchall() == [
+            ("shift_preferences_accepting", "1")
         ]
-        assert restored.execute("SELECT session_id FROM assignments").fetchone() == (3,)
-        assert restored.execute("SELECT session_id,priority FROM staff_preferred_sessions").fetchone() == (1, 2)
+        assert not restored.execute("SELECT id FROM login_accounts").fetchall()
         assert not restored.execute("PRAGMA foreign_key_check").fetchall()
+    with pytest.raises(FileExistsError):
+        export(source, output)
+
+
+def test_old_schema_fails_before_publishing(tmp_path):
+    source = tmp_path / "source.sqlite"
+    output = tmp_path / "event.sql"
+    with sqlite3.connect(source) as db:
+        db.execute("CREATE TABLE staff_availabilities(id INTEGER, staff_id INTEGER, start_time TEXT, end_time TEXT)")
+    with pytest.raises(ValueError, match="Current event schema"):
+        export(source, output)
+    assert not output.exists()
+
+
+def test_invalid_reference_fails_before_publishing(tmp_path):
+    source = tmp_path / "source.sqlite"
+    output = tmp_path / "event.sql"
+    with sqlite3.connect(source) as db:
+        create_current_schema(db)
+        db.execute("PRAGMA foreign_keys=OFF")
+        db.execute("INSERT INTO staff_blocked_sessions(staff_id,session_id) VALUES(83,97)")
+    with pytest.raises(ValueError, match="Invalid source reference in staff_blocked_sessions"):
+        export(source, output)
+    assert not output.exists()

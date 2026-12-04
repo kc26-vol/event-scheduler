@@ -9,13 +9,15 @@ INSERT INTO app_settings (key, value) VALUES
 
 INSERT INTO rooms (id, name, capacity) VALUES
   (1, 'メインホール', 100), (2, '交流ルーム', 40);
-INSERT INTO session_groups
-  (id, label, date, "order", activity_label, activity_start, activity_end, meeting_place, activity_milestones)
+INSERT INTO session_groups (id, label, "order") VALUES
+  (1, '前日', 1), (2, '1日目', 2), (3, '2日目', 3), (4, '3日目', 4);
+INSERT INTO event_days
+  (date, activity_label, activity_start, activity_end, meeting_place, activity_milestones)
 VALUES
-  (1, '前日', '2026-12-06', 1, '前日', '13:00', '18:00', '運営受付', '[]'),
-  (2, '1日目', '2026-12-07', 2, '1日目', '08:00', '18:00', 'メインホール入口', '[{"label":"受付開始","start":"08:30"}]'),
-  (3, '2日目', '2026-12-08', 3, '2日目', '08:30', '17:30', '運営受付', '[]'),
-  (4, '3日目', '2026-12-09', 4, '3日目', '08:30', '17:00', '運営受付', '[]');
+  ('2026-12-06', '前日', '13:00', '18:00', '運営受付', '[]'),
+  ('2026-12-07', '1日目', '08:00', '18:00', 'メインホール入口', '[{"label":"受付開始","start":"08:30"}]'),
+  ('2026-12-08', '2日目', '08:30', '17:30', '運営受付', '[]'),
+  ('2026-12-09', '3日目', '08:30', '17:00', '運営受付', '[]');
 
 INSERT INTO sessions
   (id, title, description, speaker, start_time, end_time, room_id, group_id, required_staff)

@@ -2,28 +2,43 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
-import { view, settings, tables, type Rows } from "../lib/db";
+import {
+  view,
+  settings,
+  tables,
+  type Rows,
+  type Row,
+  type Table,
+} from "../lib/db";
+import { availabilityRows } from "../lib/staff-availability";
 import { overlapsAllHands, plan } from "../lib/assign";
 
 test(
   "day-by-day coverage and maximum hours on an existing event",
   { skip: !existsSync("../scheduler.db") },
-  () => {
+  (t) => {
     const sql = new DatabaseSync("../scheduler.db", { readOnly: true });
     try {
       const hasTable = sql.prepare(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
       );
-      const rows = Object.fromEntries(
-        tables.map((t) => [
-          t,
-          (t === "staff_blocked_sessions" ||
-            t === "staff_preference_completions") &&
-          !hasTable.get(t)
-            ? []
-            : sql.prepare("SELECT * FROM " + t + " ORDER BY rowid").all(),
+      if (tables.some((table) => !hasTable.get(table))) {
+        t.skip("Local event predates the current schema");
+        return;
+      }
+      const physical = Object.fromEntries(
+        tables.map((table) => [
+          table,
+          sql.prepare("SELECT * FROM " + table + " ORDER BY rowid").all(),
         ]),
-      ) as Rows;
+      ) as Record<Table, Row[]>;
+      const rows: Rows = {
+        ...physical,
+        staff_availabilities: availabilityRows(
+          physical.staff_availability_days,
+          physical.staff_availability_windows,
+        ),
+      };
       const data = view(rows),
         config = settings(rows.app_settings);
       for (const day of new Set(

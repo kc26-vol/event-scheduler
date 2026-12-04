@@ -7,6 +7,7 @@ import {
   write,
   type Bindings,
 } from "./db";
+import { sessionSourceUrl } from "./session-source";
 import { equal } from "./auth";
 import { DEFAULT_SITE_TITLE } from "./site-title";
 
@@ -178,6 +179,7 @@ export async function publishing(
       id: s.id,
       title: s.title,
       description: s.description,
+      source_url: sessionSourceUrl(s.external_ids)?.href ?? "",
       speaker: s.speaker,
       speaker_kana: s.speaker_kana,
       speaker_org: s.speaker_org,
@@ -202,10 +204,9 @@ export async function publishing(
     const data = JSON.stringify({
       ...payload,
       event_title: cfg.app_title?.trim() || DEFAULT_SITE_TITLE,
-      groups: d.groups.map(({ id, label, date, order, color }) => ({
+      groups: d.groups.map(({ id, label, order, color }) => ({
         id,
         label,
-        date,
         order,
         color,
       })),

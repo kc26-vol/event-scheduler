@@ -1,17 +1,20 @@
 // API レスポンスの型定義 (app/schemas.py の Response モデルに対応)
 
+export interface EventDay {
+  date: string;
+  activity_label: string;
+  activity_start: string;
+  activity_end: string;
+  meeting_place: string;
+  activity_notes: string;
+  activity_milestones: string;
+}
+
 export interface SessionGroup {
   id: number;
   label: string;
-  date: string;
   order: number;
   color: string;
-  activity_label?: string;
-  activity_start?: string;
-  activity_end?: string;
-  meeting_place?: string;
-  activity_notes?: string;
-  activity_milestones?: string;
 }
 
 export interface Category {
@@ -60,6 +63,12 @@ export interface SessionSpeaker {
 
 export type SessionKind = "program" | "volunteer";
 
+export interface SessionExternalId {
+  provider: string;
+  external_id: string;
+  is_canonical: number;
+}
+
 export function sessionKind(session: {
   kind?: unknown;
   category?: unknown;
@@ -70,6 +79,8 @@ export function sessionKind(session: {
 }
 
 export interface Session {
+  external_ids?: SessionExternalId[];
+  event_date?: string;
   /** Old offline snapshots can predate the explicit program/volunteer classification. */
   kind?: SessionKind;
   id: number;

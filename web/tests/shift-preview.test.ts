@@ -74,6 +74,25 @@ test("an admin can complete an isolated shift preview while real reception is cl
     assert.equal(saved.status, 204, await saved.text());
     return read(cookie);
   }
+  const outside = await request(
+    env,
+    path,
+    "PUT",
+    {
+      version: start.version,
+      complete: "availability",
+      availabilities: [
+        {
+          ...availability[0],
+          start_time: "2030-03-11T09:00",
+          end_time: "2030-03-11T16:00",
+        },
+      ],
+    },
+    preview,
+  );
+  assert.equal(outside.status, 400);
+  assert.deepEqual(await read(preview), start);
   const withTimes = await complete(preview, {
     complete: "availability",
     version: start.version,
@@ -157,8 +176,10 @@ test("an admin can complete an isolated shift preview while real reception is cl
   });
   for (const table of [
     "staff_preferred_sessions",
-    "staff_availabilities",
-    "staff_preference_completions",
+    "staff_availability_windows",
+    "staff_availability_days",
+    "staff_availability_submissions",
+    "staff_shift_day_submissions",
   ])
     assert.equal(
       await env.DB.prepare("SELECT count(*) AS n FROM " + table).first("n"),

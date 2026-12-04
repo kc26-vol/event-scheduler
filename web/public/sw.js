@@ -1,7 +1,7 @@
 // Only the read-only schedule is available offline. Private caches belong to a login.
 const PREFIX = "scheduler-next-";
-const STATIC = PREFIX + "static-v3";
-const PRIVATE = PREFIX + "staff-v3-";
+const STATIC = PREFIX + "static-v4";
+const PRIVATE = PREFIX + "staff-v4-";
 const SNAPSHOT = "/api/offline";
 const asset = (path) =>
   path.startsWith("/_next/static/") || path.startsWith("/icons/");

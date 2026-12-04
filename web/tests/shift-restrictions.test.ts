@@ -280,7 +280,7 @@ test("only administrators can manage or see per-person exclusions, including in 
   });
 });
 
-test("event backups restore per-person exclusions and still accept legacy archives", async (t) => {
+test("event backups restore per-person exclusions and reject incompatible archives before changing the event", async (t) => {
   const { env, admin } = await setup(t);
   assert.equal(
     (await admin(restrictions, "PUT", { sessionIds: [1] })).status,
@@ -333,16 +333,7 @@ test("event backups restore per-person exclusions and still accept legacy archiv
   });
   const legacyFile = new File([new Uint8Array(legacy).buffer], "legacy.zip");
   await assert.rejects(() => restore(env, legacyFile, before.version), {
-    status: 409,
+    status: 400,
   });
-  await env.DB.prepare("UPDATE login_accounts SET staff_id=NULL").run();
-  await restore(env, legacyFile, before.version);
-  assert.deepEqual(await (await admin(restrictions)).json(), {
-    sessionIds: [],
-  });
-  assert.equal(
-    (await admin("/api/assignments", "POST", { staff_id: 1, session_id: 1 }))
-      .status,
-    201,
-  );
+  assert.deepEqual(await snapshot(env.DB), before);
 });

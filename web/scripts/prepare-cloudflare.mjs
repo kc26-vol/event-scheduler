@@ -104,10 +104,11 @@ export async function prepare(
     Object.assign(config, authBindings(auth, workersUrl));
     if (target === "staging") config.vars.DEVELOPMENT_ROLE_SWITCH = "1";
   }
-  const databases = await api("/d1/database?name=" + name);
+  const databaseName = name + "-v2";
+  const databases = await api("/d1/database?name=" + databaseName);
   const db =
-    databases.find((db) => db.name === name) ||
-    (await api("/d1/database", { name }));
+    databases.find((db) => db.name === databaseName) ||
+    (await api("/d1/database", { name: databaseName }));
   if (!/^[0-9a-f-]{36}$/i.test(db.uuid || ""))
     throw Error("Missing D1 database ID");
   const bucketName = name + "-storage";
@@ -116,7 +117,7 @@ export async function prepare(
   config.name = name;
   config.account_id = account;
   config.workers_dev = true;
-  config.d1_databases[0].database_name = name;
+  config.d1_databases[0].database_name = databaseName;
   config.d1_databases[0].database_id = db.uuid;
   config.r2_buckets[0].bucket_name = bucketName;
   return {

@@ -1,1 +1,0 @@
-ALTER TABLE staffs ADD COLUMN bio TEXT NOT NULL DEFAULT '' CHECK (length(bio) <= 800);

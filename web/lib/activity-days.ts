@@ -1,4 +1,5 @@
-import { sessionKind, type Session, type SessionGroup } from "./types";
+import { eventDateTime } from "./event-time";
+import { sessionKind, type Session, type EventDay } from "./types";
 import { activityTimestamp } from "./activity-timeline";
 
 const dateLabel = new Intl.DateTimeFormat("ja-JP", {
@@ -12,14 +13,6 @@ export function eventDayLabel(day: string) {
   const date = new Date(day + "T00:00:00+09:00");
   return Number.isFinite(date.getTime()) ? dateLabel.format(date) : day;
 }
-
-// OSS Japan 2026 accepts staff availability on setup day and all three conference days.
-const conferenceDates = [
-  "2026-12-06",
-  "2026-12-07",
-  "2026-12-08",
-  "2026-12-09",
-];
 
 export type ActivityScheduleItem = {
   label: string;
@@ -37,25 +30,14 @@ export type ActivityDay = {
   scheduleItems: ActivityScheduleItem[];
 };
 
-type DayGroup = Pick<
-  SessionGroup,
-  | "date"
-  | "activity_label"
-  | "activity_start"
-  | "activity_end"
-  | "meeting_place"
-  | "activity_notes"
-  | "activity_milestones"
->;
-
 type DaySession = Pick<Session, "start_time" | "end_time"> &
   Partial<Pick<Session, "category" | "title" | "kind">>;
 
-function milestones(group: DayGroup): ActivityScheduleItem[] {
-  if (!group.activity_milestones) return [];
+function milestones(day: EventDay): ActivityScheduleItem[] {
+  if (!day.activity_milestones) return [];
   let items: unknown;
   try {
-    items = JSON.parse(group.activity_milestones);
+    items = JSON.parse(day.activity_milestones);
   } catch {
     return [];
   }
@@ -94,46 +76,34 @@ function operationSlots(
 
 export function activityDays(
   sessions: DaySession[],
-  groups: DayGroup[],
+  eventDays: EventDay[],
 ): ActivityDay[] {
-  const scheduled = new Set(
-    [
-      ...groups.map((group) => group.date),
-      ...sessions.map((session) => session.start_time.slice(0, 10)),
-    ].filter(Boolean),
-  );
-  const conference = [...scheduled].every((date) =>
-    conferenceDates.includes(date),
-  );
-  const dates = conference ? conferenceDates : [...scheduled].sort();
   const operations = sessions.filter((s) => sessionKind(s) === "volunteer");
-  return dates.map((date, i) => {
-    const dayGroups = groups.filter((g) => g.date === date);
-    const group =
-      dayGroups.find((g) => g.activity_start && g.activity_end) ??
-      dayGroups.find(
-        (g) => g.activity_label || g.meeting_place || g.activity_notes,
-      );
+  const dates = [...eventDays].sort((a, b) => a.date.localeCompare(b.date));
+  const localTimes = sessions.map((s) => ({
+    start: eventDateTime(s.start_time),
+    end: eventDateTime(s.end_time),
+  }));
+  return dates.map((day, i) => {
+    const date = day.date;
     const volunteerHours =
-      group?.activity_start && group.activity_end
-        ? { start: group.activity_start, end: group.activity_end }
+      day.activity_start && day.activity_end
+        ? { start: day.activity_start, end: day.activity_end }
         : null;
-    const slots = sessions.filter((s) => s.start_time.startsWith(date));
-    const start = slots.map((s) => s.start_time).sort()[0];
+    const slots = localTimes.filter((s) => s.start.startsWith(date));
+    const start = slots.map((s) => s.start).sort()[0];
     const end = slots
-      .map((s) => s.end_time)
+      .map((s) => s.end)
       .sort()
       .at(-1);
     return {
       date,
-      label:
-        group?.activity_label ||
-        (conference && i === 0 ? "前日" : (conference ? i : i + 1) + "日目"),
+      label: day.activity_label || i + 1 + "日目",
       volunteerHours,
-      meetingPlace: group?.meeting_place ?? "",
-      notes: group?.activity_notes ?? "",
+      meetingPlace: day.meeting_place,
+      notes: day.activity_notes,
       scheduleItems: [
-        ...dayGroups.flatMap(milestones),
+        ...milestones(day),
         ...operationSlots(date, operations),
       ].sort((a, b) => a.start.localeCompare(b.start)),
       hours:
