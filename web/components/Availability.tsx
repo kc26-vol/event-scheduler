@@ -225,6 +225,7 @@ export type FullDayConflict = { scheduleChanged: string };
 
 export function AvailabilityInput({
   days,
+  initialDate,
   ranges: originalRanges,
   onApply,
   onSaveDay,
@@ -237,6 +238,7 @@ export function AvailabilityInput({
   showRangeDetails = false,
 }: {
   days: ActivityDay[];
+  initialDate?: string | null;
   ranges: AvailabilityRange[];
   onApply?: (ranges: AvailabilityRange[]) => void | Promise<boolean>;
   onSaveDay?: (date: string, ranges: AvailabilityRange[], fullDay?: true) => Promise<AvailabilityRange[] | FullDayConflict | false>;
@@ -287,7 +289,8 @@ export function AvailabilityInput({
     setRemovedDrafts(removed);
   }, [chosenDate, days, drafts, guided]);
   const day = guided && chosenDate === null
-    ? days.find((item) => !dayAnswer(item, rangesOnDay(item.date, ranges)))
+    ? days.find((item) => item.date === initialDate) ??
+      days.find((item) => !dayAnswer(item, rangesOnDay(item.date, ranges)))
     : days.find((item) => item.date === chosenDate);
   const date = day?.date ?? "";
   const savedMode = day ? dayAnswer(day, rangesOnDay(date, ranges)) : null;

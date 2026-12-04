@@ -126,6 +126,26 @@
   font-size: 0.9rem;
   line-height: 1.7;
 }
+.dayAvailability {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 1rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 6px;
+  background: var(--surface-tint);
+  color: var(--text);
+  font-size: 0.88rem;
+}
+.dayAvailability strong {
+  margin-inline-start: 0.3rem;
+  font-variant-numeric: tabular-nums;
+}
+.dayAvailability a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
 .filters {
   display: flex;
   align-items: flex-end;
@@ -171,7 +191,7 @@
   border: 1px solid var(--outline);
   border-radius: 8px;
 }
-.choices li:not([data-selected="true"]):hover {
+.choices li:not([data-selected="true"]):not([data-unavailable]):hover {
   background: var(--surface-tint);
 }
 .choices li {
@@ -196,6 +216,13 @@
   padding-block: 0.25rem;
   color: var(--text);
   cursor: pointer;
+}
+.choices li[data-unavailable] {
+  background: var(--surface-muted);
+}
+.choices li[data-unavailable] label {
+  color: var(--muted);
+  cursor: default;
 }
 .choices label,
 .choices label span {

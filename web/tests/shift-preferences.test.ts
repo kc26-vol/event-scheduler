@@ -88,9 +88,24 @@ async function fixture(t: TestContext) {
   };
 }
 
+async function coverSessionDays(db: D1Database, ...staffIds: number[]) {
+  const { results } = await db
+    .prepare("SELECT DISTINCT event_date AS date FROM sessions")
+    .all<{ date: string }>();
+  const hours = results.map(({ date }) => ({
+    kind: "available" as const,
+    start_time: date + "T08:00",
+    end_time: date + "T18:00",
+  }));
+  for (const staffId of staffIds) {
+    await db.batch(replaceStaffAvailability(db, staffId, hours));
+  }
+}
+
 test("admins configure acceptance and period display independently", async (t) => {
-  const { env, alice, unlinked, readWindow, setWindow, read, save } =
+  const { db, env, alice, unlinked, readWindow, setWindow, read, save } =
     await fixture(t);
+  await coverSessionDays(db, 1);
   assert.equal((await request(env, staffPath)).status, 401);
   assert.equal((await request(env, staffPath, "PUT", {})).status, 401);
   assert.equal(
@@ -182,6 +197,7 @@ test("admins configure acceptance and period display independently", async (t) =
 test("a stale admin form cannot override the current acceptance state", async (t) => {
   const { env, db, admin, alice, readWindow, setWindow, read, save } =
     await fixture(t);
+  await coverSessionDays(db, 1);
   const put = (body: unknown) => request(env, windowPath, "PUT", body, admin);
   assert.equal((await put({ ...open, showPeriod: true })).status, 400);
   assert.equal((await setWindow(open)).status, 200);
@@ -222,6 +238,7 @@ test("a stale admin form cannot override the current acceptance state", async (t
 
 test("users choose sessions before or after staffing levels are set for themselves while preserving unaffected priority and row IDs", async (t) => {
   const { db, alice, bob, setWindow, read, save } = await fixture(t);
+  await coverSessionDays(db, 1, 2);
   await db
     .prepare(
       `INSERT INTO staff_preferred_sessions(id,staff_id,session_id,priority)
@@ -318,7 +335,8 @@ test("users choose sessions before or after staffing levels are set for themselv
 });
 
 test("simultaneous submissions by different people succeed; concurrent edits to the same choices conflict", async (t) => {
-  const { alice, bob, setWindow, read, save } = await fixture(t);
+  const { db, alice, bob, setWindow, read, save } = await fixture(t);
+  await coverSessionDays(db, 1, 2);
   await setWindow(open);
   const [first, second] = await Promise.all([read(alice), read(bob)]);
   assert.deepEqual(
@@ -441,6 +459,7 @@ test("an empty submission leaves days unanswered and explicit nonparticipation i
 
 test("stopping acceptance during a save rolls back additions, removals and the revision together", async (t) => {
   const { db, alice, setWindow, read, save } = await fixture(t);
+  await coverSessionDays(db, 1);
   await setWindow(open);
   await db
     .prepare(
@@ -469,7 +488,8 @@ test("stopping acceptance during a save rolls back additions, removals and the r
 });
 
 test("the same acceptance setting governs the admin preference editor and profile replacement, independently of profile-only edits", async (t) => {
-  const { env, admin, alice, setWindow, read } = await fixture(t);
+  const { db, env, admin, alice, setWindow, read } = await fixture(t);
+  await coverSessionDays(db, 1);
   const profile = "/api/staffs/1";
   const child = profile + "/preferred-sessions";
   const post = (session: number) =>
@@ -615,6 +635,9 @@ test("staff can save priorities and time ranges together while preserving unrela
   const { db, alice, bob, setWindow, read, save } = await fixture(t);
   await db.batch([
     db.prepare(
+      "UPDATE sessions SET start_time='2026-12-02T09:00',end_time='2026-12-02T10:00' WHERE id=1",
+    ),
+    db.prepare(
       "INSERT INTO staff_preferred_sessions(id,staff_id,session_id,priority) VALUES(80,1,1,3)",
     ),
     ...replaceStaffAvailability(db, 1, [
@@ -689,6 +712,11 @@ test("staff can save priorities and time ranges together while preserving unrela
         availabilities: [],
       })
     ).status,
+    400,
+  );
+  assert.deepEqual(await read(alice), after);
+  assert.equal(
+    (await save(alice, { version: after.version, preferences: [], availabilities: [] })).status,
     204,
   );
   assert.deepEqual((await read(alice)).availabilities, []);
@@ -707,6 +735,7 @@ test("admin additions and replacements share daily rank rules and retain legacy 
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1),(1,2,1)",
     ),
   ]);
+  await coverSessionDays(db, 1);
   const edit = (preferences: { session_id: number; priority: number }[]) =>
     request(
       env,
@@ -758,6 +787,7 @@ test("staff ranks are unique within each day and can be reused on other days", a
       `INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1),(1,2,1)`,
     ),
   ]);
+  await coverSessionDays(db, 1);
   await setWindow(open);
   const legacy = await read(alice);
   const next = [...legacy.preferences, { session_id: 3, priority: 1 }];
@@ -811,6 +841,7 @@ test("staff complete time ranges and each date independently, including explicit
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,2,1),(1,3,3)",
     ),
   ]);
+  await coverSessionDays(db, 1);
   await setWindow(open);
   const original = await read(alice);
   assert.deepEqual(original.completion, {
@@ -1156,6 +1187,9 @@ test("withdrawn choices reopen only dates with remaining talks and preserve staf
       "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(1,'2030-04-06')",
     ),
   ]);
+  await db.batch(replaceStaffAvailability(db, 1, [
+    { kind: "available", start_time: "2030-04-01T08:00", end_time: "2030-04-01T18:00" },
+  ], "2030-04-01"));
   const submit = (version: string, date: string, ids: number[]) =>
     save(alice, {
       version,
@@ -1258,6 +1292,9 @@ test("daily applies persist only that day's answer, complete the last date and r
       "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(1,'2030-04-01')",
     ),
   ]);
+  await db.batch(replaceStaffAvailability(db, 1, [
+    { kind: "available", start_time: "2030-04-01T08:00", end_time: "2030-04-01T18:00" },
+  ], "2030-04-01"));
   const before = await read(alice);
   const other = await read(bob);
   const firstRange = {
@@ -1445,3 +1482,114 @@ test("explicit full days use the current event hours at commit for staff and pre
     );
   }
 });
+
+for (const view of ["staff", "preview"] as const) {
+  test(`${view} can rank only whole sessions covered by saved availability`, async (t) => {
+    const { env, db, alice, admin, setWindow, read, save } = await fixture(t);
+    await setWindow(open);
+    let cookie = alice;
+    if (view === "preview") {
+      const toggle = await request(
+        env,
+        "/auth/shift-preview",
+        "POST",
+        { role: "staff" },
+        admin,
+      );
+      assert.equal(toggle.status, 204);
+      cookie = admin + "; " + toggle.headers.getSetCookie()[0].split(";")[0];
+    }
+
+    const date = "2030-04-01";
+    await db
+      .prepare(
+        `INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,program_format) VALUES
+      (6,'Exact window','',1,'2030-04-01T00:10:00.000Z','2030-04-01T10:10:00.000+0900','talk'),
+      (7,'Starts early','',1,'2030-04-01T09:09:59.9999','2030-04-01T09:40','talk'),
+      (8,'Ends late','',1,'2030-04-01T09:40','2030-04-01T10:10:00.001','talk'),
+      (9,'Spans a gap','',1,'2030-04-01T09:40','2030-04-01T10:30','talk')`,
+      )
+      .run();
+    const first = {
+      kind: "available",
+      start_time: date + "T09:10",
+      end_time: date + "T10:10",
+    };
+    const second = {
+      kind: "available",
+      start_time: date + "T10:20",
+      end_time: date + "T11:20",
+    };
+    const hours = async (availabilities: (typeof first)[]) => {
+      const response = await save(cookie, {
+        version: (await read(cookie)).version,
+        availabilityDay: date,
+        availabilities,
+      });
+      assert.equal(response.status, 200, await response.clone().text());
+      return response.json<ShiftPreferences>();
+    };
+    const submit = async (ids: number[], version?: string) =>
+      save(cookie, {
+        version: version ?? (await read(cookie)).version,
+        complete: date,
+        preferences: ids.map((session_id, i) => ({
+          session_id,
+          priority: i + 1,
+        })),
+      });
+
+    assert.equal((await submit([6])).status, 400);
+    assert.equal((await submit([])).status, 204);
+    await hours([
+      {
+        kind: "unavailable",
+        start_time: date + "T00:00",
+        end_time: "2030-04-02T00:00",
+      },
+    ]);
+    assert.equal((await submit([6])).status, 400);
+    if (view === "staff") {
+      const before = await read(cookie);
+      assert.equal(
+        (
+          await save(cookie, {
+            version: before.version,
+            preferences: [{ session_id: 6, priority: 1 }],
+            availabilities: [first],
+          })
+        ).status,
+        400,
+      );
+      assert.deepEqual(await read(cookie), before);
+    }
+
+    await hours([first, second]);
+    for (const invalid of [7, 8, 9])
+      assert.equal((await submit([6, invalid])).status, 400);
+    assert.deepEqual((await read(cookie)).sessionIds, []);
+    assert.equal((await submit([6])).status, 204);
+    const selected = await read(cookie);
+    assert.deepEqual(selected.sessionIds, [6]);
+    assert.deepEqual(selected.completion.sessionDays, [date]);
+
+    const shortened = await hours([{ ...first, end_time: date + "T10:00" }]);
+    assert.deepEqual(shortened.sessionIds, []);
+    assert.deepEqual(shortened.completion.sessionDays, []);
+    assert.equal((await submit([6], selected.version)).status, 409);
+    assert.equal((await submit([])).status, 204);
+    assert.deepEqual((await read(cookie)).completion.sessionDays, [date]);
+
+    await hours([first]);
+    assert.equal((await submit([6])).status, 204);
+    const beforeMove = await read(cookie);
+    await db
+      .prepare("UPDATE sessions SET end_time='2030-04-01T10:11' WHERE id=6")
+      .run();
+    assert.equal((await submit([6], beforeMove.version)).status, 409);
+    assert.equal((await submit([6])).status, 400);
+    const moved = await read(cookie);
+    assert.deepEqual(moved.sessionIds, []);
+    assert.deepEqual(moved.completion.sessionDays, []);
+  });
+}

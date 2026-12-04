@@ -1,4 +1,6 @@
-import type { Rows } from "./db";
+import type { Rows, Row } from "./db";
+import { isSessionWithinAvailability } from "./requestable-hours";
+import type { AvailabilityRange } from "./types";
 
 // Every other application screen requires an administrator.
 export function participantPage(path: string) {
@@ -29,6 +31,15 @@ export function participantRows(
     (day) => day.staff_id === staffId,
   );
   const dayIds = new Set(days.map((day) => day.id));
+  const ranges = rows.staff_availabilities.filter(
+    (row) => row.staff_id === staffId,
+  ) as (Row & AvailabilityRange)[];
+  const sessionTimes = new Map(
+    rows.sessions.map((row) => [
+      row.id,
+      { start_time: String(row.start_time), end_time: String(row.end_time) },
+    ]),
+  );
   return {
     ...rows,
     app_settings: includeProfileText
@@ -63,11 +74,14 @@ export function participantRows(
           },
     ),
     staff_skills_v2: rows.staff_skills_v2.filter((s) => s.staff_id === staffId),
-    staff_preferred_sessions: rows.staff_preferred_sessions.filter(
-      (s) => s.staff_id === staffId,
-    ),
-    staff_availabilities: rows.staff_availabilities.filter(
-      (s) => s.staff_id === staffId,
-    ),
+    staff_preferred_sessions: rows.staff_preferred_sessions.filter((pick) => {
+      const session = sessionTimes.get(pick.session_id);
+      return (
+        pick.staff_id === staffId &&
+        session &&
+        isSessionWithinAvailability(session, ranges)
+      );
+    }),
+    staff_availabilities: ranges,
   };
 }

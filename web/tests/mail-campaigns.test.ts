@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { digest } from "../lib/accounts";
 import type { SchedulerMail } from "../lib/db";
 import { dispatchNoticeCampaigns } from "../lib/notice-dispatch";
+import { replaceStaffAvailability } from "../lib/staff-availability";
+import type { ShiftPreferences } from "../lib/shift-preferences";
 import { seedLocalAdmin } from "../scripts/seed-admin.mjs";
 import { scheduler, request, loginFixture } from "./scheduler-fixture";
 import type {
@@ -701,4 +703,56 @@ test("reminders use the same eligible dates and reopen an answered date with a w
     "DELETE FROM staff_preferred_sessions WHERE staff_id=32 AND session_id=22",
   ).run();
   assert.equal(await reason(), "completed");
+});
+
+test("duplicate historical picks count a talk once in day completion and reminder eligibility", async (t) => {
+  const { env, preview, send } = await setup(t);
+  const date = "2026-12-06";
+  const hours = (end: string) =>
+    replaceStaffAvailability(
+      env.DB,
+      31,
+      [
+        {
+          kind: "available",
+          start_time: date + "T09:00",
+          end_time: date + end,
+        },
+      ],
+      date,
+    );
+  await env.DB.batch([
+    ...hours("T10:00"),
+    env.DB.prepare(
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(31,21,1),(31,21,2)",
+    ),
+  ]);
+  const cookie = await loginFixture(env.DB, "one@example.test");
+  async function check(covered: boolean) {
+    const res = await request(
+      env,
+      "/api/shift-preferences",
+      "GET",
+      undefined,
+      cookie,
+    );
+    assert.equal(res.status, 200);
+    const saved = await res.json<ShiftPreferences>();
+    assert.deepEqual(saved.sessionIds, covered ? [21] : []);
+    assert.deepEqual(saved.completion.sessionDays, covered ? [date] : []);
+    const reminder = await preview("reminder");
+    const recipient = reminder.recipients.find(
+      (r) => r.email === "one@example.test",
+    )!;
+    assert.equal(recipient.reason, covered ? "completed" : null);
+    assert.equal(recipient.eligible, !covered);
+  }
+  await check(true);
+  await env.DB.batch(hours("T09:30"));
+  await check(false);
+  await env.DB.batch(hours("T09:59:59.999"));
+  await check(false);
+  await env.DB.batch(hours("T10:00"));
+  await check(true);
+  assert.equal(send.mock.callCount(), 0);
 });
