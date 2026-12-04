@@ -1,0 +1,26 @@
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.25rem;
+  margin: 0.3rem 0 1rem;
+  border-bottom: 1px solid var(--outline);
+}
+.nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.45rem clamp(0.38rem, 2vw, 1.1rem);
+  border-bottom: 3px solid transparent;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.nav a:hover {
+  background: var(--surface-hover);
+  color: var(--primary-ink);
+}
+.nav a[aria-current] {
+  border-color: var(--primary);
+  color: var(--primary-ink);
+}

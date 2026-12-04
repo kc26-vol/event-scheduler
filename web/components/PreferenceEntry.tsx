@@ -1,5 +1,7 @@
 "use client";
 
+import { VenueLabel } from "./VenueLabel";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivityDay } from "@/lib/activity-days";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -128,7 +130,7 @@ function DailyChoices({
                     <strong>{s.title}</strong>
                     <small>
                       {shortTime(s.start_time)}–{shortTime(s.end_time)}　
-                      {s.room?.name}
+                      {s.room && <VenueLabel room={s.room} />}
                     </small>
                   </span>
                 </label>

@@ -11,6 +11,7 @@ import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import type { Session } from "@/lib/types";
 import { shortTime, staffFor } from "./client";
 import styles from "./VolunteerSchedule.module.css";
+import { VenueLabel } from "./VenueLabel";
 
 function team(data: Schedule, session: Session) {
   if (session.required_staff === -1) return "全員";
@@ -242,7 +243,7 @@ export function Timetable({
                   {rooms.map((r) => (
                     <th scope="col" key={r.id}>
                       <a href={"/rooms/" + r.id + "/roster"} title={r.name}>
-                        {r.name}
+                        <VenueLabel room={r} />
                       </a>
                     </th>
                   ))}
