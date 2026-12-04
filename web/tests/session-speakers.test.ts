@@ -206,3 +206,29 @@ test("only publisher portrait URLs can be attached to speaker credits", () => {
   wrongType.write("WAVE", 8);
   assert.equal(isWebpImage(wrongType), false);
 });
+
+test("speaker credits accept only the two official event profile hosts", () => {
+  const credit = (profile_url: string) =>
+    sessionSpeakers(
+      [{ name: "Fixture", role: "speaker", profile_url, photo_url: "" }],
+      () => undefined,
+    );
+  for (const host of ["ossjapan2026.sched.com", "onesummit2026.sched.com"]) {
+    for (const type of ["speaker", "moderator"]) {
+      const url = `https://${host}/${type}/fixture.name`;
+      assert.equal(credit(url)[0].profile_url, url);
+    }
+  }
+  for (const invalid of [
+    "https://elsewhere.sched.com/speaker/fixture",
+    "https://onesummit2026.sched.com.invalid.test/speaker/fixture",
+    "https://login@onesummit2026.sched.com/speaker/fixture",
+    "https://onesummit2026.sched.com@invalid.test/speaker/fixture",
+    "https://onesummit2026.sched.com:83/speaker/fixture",
+    "http://onesummit2026.sched.com/speaker/fixture",
+    "https://onesummit2026.sched.com/event/fixture",
+    "https://onesummit2026.sched.com/speaker/fixture#extra",
+    "https://onesummit2026.sched.com/speaker/fixture\n",
+  ])
+    assert.throws(() => credit(invalid), /公式プロフィール/);
+});

@@ -15,7 +15,7 @@ import {
 } from "./db";
 import { durationRange, fields } from "./resources";
 import { overlapsAllHands } from "./assign";
-import type { Session } from "./types";
+import { isProgramFormat, type Session } from "./types";
 import { isWebpImage } from "./speaker-portrait-source";
 import { sessionSpeakers } from "./session-speakers";
 import { memberHeadline } from "./member-profile";
@@ -48,7 +48,8 @@ export function binary(data: Uint8Array, type: string, name: string) {
   });
 }
 export async function backup(env: Bindings, rows: Rows) {
-  const d = view(rows, "stored");
+  // Keep the original IDs, ranks and nested session details for withdrawn choices in the archive.
+  const d = view(rows, "stored", { includeWithdrawnPreferences: true });
   const originalStaff = new Map(rows.staffs.map((row) => [row.id, row]));
   const data = {
     version: 6,
@@ -78,7 +79,7 @@ export async function backup(env: Bindings, rows: Rows) {
         socialColumns.map((k) => [k, originalStaff.get(s.id)?.[k]]),
       ),
       role: s.role.join(","),
-      preferred_sessions: s.preferred_sessions.map(({ session, ...p }) => p),
+      preferred_sessions: s.preferred_sessions,
     })),
   };
   const files: Record<string, Uint8Array> = {
@@ -207,9 +208,12 @@ export async function restore(env: Bindings, file: File, revision: number) {
   ] as const)
     for (const r of data[t] ?? []) add(t, r);
   for (const s of data.sessions) {
+    const format = s?.program_format === undefined ? "other" : s.program_format;
     check(
       s &&
+        isProgramFormat(format) &&
         (s.kind === "program" || s.kind === "volunteer") &&
+        (s.kind === "program" || format === "other") &&
         Number.isSafeInteger(s.required_staff) &&
         s.required_staff >= -1,
       "セッションの種類または必要人数を確認してください",
@@ -220,6 +224,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
     );
     add("sessions", s, {
       kind: s.kind,
+      program_format: format,
       speakers_json: JSON.stringify(speakers),
     });
     for (const t of s.lt_talks ?? []) add("lt_talks", t, { session_id: s.id });

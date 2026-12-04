@@ -17,7 +17,10 @@ import {
 import { eventDateTime } from "@/lib/event-time";
 import styles from "./Availability.module.css";
 import { AvailabilityClock } from "./AvailabilityClock";
-import { AvailabilityTimeline } from "./AvailabilityTimeline";
+import {
+  AvailabilityTimeline,
+  type MissingDayWarning,
+} from "./AvailabilityTimeline";
 import { DayScheduleBar } from "./DayScheduleBar";
 import type { AvailabilityRange } from "@/lib/types";
 
@@ -205,6 +208,7 @@ export function AvailabilityInput({
   ranges: originalRanges,
   onApply,
   onPendingDaysChange,
+  missingDayWarning,
   registered = false,
   disabled,
   showRangeDetails = false,
@@ -213,6 +217,7 @@ export function AvailabilityInput({
   ranges: AvailabilityRange[];
   onApply?: (ranges: AvailabilityRange[]) => void | Promise<boolean>;
   onPendingDaysChange?: (dates: string[] | null) => void;
+  missingDayWarning?: MissingDayWarning | null;
   registered?: boolean;
   disabled?: boolean;
   showRangeDetails?: boolean;
@@ -288,11 +293,29 @@ export function AvailabilityInput({
       ...(mode === "custom" ? fields : blankFields),
       mode: "custom",
       kind,
-      replaceDay: false,
+      replaceDay: kind === "available" && savedMode === "full",
     });
+  }
+  function selectMode(value: DayAnswer) {
+    if (!day || !onApply) return;
+    if (value === "custom") {
+      switchOperation("available");
+      return;
+    }
+    if (value !== savedMode) {
+      const preset = fieldsForMode(day, value, blankFields);
+      // The administrator's editor writes directly to the roster on Save.
+      if (!onPendingDaysChange) {
+        change(preset);
+        return;
+      }
+      onApply(applyOperation(ranges, day, preset));
+    }
+    reset();
   }
   function reset() {
     setDrafts((prev) => {
+      if (!prev[date]) return prev;
       const updated = { ...prev };
       delete updated[date];
       return updated;
@@ -310,6 +333,8 @@ export function AvailabilityInput({
           setDate((active) => (active === nextDate ? "" : nextDate))
         }
         registered={registered}
+        disabled={disabled}
+        missingDayWarning={missingDayWarning}
       />
       {day && (
         <div className={styles.detail}>
@@ -351,13 +376,7 @@ export function AvailabilityInput({
                             type="radio"
                             name={groupId + "-mode"}
                             checked={mode === value}
-                            onChange={() =>
-                              value === "custom"
-                                ? switchOperation("available")
-                                : value === savedMode
-                                  ? reset()
-                                  : change(fieldsForMode(day, value, fields))
-                            }
+                            onChange={() => selectMode(value)}
                           />
                           {label}
                         </label>
@@ -371,7 +390,7 @@ export function AvailabilityInput({
                   <div className={styles.kinds}>
                     {(
                       [
-                        ["available", "時間を追加"],
+                        ["available", savedMode === "full" ? "時間帯を変更" : "時間を追加"],
                         ["unavailable", "時間を除く"],
                       ] as const
                     ).map(([value, label]) => (
@@ -469,13 +488,7 @@ export function AvailabilityInput({
                         reset();
                     }}
                   >
-                    {!onPendingDaysChange
-                      ? "この日の回答を保存"
-                      : mode !== "custom" || fields.replaceDay
-                        ? "この日の回答を適用"
-                        : kind === "unavailable"
-                          ? "この時間帯を除く"
-                          : "この時間帯を追加"}
+                    {onPendingDaysChange ? "適用" : "保存"}
                   </button>
                   {drafts[date] && (
                     <button
@@ -483,7 +496,7 @@ export function AvailabilityInput({
                       className={styles.reset}
                       onClick={reset}
                     >
-                      この日の入力を取り消す
+                      取り消す
                     </button>
                   )}
                 </div>

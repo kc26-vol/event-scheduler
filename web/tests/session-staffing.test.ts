@@ -50,9 +50,9 @@ function change(id: number, previous: number, count: number) {
   return { id, previous_required_staff: previous, required_staff: count };
 }
 
-test("program details and volunteer capacity remain independent; volunteers can request and take a new operational shift", async (t) => {
+test("program preferences and operational staffing are independent", async (t) => {
   const { env, call, staff, create, list } = await fixture(t);
-  const program = await create("program");
+  const program = await create("program", { program_format: "talk" });
   assert.equal(program.required_staff, 0);
   const input = {
     kind: "volunteer",
@@ -110,6 +110,19 @@ test("program details and volunteer capacity remain independent; volunteers can 
     (
       await call("/api/staffs/1/preferred-sessions", "POST", {
         session_id: slot.id,
+        priority: 1,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call(sessions, "POST", { ...input, program_format: "talk" })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await call("/api/staffs/1/preferred-sessions", "POST", {
+        session_id: program.id,
         priority: 1,
       })
     ).status,
@@ -342,8 +355,18 @@ test("current backups preserve explicit shift kinds, staffing counts, ranks and 
     const file = new File([new Uint8Array(zipSync(files)).buffer], "test.zip");
     await restore(env, file, (await snapshot(env.DB)).version);
   };
+  json.sessions[0].program_format = "talk";
+  await assert.rejects(load, { status: 400 });
+  json.sessions[1].program_format = "workshop";
+  delete json.sessions[0].program_format; // Archives before program classification safely default to other.
+  await assert.rejects(load, { status: 400 });
+  json.sessions[1].program_format = "keynote";
   await load();
   await verify(["volunteer", "program"]);
+  assert.deepEqual(
+    (await snapshot(env.DB)).rows.sessions.map((s) => s.program_format),
+    ["other", "keynote"],
+  );
   delete json.sessions[0].kind;
   await assert.rejects(load, { status: 400 });
   await verify(["volunteer", "program"]);

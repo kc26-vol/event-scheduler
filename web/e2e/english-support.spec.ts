@@ -1,174 +1,299 @@
-import { expect, test } from "./fixture";
-import type { MemberProfileState, Staff } from "../lib/types";
+import type { APIRequestContext, Page } from "@playwright/test";
+import { test as base, expect } from "./fixture";
+import type {
+  AvailabilityRange,
+  MemberProfileState,
+  Staff,
+} from "../lib/types";
 import type { ShiftPreferences } from "../lib/shift-preferences";
 
 const shift = "/shift-preferences?section=availability";
 const live = "/api/shift-preferences?view=live";
+const preview = "/api/shift-preferences?view=shift";
 const profile = "/api/member-profile";
+const devices = ["@desktop", "@mobile", "@webkit"];
 
-test.describe("the volunteer's English support answer", () => {
+const test = base.extend<{ operator: APIRequestContext }>({
+  operator: async ({ playwright, baseURL }, use) => {
+    const operator = await playwright.request.newContext({
+      baseURL,
+      storageState: ".e2e/admin.json",
+    });
+    try {
+      await use(operator);
+    } finally {
+      await operator.dispose();
+    }
+  },
+});
+
+async function read<T>(request: APIRequestContext, path: string): Promise<T> {
+  const response = await request.get(path);
+  await expect(response).toBeOK();
+  return (await response.json()) as T;
+}
+
+async function operatorAnswers(request: APIRequestContext) {
+  return (await read<Staff[]>(request, "/api/staffs")).map(
+    ({ id, english_ok, english_level }) => ({ id, english_ok, english_level }),
+  );
+}
+
+async function noEnglishQuestion(page: Page) {
+  await expect(
+    page.getByText(/英語での対応は可能|英語対応の可否|英語のレベル|英語対応/),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("radio", {
+      name: /^対応可$|^対応不可$|日常会話レベル|ビジネスレベル/,
+    }),
+  ).toHaveCount(0);
+}
+
+function windowOn(day: string, start: string, end: string): AvailabilityRange {
+  return {
+    kind: "available",
+    start_time: `${day}T${start}`,
+    end_time: `${day}T${end}`,
+  };
+}
+
+test.describe("availability with no English assessment", () => {
   test.use({ storageState: ".e2e/member-editor.json" });
-
   test(
-    "one answer follows the volunteer between availability and profile",
-    { tag: ["@desktop", "@mobile", "@webkit"] },
-    async ({ page }) => {
-      const before = (await (
-        await page.request.get(live)
-      ).json()) as ShiftPreferences;
-      const previousProfile = (await (
-        await page.request.get(profile)
-      ).json()) as MemberProfileState;
-      const first =
-        before.englishLevel === "conversational"
-          ? "business"
-          : "conversational";
-      const firstLabel =
-        first === "business" ? "ビジネスレベル" : "日常会話レベル";
+    "retains four existing answers and saves times for December 10 and 11 without a language question",
+    { tag: devices },
+    async ({ page, operator }) => {
+      const before = await read<ShiftPreferences>(page.request, live);
+      const assessment = (await operatorAnswers(operator)).find(
+        (x) => x.id === before.staffId,
+      );
+      expect(assessment).toMatchObject({
+        english_ok: false,
+        english_level: null,
+      });
+      const historical = ["06", "07", "08", "09"].map((d) =>
+        windowOn("2026-12-" + d, "09:00", "12:00"),
+      );
+      await expect(
+        await page.request.put(live, {
+          data: {
+            version: before.version,
+            complete: "availability",
+            availabilities: historical,
+          },
+        }),
+      ).toBeOK();
+
+      const seeded = await read<ShiftPreferences>(page.request, live);
+      let writesBeforeSubmit = 0;
+      page.on("request", (r) => {
+        if (
+          new URL(r.url()).pathname === "/api/shift-preferences" &&
+          r.method() === "PUT"
+        )
+          writesBeforeSubmit++;
+      });
       await page.goto(shift);
-      if (before.englishLevel && before.englishLevel !== "ungraded") {
-        await page.getByRole("button", { name: "英語対応を変更" }).click();
-      } else if (before.englishLevel === null) {
-        await expect(
-          page.getByRole("radio", { name: "対応可", exact: true }),
-        ).not.toBeChecked();
-        await expect(
-          page.getByRole("radio", { name: "対応不可", exact: true }),
-        ).not.toBeChecked();
+      const editor = page.getByRole("group", {
+        name: "日ごとの活動希望",
+        exact: true,
+      });
+      const days = editor.getByRole("region", { name: "日付別の希望時間帯" });
+      await expect(days.getByRole("button")).toHaveCount(6);
+      await noEnglishQuestion(page);
+      const extras = [
+        { number: 10, start: "09:10", end: "12:20" },
+        { number: 11, start: "13:20", end: "16:30" },
+      ];
+      for (const { number, start, end } of extras) {
+        await days
+          .getByRole("button", { name: new RegExp("12月" + number + "日") })
+          .click();
+        await editor.getByRole("radio", { name: "時間帯を指定" }).check();
+        await editor
+          .getByRole("combobox", { name: "開始の時" })
+          .selectOption(start.slice(0, 2));
+        await editor
+          .getByRole("combobox", { name: "開始の分" })
+          .selectOption(start.slice(3));
+        await editor
+          .getByRole("combobox", { name: "終了の時" })
+          .selectOption(end.slice(0, 2));
+        await editor
+          .getByRole("combobox", { name: "終了の分" })
+          .selectOption(end.slice(3));
+        const row = days.getByRole("button", {
+          name: new RegExp("12月" + number + "日"),
+        });
+        await expect(row).not.toHaveAccessibleName(new RegExp(start));
+        const apply = editor.getByRole("button", { name: "適用", exact: true });
+        await apply.click();
+        await expect(row).toHaveAccessibleName(new RegExp(start + ".*" + end));
       }
-      await page.getByRole("radio", { name: "対応可", exact: true }).check();
-      await page.getByRole("radio", { name: firstLabel }).check();
-      expect((await (await page.request.get(live)).json()).englishLevel).toBe(
-        before.englishLevel,
+      expect(
+        (await read<ShiftPreferences>(page.request, live)).availabilities,
+      ).toEqual(seeded.availabilities);
+      expect(writesBeforeSubmit).toBe(0);
+      const write = page.waitForRequest(
+        (r) =>
+          new URL(r.url()).pathname === "/api/shift-preferences" &&
+          r.method() === "PUT",
       );
       await page
         .getByRole("button", { name: /^希望時間帯を(登録|更新)$/ })
         .click();
+      expect((await write).postDataJSON()).not.toHaveProperty("englishLevel");
       await expect(page).toHaveURL(/shift-preferences\?day=/);
-      await page.goto("/profile");
-      await expect(page.getByRole("radio", { name: firstLabel })).toBeChecked();
-      await page.getByRole("radio", { name: "対応不可", exact: true }).check();
-      await expect(
-        page.getByRole("group", { name: "英語のレベル" }),
-      ).toHaveCount(0);
+      const saved = await read<ShiftPreferences>(page.request, live);
+      expect(saved.completion.availability).toBe(true);
       expect(
-        await page.evaluate(
-          () =>
-            !window.dispatchEvent(
-              new Event("beforeunload", { cancelable: true }),
-            ),
-        ),
-      ).toBe(true);
-      expect((await (await page.request.get(live)).json()).englishLevel).toBe(
-        first,
+        saved.availabilities.map((r) => ({
+          kind: r.kind,
+          start_time: r.start_time.slice(0, 16),
+          end_time: r.end_time.slice(0, 16),
+        })),
+      ).toEqual([
+        ...historical,
+        ...extras.map((r) => windowOn("2026-12-" + r.number, r.start, r.end)),
+      ]);
+      expect(saved).not.toHaveProperty("englishLevel");
+      expect(
+        (await operatorAnswers(operator)).find((x) => x.id === before.staffId),
+      ).toEqual(assessment);
+      await page.goto(shift);
+      await page.reload();
+      for (const { number, start, end } of extras) {
+        const day = days.getByRole("button", {
+          name: new RegExp("12月" + number + "日"),
+        });
+        await expect(day).toHaveAccessibleName(new RegExp(start + ".*" + end));
+      }
+    },
+  );
+});
+
+test.describe("member profile with an operator assessment", () => {
+  test.use({ storageState: ".e2e/rated-editor.json" });
+  test(
+    "a volunteer edits their profile without seeing or changing the operator's assessment",
+    { tag: devices },
+    async ({ page, operator }) => {
+      const before = await read<MemberProfileState>(page.request, profile);
+      expect(before.member).not.toBeNull();
+      const assessment = (await operatorAnswers(operator)).find(
+        (x) => x.id === before.member!.id,
       );
+      expect(assessment).toMatchObject({
+        english_ok: true,
+        english_level: "business",
+      });
+      const next =
+        before.member!.headline === "合成プロフィールA"
+          ? "合成プロフィールB"
+          : "合成プロフィールA";
+      await page.goto("/profile");
+      const headline = page.getByRole("textbox", {
+        name: "ひとこと",
+        exact: true,
+      });
+      await expect(headline).toBeVisible();
+      await noEnglishQuestion(page);
+      await headline.fill(next);
+      const write = page.waitForRequest(
+        (r) => new URL(r.url()).pathname === profile && r.method() === "PUT",
+      );
+      await page
+        .getByRole("button", { name: "プロフィールを保存", exact: true })
+        .click();
+      expect((await write).postData() ?? "").not.toContain(
+        'name="englishLevel"',
+      );
+      await expect(
+        page.getByText("プロフィールを保存しました。", { exact: true }),
+      ).toBeVisible();
+      await page.reload();
+      await expect(headline).toHaveValue(next);
+      const after = await read<MemberProfileState>(page.request, profile);
+      expect(after.member).not.toHaveProperty("englishLevel");
+      expect(
+        (await operatorAnswers(operator)).find(
+          (x) => x.id === before.member!.id,
+        ),
+      ).toEqual(assessment);
+      // Restore this public fixture's headline so member-directory screenshots stay reproducible.
+      await headline.fill(before.member!.headline ?? "");
       await page
         .getByRole("button", { name: "プロフィールを保存", exact: true })
         .click();
       await expect(
         page.getByText("プロフィールを保存しました。", { exact: true }),
       ).toBeVisible();
-      const updated = (await (
-        await page.request.get(profile)
-      ).json()) as MemberProfileState;
-      expect(updated.member?.bio).toBe(previousProfile.member?.bio);
-      expect(updated.member?.englishLevel).toBe("none");
-      await page.goto(shift);
-      const summary = page.getByRole("group", {
-        name: "英語対応",
-        exact: true,
-      });
-      await expect(summary).toContainText("対応不可");
-      await summary.getByRole("button", { name: "英語対応を変更" }).click();
-      await page.getByRole("radio", { name: "対応可", exact: true }).check();
-      await expect(
-        page.getByRole("button", { name: "希望時間帯を更新" }),
-      ).toBeDisabled();
-      await page.getByRole("radio", { name: "ビジネスレベル" }).check();
-      await page.getByRole("button", { name: "希望時間帯を更新" }).click();
-      await expect(page).toHaveURL(/shift-preferences\?day=/);
-      expect(
-        (await (await page.request.get(profile)).json()).member.englishLevel,
-      ).toBe("business");
     },
   );
 });
 
-test.describe("the administrator's private shift preview", () => {
-  test.use({ storageState: ".e2e/admin.json" });
+test.describe("administrator's private shift preview", () => {
+  test.use({ storageState: ".e2e/admin-preview.json" });
+  test.afterEach(async ({ request }) => {
+    await expect(
+      await request.post("/auth/shift-preview", { data: { role: "admin" } }),
+    ).toBeOK();
+  });
   test(
-    "preview answers start blank and are discarded when the administrator returns",
-    { tag: "@desktop" },
-    async ({ page }) => {
-      const before = (await (
-        await page.request.get(profile)
-      ).json()) as MemberProfileState;
-      async function rosterAnswers() {
-        const response = await page.request.get("/api/staffs");
-        await expect(response).toBeOK();
-        return ((await response.json()) as Staff[]).map(
-          ({ id, english_ok, english_level }) => [
-            id,
-            english_ok,
-            english_level,
-          ],
-        );
-      }
-      async function enterShiftPreview() {
-        await page
-          .getByRole("button", { name: "シフト希望をプレビュー" })
-          .click();
-        // Switching again from the home page reloads the same URL.
-        await expect(
-          page.getByText("シフト希望受付中のプレビュー", { exact: true }),
-        ).toBeVisible();
-        await expect(page).toHaveURL(/\/$/);
-      }
-      const staffAnswers = await rosterAnswers();
-      try {
-        await page.goto("/profile");
-        await enterShiftPreview();
-        await page.goto(shift);
-        await expect(
-          page.getByRole("radio", { name: "対応可", exact: true }),
-        ).not.toBeChecked();
-        await expect(
-          page.getByRole("radio", { name: "対応不可", exact: true }),
-        ).not.toBeChecked();
-        await page
-          .getByRole("radio", { name: "対応不可", exact: true })
-          .check();
-        await page.getByRole("button", { name: "希望時間帯を登録" }).click();
-        await expect(page).toHaveURL(/shift-preferences\?day=/);
-        expect(
-          (
-            await (
-              await page.request.get("/api/shift-preferences?view=shift")
-            ).json()
-          ).englishLevel,
-        ).toBe("none");
-        await page.goto("/profile");
-        await page
-          .getByRole("button", { name: "管理者表示に切り替える" })
-          .click();
-        await expect(
-          page.getByRole("button", { name: "シフト希望をプレビュー" }),
-        ).toBeVisible();
-        expect((await (await page.request.get(profile)).json()).member).toEqual(
-          before.member,
-        );
-        expect(await rosterAnswers()).toEqual(staffAnswers);
-        await enterShiftPreview();
-        const fresh = await page.request.get(
-          "/api/shift-preferences?view=shift",
-        );
-        await expect(fresh).toBeOK();
-        expect((await fresh.json()).englishLevel).toBeNull();
-      } finally {
-        await page.request.post("/auth/development-view", {
-          data: { role: "admin" },
-        });
-      }
+    "registers preview availability with no English question, leaving roster answers unchanged",
+    { tag: devices },
+    async ({ page, operator }) => {
+      const assessments = await operatorAnswers(operator);
+      const before = await read<MemberProfileState>(page.request, profile);
+      await page.goto("/");
+      await page
+        .getByRole("button", { name: "シフト希望をプレビュー" })
+        .click();
+      await expect(
+        page.getByText("シフト希望受付中のプレビュー", { exact: true }),
+      ).toBeVisible();
+      await page.goto(shift);
+      await expect(
+        page.getByRole("group", { name: "日ごとの活動希望" }),
+      ).toBeVisible();
+      await noEnglishQuestion(page);
+      const days = page.getByRole("region", { name: "日付別の希望時間帯" });
+      const first = days.getByRole("button", { name: /12月6日/ });
+      await first.click();
+      await page.getByRole("radio", { name: "この日は参加しない" }).check();
+      await expect(first).toHaveAccessibleName(/参加なし/);
+      expect(
+        (await read<ShiftPreferences>(page.request, preview)).availabilities,
+      ).toEqual([]);
+      const submit = page.getByRole("button", { name: "希望時間帯を登録" });
+      await expect(submit).toBeEnabled();
+      await submit.click();
+      const missing = days.locator('button[data-missing="true"]');
+      await expect(missing).toHaveCount(5);
+      await expect(first).not.toHaveAttribute("data-missing", "true");
+      await expect(missing.first()).toHaveAccessibleName(/12月7日.*未入力/);
+      await expect(missing.first()).toBeFocused();
+      await expect(page).toHaveURL(/shift-preferences\?section=availability/);
+      const saved = await read<ShiftPreferences>(page.request, preview);
+      expect(saved.completion.availability).toBe(true);
+      expect(saved.availabilities).toHaveLength(1);
+      expect(saved).not.toHaveProperty("englishLevel");
+      await expect(missing).toHaveCount(0, { timeout: 10000 });
+      await page.getByRole("link", { name: "シフト希望登録へ" }).click();
+      await expect(page).toHaveURL(/shift-preferences\?day=/);
+      await page.goto("/profile");
+      await noEnglishQuestion(page);
+      await page
+        .getByRole("button", { name: "管理者表示に切り替える" })
+        .click();
+      await expect(
+        page.getByRole("button", { name: "シフト希望をプレビュー" }),
+      ).toBeVisible();
+      expect(
+        (await read<MemberProfileState>(page.request, profile)).member,
+      ).toEqual(before.member);
+      expect(await operatorAnswers(operator)).toEqual(assessments);
     },
   );
 });

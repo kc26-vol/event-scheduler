@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import {
   dayAnswer,
@@ -10,21 +11,53 @@ import {
 import type { AvailabilityRange } from "@/lib/types";
 import styles from "./AvailabilityTimeline.module.css";
 
+export type MissingDayWarning = { dates: readonly string[]; attempt: number };
+
 export function AvailabilityTimeline({
   days,
   ranges,
   selectedDate,
   onSelect,
   registered,
+  disabled,
+  missingDayWarning,
 }: {
   days: ActivityDay[];
   ranges: AvailabilityRange[];
   selectedDate?: string;
   onSelect?: (date: string) => void;
   registered: boolean;
+  disabled?: boolean;
+  missingDayWarning?: MissingDayWarning | null;
 }) {
+  const timeline = useRef<HTMLElement>(null);
+  const focusedAttempt = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      !missingDayWarning ||
+      disabled ||
+      focusedAttempt.current === missingDayWarning.attempt
+    )
+      return;
+    const first = timeline.current?.querySelector<HTMLButtonElement>(
+      'button[data-missing="true"]',
+    );
+    if (!first) return;
+    focusedAttempt.current = missingDayWarning.attempt;
+    first.focus({ preventScroll: true });
+    first.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "instant",
+    });
+  }, [missingDayWarning, disabled]);
+
   return (
-    <section className={styles.timeline} aria-label="日付別の希望時間帯">
+    <section
+      ref={timeline}
+      className={styles.timeline}
+      aria-label="日付別の希望時間帯"
+    >
       <div className={styles.axis} aria-hidden="true">
         <span>日程</span>
         <span className={styles.ticks}>
@@ -41,7 +74,9 @@ export function AvailabilityTimeline({
           const answer = dayAnswer(day, byKind);
           const hours = day.volunteerHours;
           const times = byKind.available.map(intervalLabel).join("、");
-          let summary = registered ? "指定なし" : "未入力";
+          const missing =
+            answer === null && !!missingDayWarning?.dates.includes(day.date);
+          let summary = registered && !missing ? "指定なし" : "未入力";
           if (answer === "none") summary = "参加なし";
           else if (answer === "full") summary = "終日活動可能";
           else if (times) summary = "活動可能 " + times;
@@ -70,7 +105,10 @@ export function AvailabilityTimeline({
                       活動 {hours.start}–{hours.end}
                     </span>
                   )}
-                  <span className={styles.note}>
+                  <span
+                    className={styles.note}
+                    data-unanswered={!answer || undefined}
+                  >
                     {times && <i aria-hidden="true" />}
                     {summary}
                   </span>
@@ -86,6 +124,7 @@ export function AvailabilityTimeline({
                   className={styles.row}
                   aria-pressed={selected}
                   aria-expanded={selected}
+                  data-missing={missing || undefined}
                   aria-label={
                     day.label +
                     " " +

@@ -51,6 +51,7 @@ const forms: Record<string, Field[]> = {
   ],
   sessions: [
     ["title", "セッション名"],
+    ["program_format", "プログラム種別（シフト希望）", "format"],
     ["speaker", "登壇者"],
     ["start_time", "開始", "datetime-local"],
     ["end_time", "終了", "datetime-local"],
@@ -68,6 +69,7 @@ const forms: Record<string, Field[]> = {
   ],
 };
 const defaults: Record<string, unknown> = {
+  program_format: "other",
   floor: 1,
   capacity: 0,
   order: 0,
@@ -473,28 +475,36 @@ export default function Manager({
               inert={resource === "sessions" && (busy || sessionWritten)}
             >
               {forms[resource].map(([k, label, t]) => {
+                if (k === "program_format" && edit.kind === "volunteer")
+                  return null;
                 const value = edit[k] ?? "";
                 const options =
-                  t === "room"
-                    ? data.rooms.map((r) => [r.id, r.name])
-                    : t === "group"
-                      ? [
-                          ["", "未指定"],
-                          ...data.groups.map((g) => [g.id, g.label]),
-                        ]
-                      : t === "category"
+                  t === "format"
+                    ? [
+                        ["other", "その他（希望対象外）"],
+                        ["talk", "講演・パネル・対談・LT"],
+                        ["keynote", "基調講演（Keynote）"],
+                      ]
+                    : t === "room"
+                      ? data.rooms.map((r) => [r.id, r.name])
+                      : t === "group"
                         ? [
-                            ...new Set([
-                              ...dynamicCats,
-                              ...data.categories.map((c) => c.key),
-                              ...(value ? [String(value)] : []),
-                            ]),
-                          ].map((c) => [
-                            c,
-                            data.categories.find((item) => item.key === c)
-                              ?.label || c,
-                          ])
-                        : null;
+                            ["", "未指定"],
+                            ...data.groups.map((g) => [g.id, g.label]),
+                          ]
+                        : t === "category"
+                          ? [
+                              ...new Set([
+                                ...dynamicCats,
+                                ...data.categories.map((c) => c.key),
+                                ...(value ? [String(value)] : []),
+                              ]),
+                            ].map((c) => [
+                              c,
+                              data.categories.find((item) => item.key === c)
+                                ?.label || c,
+                            ])
+                          : null;
                 return (
                   <label key={k}>
                     {label}

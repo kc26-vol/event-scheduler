@@ -10,16 +10,16 @@ test("an admin can complete an isolated shift preview while real reception is cl
       "INSERT INTO staffs(id,name) VALUES(1,'Crew'),(2,'Organizer')",
     ),
     env.DB.prepare(`INSERT INTO login_accounts(email,role,staff_id) VALUES
-      ('admin@example.test','admin',2),('crew@example.test','staff',1)`),
-    env.DB.prepare(
-      "UPDATE staffs SET english_ok=1,english_level='business' WHERE id=2",
-    ),
+      ('admin@example.test','admin',NULL),('crew@example.test','staff',1)`),
     env.DB.prepare("INSERT INTO rooms(id,name,capacity) VALUES(1,'Hall',30)"),
     env.DB
       .prepare(`INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id,required_staff)
-      VALUES(1,'Opening','','2030-03-01T09:00','2030-03-01T10:00',1,0),
-      (2,'Closing','','2030-03-02T14:00','2030-03-02T15:00',1,1),
+      VALUES(1,'Opening keynote','','2030-03-01T09:00','2030-03-01T10:00',1,0),
+      (2,'Closing lecture','','2030-03-02T14:00','2030-03-02T15:00',1,1),
       (3,'All hands','','2030-03-01T16:00','2030-03-01T17:00',1,-1)`),
+    env.DB.prepare(
+      "UPDATE sessions SET program_format=CASE WHEN id=1 THEN 'keynote' ELSE 'talk' END",
+    ),
   ]);
   const admin = await loginFixture(env.DB, "admin@example.test");
   const crew = await loginFixture(env.DB, "crew@example.test");
@@ -44,29 +44,6 @@ test("an admin can complete an isolated shift preview while real reception is cl
     return result.json<ShiftPreferences>();
   }
   const start = await read(preview);
-  const profile = async (cookie: string) =>
-    (await request(env, "/api/member-profile", "GET", undefined, cookie)).json<
-      import("../lib/types").MemberProfileState
-    >();
-  assert.equal(start.englishLevel, null);
-  assert.equal((await profile(preview)).member?.englishLevel, null);
-  assert.equal((await profile(admin)).member?.englishLevel, "business");
-  assert.equal(
-    (
-      await request(
-        env,
-        path,
-        "PUT",
-        {
-          complete: "availability",
-          version: start.version,
-          availabilities: [],
-        },
-        preview,
-      )
-    ).status,
-    400,
-  );
   for (const method of ["GET", "PUT"]) {
     for (const [cookie, view] of [
       [admin, "shift"],
@@ -107,7 +84,6 @@ test("an admin can complete an isolated shift preview while real reception is cl
     {
       version: start.version,
       complete: "availability",
-      englishLevel: "none",
       availabilities: [
         {
           ...availability[0],
@@ -122,17 +98,12 @@ test("an admin can complete an isolated shift preview while real reception is cl
   assert.deepEqual(await read(preview), start);
   const withTimes = await complete(preview, {
     complete: "availability",
-    englishLevel: "conversational",
     version: start.version,
     availabilities: [
       { ...availability[0], start_time: "2030-03-01T13:00" },
       { ...availability[0], end_time: "2030-03-01T13:20" },
     ],
   });
-  assert.equal(withTimes.englishLevel, "conversational");
-  assert.equal((await profile(preview)).member?.englishLevel, "conversational");
-  assert.equal((await read(admin)).englishLevel, "business");
-  assert.equal((await read(crew)).englishLevel, null);
   assert.deepEqual(withTimes.availabilities, availability);
   assert.equal(withTimes.completion.availability, true);
   assert.equal(
@@ -174,7 +145,6 @@ test("an admin can complete an isolated shift preview while real reception is cl
         "PUT",
         {
           complete: "availability",
-          englishLevel: "none",
           version: start.version,
           availabilities: [],
         },
@@ -183,6 +153,35 @@ test("an admin can complete an isolated shift preview while real reception is cl
     ).status,
     409,
   );
+
+  await env.DB.batch([
+    env.DB.prepare("UPDATE sessions SET program_format='other' WHERE id=1"),
+    env.DB.prepare(
+      "INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id,program_format) VALUES(4,'Panel','','2030-03-01T12:00','2030-03-01T13:00',1,'talk')",
+    ),
+  ]);
+  const withdrawn = await read(preview);
+  assert.deepEqual(withdrawn.preferences, []);
+  assert.deepEqual(withdrawn.completion.sessionDays, ["2030-03-02"]);
+  const retry = (version: string, session_id: number) =>
+    request(
+      env,
+      path,
+      "PUT",
+      {
+        complete: "2030-03-01",
+        version,
+        preferences: [{ session_id, priority: 1 }],
+      },
+      preview,
+    );
+  assert.equal((await retry(all.version, 4)).status, 409);
+  assert.equal((await retry(withdrawn.version, 1)).status, 400);
+  assert.equal((await retry(withdrawn.version, 4)).status, 204);
+  assert.deepEqual((await read(preview)).completion.sessionDays, [
+    "2030-03-01",
+    "2030-03-02",
+  ]);
 
   const another = await enter(await loginFixture(env.DB, "admin@example.test"));
   assert.deepEqual((await read(another)).preferences, []);
@@ -204,7 +203,6 @@ test("an admin can complete an isolated shift preview while real reception is cl
   });
   await complete(returned, {
     complete: "availability",
-    englishLevel: "none",
     version: restarted.version,
     availabilities: availability,
   });
@@ -269,7 +267,6 @@ test("an existing development staff-view session can start or resume the recepti
     "PUT",
     {
       complete: "availability",
-      englishLevel: "none",
       version: initial.version,
       availabilities: [],
     },

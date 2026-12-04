@@ -150,24 +150,18 @@ test(
         );
       await audience.getByRole("button", { name: "宛先をプレビュー" }).click();
       const table = preview.getByRole("table", { name: "確認した宛先" });
-      await expect(
-        table.getByRole("row").filter({ hasText: "editor@example.test" }),
-      ).toContainText("送信対象");
-      await expect(
-        table.getByRole("row").filter({ hasText: "editor-alias@example.test" }),
-      ).toHaveCount(1);
-      await expect(
-        table.getByRole("row").filter({ hasText: "extra@example.test" }),
-      ).toHaveCount(1);
-      await expect(
-        table.getByRole("row").filter({ hasText: stopped }),
-      ).toContainText("管理者が配信を停止");
+      const addressRow = (email: string) =>
+        table.getByRole("row").filter({
+          has: page.getByText(email, { exact: true }),
+        });
+      await expect(addressRow("editor@example.test")).toContainText("送信対象");
+      await expect(addressRow("editor-alias@example.test")).toHaveCount(1);
+      await expect(addressRow("extra@example.test")).toHaveCount(1);
+      await expect(addressRow(stopped)).toContainText("管理者が配信を停止");
       await preview
         .getByLabel("表示する宛先", { exact: true })
         .selectOption("no");
-      await expect(
-        table.getByRole("row").filter({ hasText: "extra@example.test" }),
-      ).toHaveCount(0);
+      await expect(addressRow("extra@example.test")).toHaveCount(0);
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth + 1,

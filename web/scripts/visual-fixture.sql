@@ -17,16 +17,18 @@ VALUES
   ('2026-12-06', '前日', '13:00', '18:00', '運営受付', '[]'),
   ('2026-12-07', '1日目', '08:00', '18:00', 'メインホール入口', '[{"label":"受付開始","start":"08:30"}]'),
   ('2026-12-08', '2日目', '08:30', '17:30', '運営受付', '[]'),
-  ('2026-12-09', '3日目', '08:30', '17:00', '運営受付', '[]');
+  ('2026-12-09', '3日目', '08:30', '17:00', '運営受付', '[]'),
+  ('2026-12-10', '4日目', '', '', '', '[]'),
+  ('2026-12-11', '5日目', '', '', '', '[]');
 
 INSERT INTO sessions
-  (id, title, description, speaker, start_time, end_time, room_id, group_id, required_staff)
+  (id, title, description, speaker, start_time, end_time, room_id, group_id, required_staff, program_format)
 VALUES
-  (1, '会場準備の説明会', '受付と会場設営の手順を確認します。', '検証 司', '2026-12-06T14:00', '2026-12-06T15:00', 1, 1, 0),
-  (2, 'コミュニティ活動の始め方', '初めて参加する方に向けて、活動の始め方を紹介します。', '検証 光', '2026-12-07T09:00', '2026-12-07T10:00', 1, 2, 0),
-  (3, 'チームで進める開発', '小さなチームでの役割分担について話します。', '検証 司', '2026-12-07T10:30', '2026-12-07T11:20', 2, 2, 1),
-  (4, 'オープンソースの交流会', '参加者同士で日ごろの活動を紹介します。', '検証 光', '2026-12-08T13:00', '2026-12-08T13:50', 2, 3, 0),
-  (5, '次の活動につなげる', 'イベントでの学びを振り返ります。', '検証 司', '2026-12-09T14:00', '2026-12-09T14:50', 1, 4, 1);
+  (1, '会場準備の説明会', '受付と会場設営の手順を確認します。', '検証 司', '2026-12-06T14:00', '2026-12-06T15:00', 1, 1, 0, 'other'),
+  (2, 'コミュニティ活動の始め方', '初めて参加する方に向けて、活動の始め方を紹介します。', '検証 光', '2026-12-07T09:00', '2026-12-07T10:00', 1, 2, 0, 'keynote'),
+  (3, 'チームで進める開発', '小さなチームでの役割分担について話します。', '検証 司', '2026-12-07T10:30', '2026-12-07T11:20', 2, 2, 1, 'talk'),
+  (4, 'オープンソースの交流会', '参加者同士で日ごろの活動を紹介します。', '検証 光', '2026-12-08T13:00', '2026-12-08T13:50', 2, 3, 0, 'other'),
+  (5, '次の活動につなげる', 'イベントでの学びを振り返ります。', '検証 司', '2026-12-09T14:00', '2026-12-09T14:50', 1, 4, 1, 'talk');
 
 INSERT INTO staffs (id, name, headline, bio, slack_user_id) VALUES
   (1, '検証 花子', '受付を担当します', '', ''),
@@ -39,6 +41,8 @@ UPDATE staffs SET role='session' WHERE id=1;
 INSERT INTO login_accounts (id, email, role, registered, staff_id) VALUES
   (1, 'staff@example.test', 'staff', 1, 1),
   (2, 'admin@example.test', 'admin', 1, NULL),
-  (5, 'editor@example.test', 'staff', 1, 5);
+  (5, 'editor@example.test', 'staff', 1, 5),
+  (6, 'rated-editor@example.test', 'staff', 1, 2);
+UPDATE staffs SET english_ok=1, english_level='business' WHERE id=2;
 INSERT INTO login_account_emails (email, account_id) VALUES ('editor-alias@example.test', 5);
 UPDATE staffs SET photo='/uploads/e2e-avatar.png' WHERE id=4;

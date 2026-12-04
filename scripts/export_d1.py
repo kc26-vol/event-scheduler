@@ -48,6 +48,9 @@ def export(source: Path, output: Path) -> None:
             # Its rows restore with an unknown level until the member answers.
             if table == "staffs" and "english_level" not in source_schema:
                 schema.pop("english_level", None)
+            # Unclassified sessions retain the same 'other' default as migration 0004.
+            if table == "sessions" and "program_format" not in source_schema:
+                schema.pop("program_format", None)
             if not physical_table or not schema or source_schema != schema:
                 raise ValueError(f"Current event schema required: incompatible table {table}.")
             # The session insert trigger creates missing days; reject broken source

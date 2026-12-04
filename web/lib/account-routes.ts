@@ -306,10 +306,11 @@ export async function accountRoute(
         )
         .bind(newShiftPreview(), digest(cookie(req, "es_session")))
         .run();
-    } else if (!staff && account.previewMode) {
+    } else {
+      // The browser may have already dropped its preview marker.
       await db
         .prepare(
-          "UPDATE login_sessions SET shift_preview=NULL WHERE token_hash=?",
+          "UPDATE login_sessions SET shift_preview=NULL WHERE token_hash=? AND shift_preview IS NOT NULL",
         )
         .bind(digest(cookie(req, "es_session")))
         .run();

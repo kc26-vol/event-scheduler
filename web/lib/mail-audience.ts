@@ -1,15 +1,13 @@
-import { requestableSessionSql } from "./preference-days";
+import { completedShiftDaySql, requestableSessionSql } from "./preference-days";
 
 // A date submitted with zero shift selections counts as complete, as it does on My Page.
-// Existing selections stay eligible when a session later becomes an all-staff activity.
+// If a choice is withdrawn, the original day is open for review while talks remain.
 export const mailReminderCompleteSql = `(
-  st.english_level IS NOT NULL AND st.english_level IN ('none','conversational','business')
-  AND EXISTS(SELECT 1 FROM staff_availability_submissions v WHERE v.staff_id=st.id)
+  EXISTS(SELECT 1 FROM staff_availability_submissions v WHERE v.staff_id=st.id)
   AND NOT EXISTS (
     SELECT 1 FROM sessions s
-    WHERE ${requestableSessionSql("st.id")}
-    AND NOT EXISTS (
-      SELECT 1 FROM staff_shift_day_submissions d WHERE d.staff_id=st.id AND d.event_date=s.event_date)
+    WHERE ${requestableSessionSql}
+    AND NOT ${completedShiftDaySql("st.id", "s.event_date")}
   )
 )`;
 

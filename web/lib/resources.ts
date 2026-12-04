@@ -27,7 +27,7 @@ import {
   getPreferenceWindow,
   preferenceWindowGuard,
 } from "./shift-preferences";
-import { canRequestSession } from "./preference-days";
+import { canRequestSession, requestableSessionSql } from "./preference-days";
 import {
   activityTimestamp,
   isNonparticipatingDay,
@@ -36,7 +36,12 @@ import {
 import { eventDateTime } from "./event-time";
 import { englishAnswer, isEnglishLevel } from "./english-level";
 import { participantRows } from "./visibility";
-import { sessionKind, type AvailabilityRange, type Session } from "./types";
+import {
+  isProgramFormat,
+  sessionKind,
+  type AvailabilityRange,
+  type Session,
+} from "./types";
 import { eventDayRecord } from "./event-days";
 import { DEFAULT_SITE_TITLE } from "./site-title";
 export const columns = {
@@ -48,7 +53,7 @@ export const columns = {
   session_external_ids: "session_id provider external_id is_canonical",
   venue_maps: "title image order",
   sessions:
-    "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff kind category english_required group_id",
+    "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff kind program_format category english_required group_id",
   staffs:
     "name slack_name photo bio english_ok role max_hours experience_count emergency_contact",
   lt_talks:
@@ -78,7 +83,10 @@ export function fields(table: Table, body: Record<string, unknown>): Row {
   for (const key of columns[table].split(" ")) {
     if (!(key in body)) continue;
     const value = body[key];
-    if (table === "sessions" && key === "kind") {
+    if (table === "sessions" && key === "program_format") {
+      check(isProgramFormat(value), "プログラム種別を確認してください");
+      row.program_format = value;
+    } else if (table === "sessions" && key === "kind") {
       check(
         value === "program" || value === "volunteer",
         "枠の種類を確認してください",
@@ -891,6 +899,11 @@ export async function resources(
     values.speakers_json = "[]";
   if (table === "sessions") {
     const kind = sessionKind(record ?? values);
+    if (kind === "volunteer" && values.program_format !== undefined)
+      check(
+        values.program_format === "other",
+        "運営シフト枠は講演・基調講演として登録できません",
+      );
     if (record && values.kind !== undefined)
       check(values.kind === kind, "登録済みの枠の種類は変更できません", 409);
     if (kind === "volunteer" && values.category === "overall")
@@ -1061,15 +1074,8 @@ export async function resources(
       if (!Array.isArray(body[key])) continue;
       if (key === "preferred_sessions") {
         const ids: number[] = body[key].map((p: Row) => Number(p.session_id));
-        const savedIds = new Set(
-          rows.staff_preferred_sessions
-            .filter((p) => p.staff_id === target)
-            .map((p) => p.session_id),
-        );
         const eligible = new Set(
-          data.sessions
-            .filter((s) => canRequestSession(s, savedIds.has(s.id)))
-            .map((s) => s.id),
+          data.sessions.filter(canRequestSession).map((s) => s.id),
         );
         check(
           ids.every((sessionId) => eligible.has(sessionId)),
@@ -1086,7 +1092,16 @@ export async function resources(
         );
       }
       changes.push(
-        db.prepare("DELETE FROM " + child + " WHERE staff_id=?").bind(target),
+        db
+          .prepare(
+            "DELETE FROM " +
+              child +
+              " WHERE staff_id=?" +
+              (key === "preferred_sessions"
+                ? ` AND session_id IN (SELECT s.id FROM sessions s WHERE ${requestableSessionSql})`
+                : ""),
+          )
+          .bind(target),
       );
       for (const item of body[key]) {
         const row =

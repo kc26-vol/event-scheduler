@@ -111,29 +111,25 @@ export class EventInitializationError extends HttpError {
   }
 }
 
-const sessionLifetime = 7 * 86400;
-async function finishLogin(db: D1Database, raw: string) {
+const sessionLifetimeSeconds = 21 * 86400;
+async function finishLogin(db: D1Database, raw: string, expiresAt: number) {
   try {
     await initializeNewEvent(db, digest(raw));
   } catch {
     throw new EventInitializationError();
   }
   const headers = new Headers({ "Cache-Control": "no-store" });
-  setCookie(headers, "es_session", raw, sessionLifetime);
-  setCookie(
-    headers,
-    "es_offline",
-    digest("offline:" + raw),
-    sessionLifetime,
-    true,
-  );
+  const remaining = Math.max(0, expiresAt - now());
+  setCookie(headers, "es_session", raw, remaining);
+  setCookie(headers, "es_offline", digest("offline:" + raw), remaining, true);
   return headers;
 }
 
 export async function redeemEmailLink(db: D1Database, link: string) {
   const raw = token(),
     hash = digest(raw),
-    stamp = now();
+    stamp = now(),
+    expiresAt = stamp + sessionLifetimeSeconds;
   const [, issued] = await db.batch([
     db.prepare("DELETE FROM login_sessions WHERE expires_at<=?").bind(stamp),
     db
@@ -141,7 +137,7 @@ export async function redeemEmailLink(db: D1Database, link: string) {
         `INSERT INTO login_sessions(token_hash,account_id,expires_at,email) SELECT ?,a.id,?,l.email FROM login_links l
       JOIN login_accounts a ON a.id=l.account_id WHERE l.token_hash=? AND l.expires_at>? AND a.active=1`,
       )
-      .bind(hash, stamp + sessionLifetime, digest(link), stamp),
+      .bind(hash, expiresAt, digest(link), stamp),
     db.prepare("DELETE FROM login_links WHERE token_hash=?").bind(digest(link)),
     db
       .prepare(
@@ -150,7 +146,7 @@ export async function redeemEmailLink(db: D1Database, link: string) {
       .bind(hash),
   ]);
   check(issued.meta.changes === 1, "ログインリンクは無効か期限切れです", 410);
-  return finishLogin(db, raw);
+  return finishLogin(db, raw, expiresAt);
 }
 
 async function linkIdentity(
@@ -196,7 +192,8 @@ export async function completeIdentity(
     return new Headers();
   }
   const raw = token(),
-    stamp = now();
+    stamp = now(),
+    expiresAt = stamp + sessionLifetimeSeconds;
   const [, issued] = await db.batch([
     db.prepare("DELETE FROM login_sessions WHERE expires_at<=?").bind(stamp),
     db
@@ -204,14 +201,14 @@ export async function completeIdentity(
         `INSERT INTO login_sessions(token_hash,account_id,expires_at) SELECT ?,a.id,? FROM login_identities i
       JOIN login_accounts a ON a.id=i.account_id WHERE i.provider=? AND i.subject=? AND a.active=1`,
       )
-      .bind(digest(raw), stamp + sessionLifetime, provider, subject),
+      .bind(digest(raw), expiresAt, provider, subject),
   ]);
   check(
     issued.meta.changes === 1,
     "このアカウントは未連携か利用できません。メールアドレスでログインしてください",
     403,
   );
-  return finishLogin(db, raw);
+  return finishLogin(db, raw, expiresAt);
 }
 
 // Seed only a new event on the first administrator login. Keeping the initial database empty

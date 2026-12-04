@@ -54,11 +54,10 @@ test(
   async ({ page }) => {
     await page.goto("/");
     await page.getByRole("link", { name: "シフト希望を登録する" }).tap();
-    await page.getByRole("radio", { name: "対応不可", exact: true }).check();
     const days = page.getByRole("region", { name: "日付別の希望時間帯" });
     await expect(days).toBeVisible();
     await enlargeText(page);
-    await expect(days.getByRole("button")).toHaveCount(4);
+    await expect(days.getByRole("button")).toHaveCount(6);
     await days.getByRole("button", { name: /12月7日/ }).tap();
     await page.getByRole("radio", { name: "終日活動可能" }).check();
     const startHour = page.getByRole("combobox", {
@@ -73,7 +72,9 @@ test(
     await expect(page.getByRole("combobox", { name: "終了の時" })).toHaveValue(
       "18",
     );
-    await page.getByRole("button", { name: "この日の入力を取り消す" }).tap();
+    await expect(
+      days.getByRole("button", { name: /12月7日.*終日活動可能/ }),
+    ).toBeVisible();
     await page.getByRole("radio", { name: "時間帯を指定" }).check();
     const submit = page.getByRole("button", { name: "希望時間帯を登録" });
     await expect(submit).toBeEnabled();
@@ -89,12 +90,16 @@ test(
     await page.getByRole("combobox", { name: "終了の分" }).selectOption("00");
     await expect(submit).toBeDisabled();
     await expect(
-      days.getByRole("button", { name: /12月7日.*未入力/ }),
+      days.getByRole("button", { name: /12月7日.*終日活動可能/ }),
     ).toBeVisible();
     await expectClockEditorToFit(
       page.getByRole("group", { name: "日ごとの活動希望" }),
     );
-    await page.getByRole("button", { name: "この時間帯を追加" }).tap();
+    const apply = page.getByRole("button", { name: "適用", exact: true });
+    const box = await apply.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.width).toBeGreaterThanOrEqual(44);
+    await apply.tap();
     await expect(
       days.getByRole("button", { name: /12月7日.*11:20–12:00/ }),
     ).toBeVisible();
@@ -118,9 +123,9 @@ test.describe("administrator viewing a volunteer on a small phone", () => {
       const dialog = page.getByRole("dialog", { name });
       const editor = dialog.getByRole("group", { name: "日ごとの活動希望" });
       const days = editor.getByRole("region", { name: "日付別の希望時間帯" });
-      await expect(days.getByRole("button")).toHaveCount(4);
+      await expect(days.getByRole("button")).toHaveCount(6);
       const first = days.getByRole("button", { name: /12月7日/ });
-      const last = days.getByRole("button", { name: /12月9日/ });
+      const last = days.getByRole("button", { name: /12月11日/ });
       const beforeEdit = await first.getAttribute("aria-label");
       let saves = 0;
       await page.route("**/api/staffs/1", (route) => {
@@ -151,7 +156,7 @@ test.describe("administrator viewing a volunteer on a small phone", () => {
         .selectOption("00");
       await expect(first).toHaveAttribute("aria-label", beforeEdit!);
       expect(saves).toBe(0);
-      await editor.getByRole("button", { name: "この日の回答を保存" }).tap();
+      await editor.getByRole("button", { name: "保存", exact: true }).tap();
       await expect(dialog.getByText("保存のテストエラー")).toBeVisible();
       expect(saves).toBe(1);
       await expect(hour).toHaveValue("09");

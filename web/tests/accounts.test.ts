@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { seedLocalAdmin } from "../scripts/seed-admin.mjs";
 import { scheduler, request, loginFixture } from "./scheduler-fixture";
 import type { SchedulerMail } from "../lib/db";
+import {
+  completeIdentity,
+  currentAccount,
+  digest,
+  redeemEmailLink,
+  token,
+} from "../lib/accounts";
 
 function cookies(previous: string, response: Response) {
   const fields = new Map(
@@ -20,6 +27,71 @@ function cookies(previous: string, response: Response) {
   }
   return [...fields].map(([name, value]) => name + "=" + value).join("; ");
 }
+
+test("email and linked providers issue fixed three-week sessions with matching offline cookies", async (t) => {
+  const env = await scheduler(t);
+  const db = env.DB;
+  const email = "clock@example.test";
+  const link = token();
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const expiresAt = issuedAt + 21 * 86400;
+  let clock = issuedAt;
+  t.mock.method(Date, "now", () => clock * 1000);
+  const providers = ["google", "line", "github"];
+  await db.batch([
+    db
+      .prepare("INSERT INTO login_accounts(id,email,role) VALUES(1,?,'staff')")
+      .bind(email),
+    db
+      .prepare(
+        "INSERT INTO login_links(token_hash,account_id,email,sent_at,expires_at) VALUES(?,1,?,?,?)",
+      )
+      .bind(digest(link), email, issuedAt, issuedAt + 1200),
+    ...providers.map((provider) =>
+      db
+        .prepare(
+          "INSERT INTO login_identities(provider,subject,account_id) VALUES(?,'fixture',1)",
+        )
+        .bind(provider),
+    ),
+  ]);
+
+  const signIns = [await redeemEmailLink(db, link)];
+  for (const provider of providers) {
+    signIns.push(await completeIdentity(db, provider, "fixture", null));
+  }
+  for (const headers of signIns) {
+    const issued = headers.getSetCookie();
+    const login = issued.find((field) => field.startsWith("es_session="));
+    const offline = issued.find((field) => field.startsWith("es_offline="));
+    assert.ok(login && offline);
+    assert.match(login, /; Max-Age=1814400(?:;|$)/);
+    assert.match(offline, /; Max-Age=1814400(?:;|$)/);
+    const sessionCookie = login.split(";")[0];
+    const raw = sessionCookie.slice("es_session=".length);
+    assert.equal(
+      offline.split(";")[0],
+      "es_offline=" + digest("offline:" + raw),
+    );
+    const stored = await db
+      .prepare("SELECT expires_at FROM login_sessions WHERE token_hash=?")
+      .bind(digest(raw))
+      .first<number>("expires_at");
+    assert.equal(stored, expiresAt);
+
+    const checkSession = () =>
+      currentAccount(
+        new Request("https://scheduler.test", {
+          headers: { cookie: sessionCookie },
+        }),
+        env,
+      );
+    clock = expiresAt - 1;
+    assert.equal((await checkSession())?.id, 1);
+    clock = expiresAt;
+    assert.equal(await checkSession(), null);
+  }
+});
 
 test("local sign-in prints a single-use link without sending email", async (t) => {
   const env = { ...(await scheduler(t)), APP_ORIGIN: "http://localhost:3000" };
@@ -564,6 +636,34 @@ test("development role switching is disabled by default and requires a signed-in
       .status,
     400,
   );
+});
+
+test("ending shift preview clears only the caller's session even after losing the view cookie", async (t) => {
+  const env = await scheduler(t);
+  const email = "preview-exit@example.test";
+  await seedLocalAdmin(env.DB, email);
+  const first = await loginFixture(env.DB, email);
+  const second = await loginFixture(env.DB, email);
+  const switchView = (session: string, role: "staff" | "admin") =>
+    request(env, "/auth/shift-preview", "POST", { role }, session);
+  const adminTemplate = (session: string) =>
+    request(
+      env,
+      "/api/mail-campaigns/templates/announcement",
+      "GET",
+      undefined,
+      session,
+    );
+  for (const session of [first, second]) {
+    assert.equal((await switchView(session, "staff")).status, 204);
+    // These authenticated requests deliberately omit the secondary cookie.
+    assert.equal((await adminTemplate(session)).status, 403);
+  }
+  for (let repeat = 0; repeat < 2; repeat++) {
+    assert.equal((await switchView(first, "admin")).status, 204);
+    assert.equal((await adminTemplate(first)).status, 200);
+    assert.equal((await adminTemplate(second)).status, 403);
+  }
 });
 
 test("an administrator can preview staff permissions and restore their own session without changing another session", async (t) => {

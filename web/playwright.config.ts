@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const baseURL = process.env.E2E_BASE_URL || "http://127.0.0.1:4173";
+import { visualFixtureOrigin } from "./scripts/visual-origin.mjs";
+
+const baseURL = visualFixtureOrigin().origin;
 const mobileViewport = { width: 390, height: 844 };
 
 export default defineConfig({
@@ -26,6 +28,7 @@ export default defineConfig({
   },
   use: {
     baseURL,
+    ignoreHTTPSErrors: true, // self-signed loopback Worker only
     storageState: ".e2e/staff.json",
     locale: "ja-JP",
     timezoneId: "Asia/Tokyo",
@@ -39,6 +42,7 @@ export default defineConfig({
   webServer: {
     command: "node scripts/visual-fixture.mjs",
     url: new URL("/api/health", baseURL).href,
+    ignoreHTTPSErrors: true,
     timeout: 180000,
     reuseExistingServer: false,
     gracefulShutdown: { signal: "SIGTERM", timeout: 10000 },

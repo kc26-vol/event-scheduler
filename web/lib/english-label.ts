@@ -8,5 +8,5 @@ const labels = {
 } satisfies Record<Exclude<EnglishAnswer, null>, [string, string]>;
 
 export function englishLabel(answer: EnglishAnswer, compact = false): string {
-  return answer === null ? "未回答" : labels[answer][compact ? 1 : 0];
+  return answer === null ? "未登録" : labels[answer][compact ? 1 : 0];
 }

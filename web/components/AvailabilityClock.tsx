@@ -38,7 +38,7 @@ export function AvailabilityClock({
           <option value="">時</option>
           {hours.map((hour) => (
             <option key={hour} value={hour}>
-              {hour} 時
+              {hour}
             </option>
           ))}
         </select>
@@ -52,7 +52,7 @@ export function AvailabilityClock({
           <option value="">分</option>
           {minutes.map((minute) => (
             <option key={minute} value={minute}>
-              {minute} 分
+              {minute}
             </option>
           ))}
         </select>

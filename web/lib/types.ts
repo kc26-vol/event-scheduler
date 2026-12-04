@@ -63,6 +63,11 @@ export interface SessionSpeaker {
 }
 
 export type SessionKind = "program" | "volunteer";
+export type ProgramFormat = "talk" | "keynote" | "other";
+
+export function isProgramFormat(value: unknown): value is ProgramFormat {
+  return value === "talk" || value === "keynote" || value === "other";
+}
 
 export interface SessionExternalId {
   provider: string;
@@ -84,6 +89,7 @@ export interface Session {
   event_date?: string;
   /** Old offline snapshots can predate the explicit program/volunteer classification. */
   kind?: SessionKind;
+  program_format?: ProgramFormat;
   id: number;
   title: string;
   description: string;
@@ -141,7 +147,7 @@ export interface Staff {
   bio: string;
   headline: string;
   social_links: MemberLinks;
-  english_ok: boolean;
+  english_ok?: boolean;
   english_level?: EnglishLevel | null;
   role: string[];
   max_hours: number;
@@ -164,7 +170,7 @@ export type MemberSocialSettings = {
 export type MemberProfile = Pick<
   Staff,
   "id" | "name" | "photo" | "bio" | "headline"
-> & { social: MemberSocialSettings; englishLevel: EnglishAnswer };
+> & { social: MemberSocialSettings };
 export interface MemberProfileState {
   member: MemberProfile | null;
   version: string | null;

@@ -44,7 +44,7 @@ def test_current_event_round_trip(tmp_path):
             INSERT INTO login_accounts(email,role,staff_id) VALUES('sample@example.test','staff',27);
         """)
         note = "quoted 'schedule'\nline\x00end"
-        db.execute("UPDATE sessions SET notes=? WHERE id=32", (note,))
+        db.execute("UPDATE sessions SET notes=?,program_format='talk' WHERE id=32", (note,))
     export(source, output)
     assert stat.S_IMODE(output.stat().st_mode) == 0o600
     with sqlite3.connect(":memory:") as restored, sqlite3.connect(source) as original:
@@ -92,11 +92,17 @@ def test_invalid_reference_fails_before_publishing(tmp_path):
     assert not output.exists()
 
 
-def test_event_without_english_levels_keeps_its_original_flags(tmp_path):
+def test_event_without_english_levels_or_program_formats_keeps_its_original_data(tmp_path):
     source, output = tmp_path / "previous.sqlite", tmp_path / "current.sql"
     with sqlite3.connect(source) as db:
         db.executescript((MIGRATIONS / "0001_initial.sql").read_text())
         db.execute("INSERT INTO staffs(id,name,english_ok) VALUES(1,'Fixture A',1),(2,'Fixture B',0)")
+        db.execute("INSERT INTO rooms(id,name,capacity) VALUES(1,'Example venue',10)")
+        db.executemany(
+            "INSERT INTO sessions(title,speaker,room_id,start_time,end_time,kind) "
+            "VALUES('Example','',1,'2030-05-10T08:00','2030-05-10T09:00',?)",
+            [("program",), ("volunteer",)],
+        )
     export(source, output)
     with sqlite3.connect(":memory:") as restored:
         create_current_schema(restored)
@@ -104,3 +110,23 @@ def test_event_without_english_levels_keeps_its_original_flags(tmp_path):
         assert restored.execute("SELECT english_ok,english_level FROM staffs ORDER BY id").fetchall() == [
             (1, None), (0, None)
         ]
+        assert restored.execute("SELECT kind,program_format FROM sessions ORDER BY id").fetchall() == [
+            ("program", "other"), ("volunteer", "other"),
+        ]
+
+
+@pytest.mark.parametrize(("kind", "format_value"), [("program", "unknown"), ("volunteer", "keynote")])
+def test_invalid_classification_is_not_published(tmp_path, kind, format_value):
+    source, output = tmp_path / "source.sqlite", tmp_path / "event.sql"
+    with sqlite3.connect(source) as db:
+        create_current_schema(db)
+        db.execute("PRAGMA ignore_check_constraints=ON")
+        db.execute("INSERT INTO rooms(id,name,capacity) VALUES(1,'Test venue',10)")
+        db.execute(
+            "INSERT INTO sessions(title,speaker,room_id,start_time,end_time,kind,program_format) "
+            "VALUES('Example','',1,'2030-05-10T08:00','2030-05-10T09:00',?,?)",
+            (kind, format_value),
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        export(source, output)
+    assert not output.exists()
