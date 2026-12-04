@@ -20,6 +20,7 @@ test("empty daily replies and the hours submission are independent and survive a
     db.prepare(`INSERT INTO sessions(title,speaker,room_id,start_time,end_time) VALUES
         ('Morning','',1,'2026-12-06T16:00Z','2026-12-06T17:00Z'),
         ('Afternoon','',1,'2026-12-08T14:00','2026-12-08T15:00')`),
+    db.prepare("UPDATE sessions SET program_format='talk'"),
   ]);
   const cookie = await loginFixture(db, "staff@example.test");
   const endpoint = "/api/shift-preferences";
@@ -38,7 +39,7 @@ test("empty daily replies and the hours submission are independent and survive a
         version,
         complete,
         ...(complete === "availability"
-          ? { availabilities: [], englishLevel: "none" }
+          ? { availabilities: [] }
           : { preferences: [] }),
       },
       cookie,

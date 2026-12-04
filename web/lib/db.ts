@@ -1,3 +1,4 @@
+import { canRequestSession } from "./preference-days";
 import type {
   Assignment,
   Category,
@@ -118,7 +119,11 @@ export function eventTalkTimes(talk: Row): Row {
         : talk.end_time,
   };
 }
-export function view(rows: Rows, times: "event" | "stored" = "event") {
+export function view(
+  rows: Rows,
+  times: "event" | "stored" = "event",
+  options: { includeWithdrawnPreferences?: boolean } = {},
+) {
   // Snapshots and ZIP archives retain their existing timestamp representation.
   const sessionTime = (value: string) =>
     times === "event" ? eventDateTime(value) : value.replace(" ", "T");
@@ -177,13 +182,21 @@ export function view(rows: Rows, times: "event" | "stored" = "event") {
         role: String(r.role ?? "")
           .split(",")
           .filter(Boolean),
-        english_ok: !!r.english_ok,
+        ...(r.english_ok !== undefined && { english_ok: !!r.english_ok }),
         ...(r.english_level !== undefined && {
           english_level: r.english_level,
         }),
         skills: rows.staff_skills_v2.filter((v) => v.staff_id === r.id),
         preferred_sessions: rows.staff_preferred_sessions
-          .filter((v) => v.staff_id === r.id)
+          .filter((v) => {
+            const session = bySession.get(Number(v.session_id));
+            return (
+              v.staff_id === r.id &&
+              !!session &&
+              (options.includeWithdrawnPreferences ||
+                canRequestSession(session))
+            );
+          })
           .map((p) => {
             const s = bySession.get(Number(p.session_id));
             return {

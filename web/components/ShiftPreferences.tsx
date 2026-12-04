@@ -226,7 +226,7 @@ function ShiftPreferenceTasks({
           : "活動できる時間を入力"),
       done: saved.completion.availability,
     },
-    ...preferenceDays(sessions, saved.sessionIds).map((day) => {
+    ...preferenceDays(sessions).map((day) => {
       const done = saved.completion.sessionDays.includes(day);
       const [first, ...others] = ranked.filter(
         (session) => session.day === day,

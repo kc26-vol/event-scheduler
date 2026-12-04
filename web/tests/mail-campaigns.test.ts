@@ -40,6 +40,7 @@ async function setup(t: TestContext) {
       .prepare(`INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,required_staff) VALUES
       (21,'Open','','22','2026-12-06T09:00','2026-12-06T10:00',0),
       (22,'All','','22','2026-12-07T09:00','2026-12-07T10:00',-1)`),
+    env.DB.prepare("UPDATE sessions SET program_format='keynote' WHERE id=21"),
     env.DB.prepare(
       "INSERT INTO staff_availability_submissions(staff_id) VALUES(31),(32),(33)",
     ),
@@ -195,8 +196,8 @@ test("roster, manual and reminder previews deduplicate aliases and honor opt out
     reminder.recipients.find((r) => r.email === email + "@example.test")!;
   assert.equal(get("one").reason, "completed"); // No rankings, but day marked submitted.
   assert.equal(get("one-alias").reason, "opted_out");
-  assert.equal(get("two").eligible, true); // Previously selected all-staff activity on a second day.
-  assert.equal(get("three").eligible, true); // Recorded availability, English not yet answered.
+  assert.equal(get("two").reason, "completed"); // A past choice on a logistics-only day does not create a TODO.
+  assert.equal(get("three").reason, "completed"); // Staff may submit without any English level on file.
   assert.equal(get("blocked").reason, "admin_stopped");
   assert.equal(get("former").reason, "removed");
   assert.equal(get("inactive").reason, "inactive");
@@ -427,4 +428,26 @@ test("the admin receipt retains a failed attempt and the provider message ID aft
     recipient.events.map((e) => e.status),
     ["claimed", "failed", "queued", "claimed", "provider_accepted"],
   );
+});
+
+test("reminders use the same eligible dates and reopen an answered date with a withdrawn choice", async (t) => {
+  const { env, preview } = await setup(t);
+  const reason = async () =>
+    (await preview("reminder")).recipients.find(
+      (r) => r.email === "two@example.test",
+    )!.reason;
+  assert.equal(await reason(), "completed");
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,program_format) VALUES(24,'Panel','',22,'2026-12-07T12:00','2026-12-07T13:00','talk')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(32,'2026-12-07')",
+    ),
+  ]);
+  assert.equal(await reason(), null);
+  await env.DB.prepare(
+    "DELETE FROM staff_preferred_sessions WHERE staff_id=32 AND session_id=22",
+  ).run();
+  assert.equal(await reason(), "completed");
 });

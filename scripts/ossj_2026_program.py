@@ -1,16 +1,17 @@
-"""Build a scheduler restore ZIP from the official OSS Japan 2026 joint agenda."""
+"""Build a private restore ZIP from the official OSS Japan / ONE Summit Japan agendas."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from hashlib import sha256
 import json
+import os
 import re
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 from zoneinfo import ZoneInfo
@@ -18,7 +19,20 @@ from zoneinfo import ZoneInfo
 from PIL import Image, ImageOps
 
 SCHED_HOST = "ossjapan2026.sched.com"
-SCHED = "https://" + SCHED_HOST
+ONE_HOST = "onesummit2026.sched.com"
+EVENT_HOSTS = {"ossj": SCHED_HOST, "one": ONE_HOST}
+TALK_TRACKS = {
+    SCHED_HOST: {
+        "AUTOMOTIVE LINUX SUMMIT", "CLOUD + ORCHESTRATION", "EMBEDDED LINUX CONFERENCE",
+        "LINUX", "OPEN AI & DATA", "OSS ENABLING + MANAGEMENT", "PACKAGES + IMAGES + CONTAINERS",
+        "SAFETY-CRITICAL SOFTWARE", "ZEPHYR",
+    },
+    ONE_HOST: {
+        "AI IMPLICATIONS ON NETWORKS AND NETWORK IMPLICATIONS ON ENTERPRISE, GOVERNMENT & VERTICALS",
+        "EDGE AI & DATA AT THE EDGE", "NETWORK EVOLUTION: OPEN SOURCE AND THE PATH FORWARD",
+        "OPEN & AI NATIVE NETWORKING & EDGE",
+    },
+}
 SCHED_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 SCHED_PORTRAIT = re.compile(r"https://avatars\.sched\.co/[0-9a-f]/[0-9a-f]{2}/[0-9]{6,8}/avatar\.jpg\?[0-9a-f]{3}")
 JST = ZoneInfo("Asia/Tokyo")
@@ -27,8 +41,9 @@ JST = ZoneInfo("Asia/Tokyo")
 class Credits(HTMLParser):
     """Index the named people on Sched's expanded agenda by calendar event UID."""
 
-    def __init__(self):
+    def __init__(self, provider=SCHED_HOST):
         super().__init__()
+        self.origin = "https://" + provider + "/"
         self.events = {}
         self.shortcodes = {}
         self.current = None
@@ -59,7 +74,7 @@ class Credits(HTMLParser):
         elif self.person_card and tag == "a" and "sched-avatar" in classes:
             self.avatar_owner = href
         elif self.person_card and self.avatar_owner and tag == "img":
-            src = urljoin(SCHED, attrs.get("src", ""))
+            src = urljoin(self.origin, attrs.get("src", ""))
             if SCHED_PORTRAIT.fullmatch(src):
                 self.photo = src
         elif self.person_card and tag == "h2":
@@ -72,7 +87,7 @@ class Credits(HTMLParser):
             if self.photo and self.avatar_owner != href:
                 raise ValueError("Presenter name and portrait link to different profiles")
             self.current.append({
-                "name": name, "role": role, "profile_url": urljoin(SCHED, href), "photo_url": self.photo,
+                "name": name, "role": role, "profile_url": urljoin(self.origin, href), "photo_url": self.photo,
             })
             self.person_card = self.name_heading = False
 
@@ -96,7 +111,7 @@ def calendar_events(calendar):
             event = None
         elif event is not None:
             key, _, value = line.partition(":")
-            if key in ("UID", "SUMMARY", "DTSTART", "DTEND", "LOCATION", "CATEGORIES"):
+            if key in ("UID", "SUMMARY", "DESCRIPTION", "DTSTART", "DTEND", "LOCATION", "CATEGORIES", "URL"):
                 event[key] = re.sub(
                     r"\\([nN,;\\])",
                     lambda m: "\n" if m[1].lower() == "n" else m[1],
@@ -113,24 +128,66 @@ def local_time(value):
     return utc.astimezone(JST).replace(tzinfo=None).isoformat(timespec="seconds")
 
 
-def program(calendar, listing):
-    events = calendar_events(calendar)
-    credits = Credits()
-    credits.feed(listing)
-    credits.close()
-    if events.keys() != credits.events.keys():
-        raise ValueError("Calendar and speaker listing cover different events. Download them again.")
-    if not any(credits.events.values()):
-        raise ValueError("No speaker credits found. Check the format of the published agenda.")
+def track_label(value):
+    # The feed spells the same ONE track with and without a space after an escaped comma.
+    return re.sub(r"\s*,\s*", ", ", " ".join(value.split())).upper()
 
-    rooms, days, tracks, sessions = {}, set(), {}, []
-    chronological = sorted(events.items(), key=lambda pair: (pair[1]["DTSTART"], pair[0]))
-    for uid, event in chronological:
+
+def program_format(provider, track, title):
+    category = track_label(track)
+    if category != "KEYNOTE SESSIONS" and category not in TALK_TRACKS[provider]:
+        return "other"
+    # Sched appends speaker credits after a spaced dash. Look only at the item name:
+    # for example, "Closing the gap" and a closing panel are normal presentations.
+    name = re.split(r"\s[-–—]\s", title, maxsplit=1)[0].strip().casefold()
+    name = re.sub(r"^keynote\s*:\s*", "", name).strip(" .!:")
+    if (re.fullmatch(r"welcome(?: back)?(?:\s*(?:&|and)\s*opening remarks)?", name)
+            or re.match(r"^(?:opening|closing) (?:remarks|ceremony)\b", name)
+            or re.search(r"\b(?:group|community|conference|attendee) (?:photo(?:graph)?|picture)\b", name)
+            or re.search(r"\bclosing game\b", name)
+            or re.search(r"^(?:bof|birds of a feather|workshop)\b|\b(?:bof|birds of a feather|workshop)$", name)):
+        return "other"
+    return "keynote" if category == "KEYNOTE SESSIONS" else "talk"
+
+
+def program(calendar, listing, provider=SCHED_HOST):
+    return joint_program({provider: (calendar, listing)})
+
+
+def joint_program(sources):
+    """Merge complete calendar/listing pairs, namespacing Sched IDs by their event host."""
+    if not sources or not sources.keys() <= TALK_TRACKS.keys():
+        raise ValueError("Choose an official OSSJ or ONE Summit Japan source")
+    items, all_codes = [], {}
+    for provider, (calendar, listing) in sources.items():
+        events = calendar_events(calendar)
+        credits = Credits(provider)
+        credits.feed(listing)
+        credits.close()
+        if events.keys() != credits.events.keys():
+            raise ValueError("Calendar and speaker listing cover different events. Download them again.")
+        if not any(credits.events.values()):
+            raise ValueError("No speaker credits found. Check the format of the published agenda.")
+        for uid, event in events.items():
+            if "URL" in event and urlsplit(event["URL"]).hostname != provider:
+                raise ValueError("Calendar event belongs to a different Sched host")
+            items.append((event["DTSTART"], provider, uid, event, credits.events[uid]))
+        for code, uid in credits.shortcodes.items():
+            if code != uid:
+                if code in events:
+                    raise ValueError("Public code collides with another event UID")
+                all_codes[provider, uid] = code
+
+    rooms, days, tracks, sessions, external_ids, aliases = {}, set(), {}, [], [], []
+    for _, provider, uid, event, people in sorted(items, key=lambda item: item[:3]):
         start, end = local_time(event["DTSTART"]), local_time(event["DTEND"])
         if end <= start:
             raise ValueError(f"Invalid time range for event {uid}")
         day = start[:10]
         room = event["LOCATION"].removesuffix(", Tokyo, Japan").strip()
+        if provider == ONE_HOST and room in ("Hall B1", "Hall B2", "Hall B3"):
+            # ONE uses short names for these same fourth-floor rooms in the OSSJ agenda.
+            room += " (4F)"
         if not room or not event["SUMMARY"].strip():
             raise ValueError(f"Missing venue or title for event {uid}")
         if room not in rooms:
@@ -142,7 +199,7 @@ def program(calendar, listing):
                 "floor": int(floor[1]) if floor else 0,
             }
         days.add(day)
-        track = event["CATEGORIES"]
+        track = track_label(event.get("CATEGORIES", "")) or "未分類"
         if track not in tracks:
             track_id = len(tracks) + 1
             tracks[track] = {"id": track_id, "key": f"track-{track_id}", "label": track, "order": track_id}
@@ -150,35 +207,30 @@ def program(calendar, listing):
             {
                 "id": len(sessions) + 1,
                 "title": event["SUMMARY"],
+                "description": event.get("DESCRIPTION", "").strip(),
                 "start_time": start,
                 "end_time": end,
                 "group_id": None,
                 "kind": "program",
+                "program_format": program_format(provider, track, event["SUMMARY"]),
                 "room_id": rooms[room]["id"],
                 "category": tracks[track]["key"],
                 "speaker": ", ".join(
                     p["name"] + (" (moderator)" if p["role"] == "moderator" else "")
-                    for p in credits.events[uid]
+                    for p in people
                 ),
-                "speakers": credits.events[uid],
+                "speakers": people,
                 "required_staff": 0,
             }
         )
-    session_ids = {uid: index for index, (uid, _) in enumerate(chronological, 1)}
-    external_ids = [
-        {"session_id": session_id, "provider": SCHED_HOST, "external_id": uid, "is_canonical": 1}
-        for uid, session_id in session_ids.items()
-    ]
-    for code, uid in credits.shortcodes.items():
-        if code != uid:
-            if code in session_ids:
-                raise ValueError("Public code collides with another event UID")
-            external_ids.append({
-                "session_id": session_ids[uid], "provider": SCHED_HOST, "external_id": code, "is_canonical": 0,
-            })
+        session_id = sessions[-1]["id"]
+        external_ids.append({"session_id": session_id, "provider": provider, "external_id": uid, "is_canonical": 1})
+        code = all_codes.get((provider, uid))
+        if code:
+            aliases.append({"session_id": session_id, "provider": provider, "external_id": code, "is_canonical": 0})
     return {
         "version": 6,
-        "session_external_ids": external_ids,
+        "session_external_ids": external_ids + aliases,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "rooms": list(rooms.values()),
         "session_groups": [],
@@ -207,7 +259,7 @@ class DirectPortrait(HTTPRedirectHandler):
 
 def open_official(url, accept, opener=urlopen):
     return opener(Request(url, headers={
-        "User-Agent": "Event-Scheduler/1.0 (OSS Japan program importer)",
+        "User-Agent": "Event-Scheduler/1.0 (Japan program importer)",
         "Accept": accept,
     }), timeout=30)
 
@@ -260,19 +312,35 @@ def write_archive(destination, data, read_photo=download_photo):
     if sum(map(len, files.values())) > 32 * 1024 * 1024:
         raise ValueError("Program exceeds the scheduler's 32 MiB ZIP restore limit")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(destination, "x", compression=ZIP_DEFLATED) as archive:
-        for name, content in files.items():
-            archive.writestr(name, content)
+    with open(destination, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
+        with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+
+
+def load_source(provider, source_dir):
+    if source_dir is not None:
+        directory = source_dir / provider
+        return ((directory / "all.ics").read_text(encoding="utf-8-sig"),
+                (directory / "agenda.html").read_text(encoding="utf-8"))
+    with open_official("https://" + provider + "/all.ics", "text/calendar") as feed:
+        calendar = feed.read().decode("utf-8-sig")
+    with open_official("https://" + provider + "/list/descriptions", "text/html") as page:
+        listing = page.read().decode("utf-8")
+    return calendar, listing
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output_zip", type=Path, help="New ZIP file to create")
+    parser.add_argument("--event", choices=["ossj", "one", "both"], default="ossj",
+                        help="Select the official source(s); defaults to OSS Japan")
+    parser.add_argument("--source-dir", type=Path,
+                        help="Read reviewed all.ics and agenda.html from a subdirectory named for "
+                             "each selected Sched host (portraits are fetched from Sched)")
     args = parser.parse_args()
-    with open_official(SCHED + "/all.ics", "text/calendar") as feed:
-        calendar = feed.read().decode("utf-8-sig")
-    with open_official(SCHED + "/list/descriptions", "text/html") as page:
-        listing = page.read().decode("utf-8")
-    data = program(calendar, listing)
+    selected = EVENT_HOSTS.values() if args.event == "both" else [EVENT_HOSTS[args.event]]
+    sources = {provider: load_source(provider, args.source_dir) for provider in selected}
+    data = joint_program(sources)
     write_archive(args.output_zip, data)
     print(f"{args.output_zip}: {len(data['sessions'])} sessions, {len(data['rooms'])} venues")

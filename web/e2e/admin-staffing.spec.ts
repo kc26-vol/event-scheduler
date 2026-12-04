@@ -329,7 +329,7 @@ test(
 );
 
 test(
-  "an administrator creates and edits a volunteer shift on iPhone and staff can request it",
+  "an administrator manages an independent shift on iPhone and staff only request program talks",
   { tag: "@webkit" },
   async ({ page, request }) => {
     const title = "午後の会場案内";
@@ -428,15 +428,20 @@ test(
       ).toHaveCount(0);
 
       await page.context().setStorageState(".e2e/staff.json");
-      await page.goto("/shift-preferences?day=2026-12-08");
-      const option = page
-        .getByRole("list", { name: "希望できるシフト" })
-        .getByRole("checkbox", { name: new RegExp(title) });
-      await expect(option).toBeEnabled();
-      await option.check();
+      await page.goto("/shift-preferences?day=2026-12-07");
+      const options = page.getByRole("list", { name: "希望できるシフト" });
       await expect(
-        page.getByRole("combobox", { name: title + "の優先順位" }),
-      ).toHaveValue("1");
+        options.getByRole("checkbox", { name: /コミュニティ活動の始め方/ }),
+      ).toBeVisible();
+      await expect(
+        options.getByRole("checkbox", { name: /チームで進める開発/ }),
+      ).toBeVisible();
+      await expect(
+        options.getByRole("checkbox", { name: reception }),
+      ).toHaveCount(0);
+      // December 8 contains only a community gathering and an independent duty.
+      const days = page.getByRole("navigation", { name: "シフト希望の日程" });
+      await expect(days.getByRole("link", { name: /12月8日/ })).toHaveCount(0);
       const denied = await page.request.patch("/api/sessions/required-staff", {
         data: {
           changes: [

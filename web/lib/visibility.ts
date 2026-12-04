@@ -42,7 +42,7 @@ export function participantRows(
       (window) => dayIds.has(window.day_id),
     ),
     sessions: rows.sessions.map(({ notes, ...session }) => session),
-    staffs: rows.staffs.map((staff) =>
+    staffs: rows.staffs.map(({ english_ok, english_level, ...staff }) =>
       staff.id === staffId
         ? staff
         : {

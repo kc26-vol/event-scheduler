@@ -23,6 +23,7 @@ async function setup(t: TestContext) {
         "(3,'Briefing','','2026-08-01T09:00','2026-08-01T09:30',1,-1)," +
         "(4,'Break','','2026-08-01T12:00','2026-08-01T12:15',1,0)",
     ),
+    db.prepare("UPDATE sessions SET program_format='talk' WHERE id IN (1,2)"),
     db.prepare(
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,1)",
     ),

@@ -90,6 +90,7 @@ test("a canonical ZIP, the private workspace, manual assignments and both prefer
     room_id: 1,
     category: "overall",
     kind: "program",
+    program_format: "talk",
     required_staff: 1,
   }));
   const archive = zipSync({
@@ -138,7 +139,7 @@ test("a canonical ZIP, the private workspace, manual assignments and both prefer
     workspace.sessions[2].start_time,
     workspace.sessions[3].start_time,
   );
-  assert.deepEqual(preferenceDays([shifted], []), ["2026-12-07"]);
+  assert.deepEqual(preferenceDays([shifted]), ["2026-12-07"]);
   const assign = (day: string) =>
     request(
       env,

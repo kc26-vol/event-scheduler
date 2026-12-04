@@ -163,9 +163,6 @@ test("send rechecks consent, live owner, member link and incomplete reminder inc
     recipient(db, "r", "guest@example.test"),
     recipient(db, "r", "operator@example.test", 1),
     db.prepare(
-      "UPDATE staffs SET english_level='none',english_ok=0 WHERE id=1",
-    ),
-    db.prepare(
       "INSERT INTO staff_availability_submissions(staff_id) VALUES(1)",
     ),
     db.prepare(

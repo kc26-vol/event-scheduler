@@ -17,7 +17,8 @@ export function sessionSpeakers(
         name.trim() &&
         (role === "speaker" || role === "moderator") &&
         typeof profile_url === "string" &&
-        /^https:\/\/ossjapan2026\.sched\.com\/(?:speaker|moderator)\/[^/?#\s]+$/.test(
+        profile_url === profile_url.trim() &&
+        /^https:\/\/(?:ossjapan2026|onesummit2026)\.sched\.com\/(?:speaker|moderator)\/[^\\/?#\s]+$/.test(
           profile_url,
         ) &&
         !profiles.has(profile_url) &&

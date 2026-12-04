@@ -4,6 +4,7 @@ import { VenueLabel } from "./VenueLabel";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivityDay } from "@/lib/activity-days";
+import { dayAnswer, rangesOnDay } from "@/lib/activity-timeline";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   canRequestSession,
@@ -14,9 +15,7 @@ import type {
   SessionPreference,
   ShiftPreferences,
 } from "@/lib/shift-preferences";
-import { isEnglishLevel } from "@/lib/english-level";
-import { EnglishSupportFields } from "./EnglishSupportFields";
-import type { EnglishAnswer, AvailabilityRange, Session } from "@/lib/types";
+import type { AvailabilityRange, Session } from "@/lib/types";
 import {
   AvailabilityInput,
   availabilityKey,
@@ -193,7 +192,6 @@ function DailyChoices({
 
 type Draft = {
   version: string;
-  englishLevel: EnglishAnswer;
   choices: SessionPreference[];
   ranges: AvailabilityRange[];
 };
@@ -229,7 +227,6 @@ function EntryForm({
   const dayIds = new Set(sessions.map((s) => s.id));
   const baseline = {
     version: saved.version,
-    englishLevel: saved.englishLevel,
     choices: saved.preferences.filter((p) => dayIds.has(p.session_id)),
     ranges: saved.availabilities,
   };
@@ -249,16 +246,25 @@ function EntryForm({
           days,
           base: previous?.base ?? {
             version: saved.version,
-            englishLevel: saved.englishLevel,
             ranges: saved.availabilities,
             choices: [],
           },
         };
       });
     },
-    [saved.version, saved.englishLevel, saved.availabilities],
+    [saved.version, saved.availabilities],
   );
   const [timeEditorKey, setTimeEditorKey] = useState(0);
+  const saveAttempt = useRef(0);
+  const [missingDayWarning, setMissingDayWarning] = useState<{
+    dates: string[];
+    attempt: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!missingDayWarning) return;
+    const timer = window.setTimeout(() => setMissingDayWarning(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [missingDayWarning]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -267,8 +273,7 @@ function EntryForm({
     (!!editing && editing.version !== saved.version) ||
     !!pendingDays?.some((date) => !eventDates.some((day) => day.date === date));
   const current = editing ?? baseline;
-  const { ranges, englishLevel } = current;
-  const needsEnglish = availability && !isEnglishLevel(englishLevel);
+  const { ranges } = current;
   const choices = saved.accepting ? current.choices : baseline.choices;
   const disabled = !online || busy || stale;
   const nextHref = next ? preferenceHref(next) : "/";
@@ -296,14 +301,13 @@ function EntryForm({
     return () => window.removeEventListener("beforeunload", warn);
   }, [draft, pendingDays]);
 
-  function update(fields: Partial<Pick<Draft, "ranges" | "choices" | "englishLevel">>) {
+  function update(fields: Partial<Pick<Draft, "ranges" | "choices">>) {
     const updated = { ...current, ...fields };
     const originalRanks = new Map(
       baseline.choices.map((p) => [p.session_id, p.priority]),
     );
     const originalRanges = new Set(baseline.ranges.map(availabilityKey));
     const changed =
-      updated.englishLevel !== baseline.englishLevel ||
       updated.choices.length !== baseline.choices.length ||
       updated.choices.some(
         (p) => originalRanks.get(p.session_id) !== p.priority,
@@ -320,11 +324,11 @@ function EntryForm({
       !saved.accepting ||
       disabled ||
       pendingDays ||
-      needsEnglish ||
       (done && !draft)
     )
       return;
     setBusy(true);
+    setMissingDayWarning(null);
     setError("");
     setMessage("");
     try {
@@ -332,13 +336,27 @@ function EntryForm({
         version: current.version,
         complete: step,
         ...(availability
-          ? { availabilities: ranges, englishLevel }
+          ? { availabilities: ranges }
           : { preferences: choices }),
       });
       setDraft(null);
       setTimeEdit(null);
       setTimeEditorKey((key) => key + 1);
       const refreshed = await reload();
+      if (availability) {
+        const missing = eventDates
+          .filter((day) => !dayAnswer(day, rangesOnDay(day.date, ranges)))
+          .map((day) => day.date);
+        if (missing.length) {
+          setMissingDayWarning({ dates: missing, attempt: ++saveAttempt.current });
+          setMessage(
+            refreshed
+              ? `希望時間帯を保存しました。未入力の日が${missing.length}日あります。`
+              : "希望時間帯を保存しました。最新の表示を取得するには再読み込みしてください。",
+          );
+          return;
+        }
+      }
       if (next && refreshed) {
         router.push(nextHref);
         return;
@@ -393,23 +411,16 @@ function EntryForm({
       )}
       {availability ? (
         <>
-          <EnglishSupportFields
-            compact
-            readOnly={!saved.accepting}
-            disabled={disabled}
-            saved={baseline.englishLevel}
-            value={englishLevel}
-            onChange={(value) => update({ englishLevel: value })}
-          />
           {(saved.accepting || editing) && (
             <div hidden={!saved.accepting}>
               <p className={styles.hint}>
-                日付を選び、その日の回答を適用してください。最後に「希望時間帯を{action}」で全日程をまとめて{action}します。空欄の日は「指定なし」になります（日本時間）。
+                日付ごとに活動希望を選び、最後に「希望時間帯を{action}」を押してください。未入力の日があっても保存できます（日本時間）。
               </p>
               <AvailabilityInput
                 key={timeEditorKey}
                 days={eventDates}
                 registered={done}
+                missingDayWarning={missingDayWarning}
                 showRangeDetails
                 ranges={ranges}
                 disabled={disabled || !saved.accepting}
@@ -481,11 +492,8 @@ function EntryForm({
               {draft && "（未保存）"}
             </span>
           )}
-          {needsEnglish && (
-            <span>{englishLevel === "ungraded" ? "英語のレベルを選択してください" : "英語対応の可否を選択してください"}</span>
-          )}
           <div className={styles.actions}>
-            {done && !draft && !pendingDays && !needsEnglish ? (
+            {done && !draft && !pendingDays ? (
               <a className={styles.primary} href={nextHref}>
                 {nextLabel}
                 <span aria-hidden="true"> →</span>
@@ -495,7 +503,7 @@ function EntryForm({
                 type="button"
                 className={styles.primary}
                 onClick={submit}
-                disabled={disabled || !!pendingDays || needsEnglish}
+                disabled={disabled || !!pendingDays}
               >
                 {busy ? "保存中…" : subject + action}
               </button>
@@ -567,7 +575,7 @@ export function PreferenceEntry({
       stepper.current?.focus();
     }
   }, [step]);
-  const days = preferenceDays(sessions, saved.sessionIds);
+  const days = preferenceDays(sessions);
   const steps = ["availability", ...days];
   const isDone = (item: string) =>
     item === "availability"
@@ -580,7 +588,7 @@ export function PreferenceEntry({
   const eligible = sessions.filter(
     (s) =>
       s.start_time.startsWith(step) &&
-      canRequestSession(s, saved.sessionIds.includes(s.id)),
+      canRequestSession(s),
   );
   return (
     <>

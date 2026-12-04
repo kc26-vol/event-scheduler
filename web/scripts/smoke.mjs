@@ -223,7 +223,8 @@ async function verifyPreferenceDrafts(page, date) {
     await start.waitFor();
     assert.equal(await start.inputValue(), "09");
     await page.getByRole("radio", { name: "この日は参加しない" }).check();
-    assert.ok(await save.isDisabled());
+    assert.match(await day.getAttribute("aria-label"), /参加なし/);
+    assert.ok(await save.isEnabled());
 
     snapshot = {
       ...original,
@@ -537,10 +538,10 @@ async function verifyExpiredEdit(page, baseline) {
   await taskLink(page, firstDayPath).getByText("登録済み").waitFor();
   await taskLink(page, firstDayPath).click();
   await page
-    .getByRole("checkbox", { name: /Workshop/, checked: true })
+    .getByRole("checkbox", { name: /Technical Talk/, checked: true })
     .waitFor();
   assert.equal(await opening.isChecked(), false);
-  assert.equal(await page.getByLabel("Workshopの優先順位").inputValue(), "1");
+  assert.equal(await page.getByLabel("Technical Talkの優先順位").inputValue(), "1");
 
   // A history-cache restore revalidates the session with a full page load.
   // Test that path only after the answer has been saved.
@@ -551,10 +552,10 @@ async function verifyExpiredEdit(page, baseline) {
     ),
   ]);
   await page
-    .getByRole("checkbox", { name: /Workshop/, checked: true })
+    .getByRole("checkbox", { name: /Technical Talk/, checked: true })
     .waitFor();
   assert.equal(await opening.isChecked(), false);
-  assert.equal(await page.getByLabel("Workshopの優先順位").inputValue(), "1");
+  assert.equal(await page.getByLabel("Technical Talkの優先順位").inputValue(), "1");
   assert.deepEqual(await savedAnswers(page), baseline);
 }
 
@@ -834,7 +835,6 @@ async function verifyShiftPreferences(
   }
   await dayRow(firstEventDay).waitFor();
   await verifyPreferenceDrafts(staffPage, firstEventDay);
-  await staffPage.getByRole("radio", { name: "対応不可", exact: true }).check();
   await assertSimpleEntry(staffPage);
   assert.equal(await detailBar.count(), 0);
   assert.equal(
@@ -848,22 +848,8 @@ async function verifyShiftPreferences(
     await staffPage.getByRole("checkbox", { name: "日付をまたぐ" }).count(),
     0,
   );
-  const addTime = staffPage.getByRole("button", {
-    name: "この時間帯を追加",
-    exact: true,
-  });
-  const applyDay = staffPage.getByRole("button", {
-    name: "この日の回答を適用",
-    exact: true,
-  });
-  const applyExclusion = staffPage.getByRole("button", {
-    name: "この時間帯を除く",
-    exact: true,
-  });
-  const discardTime = staffPage.getByRole("button", {
-    name: "この日の入力を取り消す",
-    exact: true,
-  });
+  const applyTime = staffPage.getByRole("button", { name: "適用", exact: true });
+  const discardTime = staffPage.getByRole("button", { name: "取り消す", exact: true });
   const submitTimes = "希望時間帯を登録";
   const submitHours = staffPage.getByRole("button", { name: submitTimes, exact: true });
   function clockControls(label) {
@@ -930,7 +916,7 @@ async function verifyShiftPreferences(
   const midnightDetails = staffPage.getByText("時間帯の明細（1件）", { exact: true });
   assert.equal(await midnightDetails.count(), 0);
   assert.ok(await submitHours.isDisabled());
-  await addTime.click();
+  await applyTime.click();
   await midnightDetails.click();
   await staffPage
     .locator(".availability-list")
@@ -948,25 +934,25 @@ async function verifyShiftPreferences(
   assert.equal(await endTime.minute.locator('option[value="00"]').count(), 0);
   assert.equal(await endTime.minute.locator('option[value="10"]').count(), 1);
   assert.equal(await endTime.minute.inputValue(), "");
-  assert.ok(await addTime.isDisabled());
+  assert.ok(await applyTime.isDisabled());
   assert.ok(await submitHours.isDisabled());
   assert.match(
     await dayRow(secondEventDay).getAttribute("aria-label"),
     /未入力/,
   );
   await endTime.select("14:00");
-  assert.ok(await addTime.isEnabled());
+  assert.ok(await applyTime.isEnabled());
   assert.ok(await submitHours.isDisabled());
   await startTime.select("09:00");
   await endTime.select("10:40");
-  await addTime.click();
+  await applyTime.click();
   await startTime.select("10:30");
   await endTime.select("11:20");
   await detailBar.getByText("09:00–10:40", { exact: true }).waitFor();
   await discardTime.click();
   await startTime.select("10:30");
   await endTime.select("11:00");
-  await addTime.click();
+  await applyTime.click();
   await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
   assert.match(
     await dayRow(firstEventDay).getAttribute("aria-label"),
@@ -1011,8 +997,7 @@ async function verifyShiftPreferences(
   await allDay.check();
   assert.equal(await startTime.hour.count(), 0);
   assert.equal(await endTime.hour.count(), 0);
-  assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /未入力/);
-  await applyDay.click();
+  assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /参加なし/);
   await detailBar.getByText("参加なし", { exact: true }).waitFor();
   assert.ok(
     await staffPage.getByRole("button", { name: submitTimes }).isDisabled(),
@@ -1023,7 +1008,7 @@ async function verifyShiftPreferences(
   await endTime.select("10:30");
   await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
   assert.ok(await submitHours.isDisabled());
-  await applyExclusion.click();
+  await applyTime.click();
   await detailBar
     .getByText("09:00–10:00、10:30–11:00", { exact: true })
     .waitFor();
@@ -1082,8 +1067,6 @@ async function verifyShiftPreferences(
   await fullDay.check();
   assert.equal(await startTime.value(), "07:15");
   assert.equal(await endTime.value(), "19:15");
-  await detailBar.getByText("参加なし", { exact: true }).waitFor();
-  await applyDay.click();
   await detailBar.getByText("07:15–19:15", { exact: true }).waitFor();
   await submitPreferenceTask(staffPage, "希望時間帯を更新", firstDayPath);
   await staffPage.goto(url + availabilityPath);
@@ -1112,10 +1095,10 @@ async function verifyShiftPreferences(
   await resume.click();
   await staffPage.waitForURL(url + firstDayPath);
   const opening = staffPage.getByRole("checkbox", { name: /Opening/ });
-  const workshop = staffPage.getByRole("checkbox", { name: /Workshop/ });
+  const workshop = staffPage.getByRole("checkbox", { name: /Technical Talk/ });
   await opening.check();
   await workshop.check();
-  await staffPage.getByLabel("Workshopの優先順位").selectOption("1");
+  await staffPage.getByLabel("Technical Talkの優先順位").selectOption("1");
   const openingDetails = staffPage.getByRole("button", { name: "Openingの詳細" });
   await openingDetails.click();
   const sessionDetails = staffPage.getByRole("dialog", { name: "Opening" });
@@ -1135,12 +1118,12 @@ async function verifyShiftPreferences(
   assert.ok(await staffPage.getByRole("button", { name: /希望を登録/ }).isDisabled());
   await staffPage.context().setOffline(false);
   await offlineDraft.waitFor({ state: "hidden" });
-  assert.equal(await staffPage.getByLabel("Workshopの優先順位").inputValue(), "1");
+  assert.equal(await staffPage.getByLabel("Technical Talkの優先順位").inputValue(), "1");
   await submitPreferenceTask(staffPage, /希望を登録/, secondDayPath);
   assert.equal(await currentSessionDay.getAttribute("href"), secondDayPath);
   await staffPage.goto(url + "/");
   await firstDayTask.getByText("登録済み").waitFor();
-  await firstDayTask.getByText("第1希望 Workshop（ほか1件）").waitFor();
+  await firstDayTask.getByText("第1希望 Technical Talk（ほか1件）").waitFor();
   await secondDayTask.getByText("未登録").waitFor();
 
   assert.equal(await resume.getAttribute("href"), secondDayPath);
@@ -1160,7 +1143,7 @@ async function verifyShiftPreferences(
   await chooseActivityDay(secondEventDay);
   assert.ok(await fullDay.isChecked());
   await allDay.check();
-  await applyDay.click();
+  await detailBar.getByText("参加なし", { exact: true }).waitFor();
   await submitPreferenceTask(staffPage, "希望時間帯を更新", firstDayPath);
   await staffPage.goto(url + "/");
 
@@ -1180,7 +1163,7 @@ async function verifyShiftPreferences(
     "2",
   );
   assert.equal(
-    await staffPage.getByLabel("Workshopの優先順位").inputValue(),
+    await staffPage.getByLabel("Technical Talkの優先順位").inputValue(),
     "1",
   );
   assert.ok(
@@ -1426,6 +1409,7 @@ try {
   assert.equal(volunteerDay.status, 201);
   const entry = await call("/api/sessions", "POST", {
     title: "Opening",
+    program_format: "keynote",
     speaker: "Speaker",
     start_time: `${firstEventDay}T10:00`,
     end_time: `${firstEventDay}T11:00`,
@@ -1434,11 +1418,12 @@ try {
   assert.equal(entry.status, 201);
   const session = await entry.json();
   for (const [title, day, hour] of [
-    ["Workshop", firstEventDay, "13"],
+    ["Technical Talk", firstEventDay, "13"],
     ["Closing", secondEventDay, "16"],
   ]) {
     const response = await call("/api/sessions", "POST", {
       title,
+      program_format: "talk",
       speaker: "Speaker",
       start_time: `${day}T${hour}:00`,
       end_time: `${day}T${hour}:45`,

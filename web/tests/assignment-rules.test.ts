@@ -10,6 +10,8 @@ function session(id: number, start: string, end: string, changes: Row = {}) {
   return {
     id,
     title: "Session " + id,
+    kind: "program",
+    program_format: "talk",
     start_time: at(start),
     end_time: at(end),
     required_staff: 1,
@@ -105,8 +107,16 @@ test("planning consecutive days keeps the previous day's shifts and resets daily
     ];
     // Both shifts last one hour. The same volunteer may reach the cap on each day.
     assert.deepEqual(
-      data.assignments.map(({ session_id, staff_id }) => [session_id, staff_id]),
-      index === 0 ? [[1, 1]] : [[1, 1], [2, 1]],
+      data.assignments.map(({ session_id, staff_id }) => [
+        session_id,
+        staff_id,
+      ]),
+      index === 0
+        ? [[1, 1]]
+        : [
+            [1, 1],
+            [2, 1],
+          ],
     );
     const refill = plan(data, {}, { target_date, fill_only: true });
     assert.deepEqual(refill.remove, []);

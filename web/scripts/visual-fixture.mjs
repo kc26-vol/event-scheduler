@@ -71,6 +71,7 @@ const identities = [
   { file: "staff", account: 1 },
   { file: "admin", account: 2 },
   { file: "member-editor", account: 5 },
+  { file: "rated-editor", account: 6 },
 ];
 const digest = (s) => createHash("sha256").update(s).digest("hex");
 
