@@ -3,6 +3,10 @@
 import { VenueLabel } from "./VenueLabel";
 
 import { useState } from "react";
+import {
+  localSpeakerPortrait,
+  officialSpeakerPortrait,
+} from "@/lib/speaker-portrait-source";
 import { sessionSourceUrl } from "@/lib/session-source";
 import { activityTimestamp } from "@/lib/activity-timeline";
 import type { Schedule } from "@/lib/db";
@@ -73,23 +77,28 @@ function SpeakerCredit({
   name,
   details,
   portrait,
+  thumbnail,
   profileUrl,
   moderator = false,
 }: {
   name: string;
   details?: Speaker;
   portrait?: string;
+  thumbnail?: string;
   profileUrl?: string;
   moderator?: boolean;
 }) {
-  const [failedPhoto, setFailedPhoto] = useState("");
+  const [failedPhotos, setFailedPhotos] = useState<string[]>([]);
   const affiliation = [details?.speaker_org, details?.speaker_title]
     .filter(Boolean)
     .join(" ／ ");
-  const photo = portrait?.trim() || details?.speaker_photo?.trim() || "";
-  const showPhoto =
-    photo !== failedPhoto &&
-    (/^\/uploads\/[\w.-]+$/.test(photo) || !!webLink(photo));
+  const local =
+    localSpeakerPortrait(portrait) ||
+    localSpeakerPortrait(details?.speaker_photo);
+  const small = thumbnail && thumbnail + "64.webp";
+  const optimized = small && !failedPhotos.includes(small);
+  const photo = optimized ? small : local;
+  const showPhoto = photo && !failedPhotos.includes(photo);
   const profile = profileUrl && webLink(profileUrl);
   return (
     <div className={styles.speaker}>
@@ -97,12 +106,20 @@ function SpeakerCredit({
         <span className={styles.portrait} aria-hidden="true">
           {showPhoto ? (
             <img
+              key={photo}
               src={photo}
+              srcSet={
+                optimized
+                  ? small + " 1x, " + thumbnail + "128.webp 2x"
+                  : undefined
+              }
               alt=""
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
-              onError={() => setFailedPhoto(photo)}
+              onError={() =>
+                setFailedPhotos((previous) => [...previous, photo])
+              }
             />
           ) : (
             Array.from(name)[0]
@@ -224,7 +241,7 @@ export function SessionDetail({
           <h3>登壇者</h3>
           {speakers.length > 0 ? (
             <ul className={styles.speakers}>
-              {speakers.map((credit) => (
+              {speakers.map((credit, index) => (
                 <li
                   key={credit.role + ":" + (credit.profile_url || credit.name)}
                 >
@@ -232,6 +249,12 @@ export function SessionDetail({
                     name={credit.name}
                     details={matchesLegacySpeaker ? session : undefined}
                     portrait={credit.photo_url}
+                    thumbnail={
+                      localSpeakerPortrait(credit.photo_url) ||
+                      officialSpeakerPortrait(credit.source_photo_url)
+                        ? `/api/speaker-portrait/${session.id}/${index}/`
+                        : undefined
+                    }
                     profileUrl={credit.profile_url}
                     moderator={credit.role === "moderator"}
                   />

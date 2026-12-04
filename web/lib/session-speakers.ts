@@ -1,4 +1,5 @@
 import { check } from "./db";
+import { officialSpeakerPortrait } from "./speaker-portrait-source";
 import type { SessionSpeaker } from "./types";
 
 /** Validate imported credits and remap their photo paths into the target bucket. */
@@ -26,6 +27,19 @@ export function sessionSpeakers(
     profiles.add(profile_url);
     const photo = photo_url && resolvePhoto(photo_url);
     check(photo !== undefined, "登壇者の画像が ZIP に含まれていません");
-    return { name, role, profile_url, photo_url: photo };
+    const source = officialSpeakerPortrait(speaker.source_photo_url);
+    check(
+      !Object.hasOwn(speaker, "source_photo_url") ||
+        speaker.source_photo_url === "" ||
+        source,
+      "登壇者の公式画像 URL を確認してください",
+    );
+    return {
+      name,
+      role,
+      profile_url,
+      photo_url: photo,
+      ...(source && { source_photo_url: source }),
+    };
   });
 }

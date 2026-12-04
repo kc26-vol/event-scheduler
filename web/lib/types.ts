@@ -59,6 +59,7 @@ export interface SessionSpeaker {
   role: "speaker" | "moderator";
   profile_url: string;
   photo_url: string;
+  source_photo_url?: string;
 }
 
 export type SessionKind = "program" | "volunteer";

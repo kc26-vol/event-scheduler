@@ -1,12 +1,18 @@
+from PIL import Image
+from io import BytesIO
 from copy import deepcopy
 import json
 from pathlib import Path
+from email.message import Message
+from urllib.error import HTTPError
+from urllib.request import HTTPSHandler
+from urllib.response import addinfourl
 import sqlite3
 from zipfile import ZipFile
 
 import pytest
 
-from scripts.ossj_2026_program import program, write_archive
+from scripts.ossj_2026_program import download_photo, program, write_archive
 
 
 CALENDAR = r"""BEGIN:VCALENDAR
@@ -67,19 +73,21 @@ def test_agenda_refuses_different_events_claiming_the_same_public_code():
 
 
 def test_portraits_belong_to_the_named_profile_and_are_embedded_once(tmp_path):
-    anchor = '<a class="sched-avatar" href="moderator/first"><img src="//avatars.sched.co/a/b/1/avatar.jpg?9"></a>'
+    anchor = '<a class="sched-avatar" href="moderator/first"><img src="//avatars.sched.co/a/bc/123456/avatar.jpg?abc"></a>'
     listing = LISTING.replace('<h2>', anchor + '<h2>', 1)
     data = program(CALENDAR, listing)
     speakers = data["sessions"][0]["speakers"]
     assert speakers[0]["role"] == "moderator"
     assert speakers[0]["profile_url"].endswith("/moderator/first")
-    assert speakers[0]["photo_url"] == "https://avatars.sched.co/a/b/1/avatar.jpg?9"
+    assert speakers[0]["photo_url"] == "https://avatars.sched.co/a/bc/123456/avatar.jpg?abc"
     assert speakers[1]["photo_url"] == ""
     data["sessions"].append({**deepcopy(data["sessions"][0]), "id": 2})
     reads = []
     def photo(url):
         reads.append(url)
-        return bytes.fromhex("ffd8ffffd9")
+        out = BytesIO()
+        Image.new("RGB", (400, 200), "blue").save(out, "JPEG")
+        return out.getvalue()
     path = tmp_path / "program.zip"
     write_archive(path, data, photo)
     with ZipFile(path) as archive:
@@ -87,7 +95,10 @@ def test_portraits_belong_to_the_named_profile_and_are_embedded_once(tmp_path):
         key = sessions[0]["speakers"][0]["photo_url"]
         assert sessions[1]["speakers"][0]["photo_url"] == key
         assert len(archive.namelist()) == 2
-        assert archive.read(key[1:]).startswith(bytes.fromhex("ffd8ff"))
+        assert key.endswith(".webp")
+        assert sessions[0]["speakers"][0]["source_photo_url"] == speakers[0]["photo_url"]
+        with Image.open(BytesIO(archive.read(key[1:]))) as portrait:
+            assert (portrait.format, portrait.size) == ("WEBP", (256, 128))
         assert reads == [speakers[0]["photo_url"]]
     with pytest.raises(ValueError, match="different profiles"):
         program(CALENDAR, listing.replace('class="sched-avatar" href="moderator/first"', 'class="sched-avatar" href="speaker/second"'))
@@ -118,3 +129,25 @@ def test_session_identities_enforce_ownership_and_canonical_uniqueness():
         db.execute("DELETE FROM sessions WHERE id=1")
         assert db.execute("SELECT count(*) FROM session_external_ids WHERE session_id=1").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM session_external_ids WHERE session_id=2").fetchone() == (2,)
+
+
+def test_only_direct_official_portrait_responses_are_accepted(monkeypatch):
+    contacted = []
+
+    def redirect(handler, request):
+        contacted.append(request.full_url)
+        headers = Message()
+        headers["Location"] = "https://example.invalid/other.jpg"
+        response = addinfourl(BytesIO(), headers, request.full_url, code=302)
+        response.msg = "Found"
+        return response
+
+    monkeypatch.setattr(HTTPSHandler, "https_open", redirect)
+    url = "https://avatars.sched.co/a/bc/123456/avatar.jpg?abc"
+    with pytest.raises(HTTPError) as result:
+        download_photo(url)
+    assert result.value.code == 302
+    result.value.close()
+    with pytest.raises(ValueError, match="Invalid official"):
+        download_photo("https://example.invalid/other.jpg")
+    assert contacted == [url]

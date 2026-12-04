@@ -1,5 +1,6 @@
 import { cookie, currentAccount, digest } from "./accounts";
 import { accountRoute, directoryRoute } from "./account-routes";
+import { speakerPortrait } from "./speaker-portrait";
 import { memberProfileRoute } from "./member-profile";
 import { participantRead, participantRows } from "./visibility";
 import {
@@ -36,7 +37,12 @@ export async function handle(
   if (path[0] !== "public") {
     // Redirects may have immutable headers; preserve all Set-Cookie values.
     const result = new Response(response.body, response);
-    result.headers.set("Cache-Control", "private, no-store");
+    if (!(
+      path[0] === "api" &&
+      path[1] === "speaker-portrait" &&
+      (response.ok || response.status === 304)
+    ))
+      result.headers.set("Cache-Control", "private, no-store");
     return result;
   }
   return response;
@@ -116,6 +122,8 @@ async function dispatch(
       });
     }
     check(prefix === "api", "Not found", 404);
+    if (area === "speaker-portrait")
+      return await speakerPortrait(req, env, parts, ctx);
     if (area === "member-profile" && !parts.length)
       return await memberProfileRoute(req, env, account);
     if (!parts.length && area === "shift-preferences") {
