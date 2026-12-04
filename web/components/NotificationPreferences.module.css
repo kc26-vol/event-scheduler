@@ -1,0 +1,52 @@
+.panel {
+  max-width: 48rem;
+  min-width: 0;
+}
+.panel p {
+  margin-block: 0.5rem;
+}
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+}
+.item,
+.search {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+}
+.item {
+  padding: 0.5rem 0;
+  border-block-end: 1px solid var(--outline);
+}
+.item > div,
+.search label,
+.reason {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.item small,
+.item strong {
+  display: block;
+}
+.search {
+  align-items: flex-end;
+  justify-content: flex-start;
+}
+.search label {
+  flex: 1;
+}
+.reason {
+  flex-basis: 100%;
+}
+.reason input,
+.search input {
+  display: block;
+  width: 100%;
+}
+.reason button {
+  margin-top: 0.35rem;
+}

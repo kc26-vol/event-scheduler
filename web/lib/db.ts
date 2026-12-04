@@ -27,7 +27,7 @@ export interface Bindings {
   APP_ORIGIN?: string;
   AUTH_EMAIL_FROM?: string;
   MAILER?: {
-    send(message: SchedulerMail): Promise<unknown>;
+    send(message: SchedulerMail): Promise<Partial<EmailSendResult> | void>;
   };
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_AUTH_DOMAIN?: string;

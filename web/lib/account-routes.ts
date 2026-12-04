@@ -26,7 +26,7 @@ import {
 } from "./providers";
 import type { LineReason } from "./line-feedback";
 import { newShiftPreview } from "./shift-preview";
-import { sendAccountNotice } from "./account-notice";
+import { noticeAdminSession, sendAccountNotice } from "./account-notice";
 
 const json = (value: unknown, status = 200, headers = new Headers()) => {
   headers.set("Cache-Control", "no-store");
@@ -421,6 +421,24 @@ export async function directoryRoute(
   }
   try {
     if (parts.length === 2 && /^\d+$/.test(parts[0]) && parts[1] === "notice") {
+      if (req.method === "GET") {
+        const requestId = new URL(req.url).searchParams.get("requestId");
+        check(
+          requestId &&
+            /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId),
+          "送信履歴を選んでください。",
+        );
+        const deliveries = await db
+          .prepare(
+            `SELECT r.email, CASE WHEN d.accepted=1 THEN 'accepted' ELSE 'unknown' END AS status
+          FROM account_notice_deliveries d JOIN account_notice_recipients r USING(actor_id,request_id)
+          WHERE r.account_id=? AND r.actor_id=? AND r.request_id=? AND ${noticeAdminSession} ORDER BY r.email`,
+          )
+          .bind(Number(parts[0]), actor.id, requestId, sessionHash, actor.id)
+          .all();
+        check(deliveries.results.length, "送信履歴が見つかりません。", 404);
+        return json({ deliveries: deliveries.results });
+      }
       check(req.method === "POST", "Method not allowed", 405);
       return sendAccountNotice(
         env,

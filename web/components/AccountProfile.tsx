@@ -6,6 +6,7 @@ import AuthMethodIcon from "./AuthMethodIcon";
 import ProviderButton from "./ProviderButton";
 import styles from "./AccountProfile.module.css";
 import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
+import NotificationPreferences from "./NotificationPreferences";
 import MemberProfileEditor from "./MemberProfileEditor";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 
@@ -61,6 +62,7 @@ export default function AccountProfile({
         />
       )}
       <MemberProfileEditor isAdmin={admin} />
+      {!previewMode && <NotificationPreferences />}
       <section className={styles.profile} aria-labelledby="login-methods">
         <h2 id="login-methods">ログイン方法</h2>
         <p>
@@ -76,9 +78,6 @@ export default function AccountProfile({
                 {emails.map((email) => (
                   <small key={email}>{email}</small>
                 ))}
-                {emails.length > 1 && (
-                  <small>お知らせは上記のすべてのアドレスに届きます。</small>
-                )}
               </div>
             </div>
           </li>

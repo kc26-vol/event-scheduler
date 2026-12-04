@@ -1,6 +1,10 @@
 import { digest, emailAddress } from "./accounts";
 import { check, HttpError, type Bindings } from "./db";
 
+export const noticeAdminSession = `EXISTS (SELECT 1 FROM login_sessions s JOIN login_accounts actor ON actor.id=s.account_id
+  WHERE s.token_hash=? AND s.expires_at>unixepoch() AND s.shift_preview IS NULL
+    AND actor.id=? AND actor.active=1 AND actor.role='admin')`;
+
 export async function sendAccountNotice(
   env: Bindings,
   actorId: number,
@@ -41,23 +45,26 @@ export async function sendAccountNotice(
   const payloadHash = digest(
     JSON.stringify([accountId, expected, subject.trim(), text.trim()]),
   );
+  const eligible = `NOT EXISTS (SELECT 1 FROM notice_address_preferences p
+    WHERE p.email=e.email AND (p.owner_stopped=1 OR p.admin_stopped=1))`;
   // Claim only when the displayed addresses still match the active account at send time.
-  const [, claimed, receipt] = await db.batch<{
+  const [, claimed, , receipt] = await db.batch<{
     payload_hash: string;
     accepted: number;
   }>([
-    db.prepare(
-      "DELETE FROM account_notice_deliveries WHERE created_at < unixepoch()-604800",
-    ),
+    db
+      .prepare(
+        `DELETE FROM account_notice_deliveries WHERE created_at < unixepoch()-604800 AND ${noticeAdminSession}`,
+      )
+      .bind(sessionHash, actorId),
     db
       .prepare(
         `
       INSERT INTO account_notice_deliveries (actor_id, request_id, payload_hash)
       SELECT ?, ?, ? FROM login_accounts a WHERE a.id=? AND a.active=1
-        AND EXISTS (SELECT 1 FROM login_sessions s JOIN login_accounts actor ON actor.id=s.account_id
-          WHERE s.token_hash=? AND s.expires_at>unixepoch() AND actor.id=? AND actor.active=1 AND actor.role='admin')
-        AND (SELECT COUNT(*) FROM login_account_emails e WHERE e.account_id=a.id)=?
-        AND NOT EXISTS (SELECT email FROM login_account_emails WHERE account_id=a.id
+        AND ${noticeAdminSession}
+        AND (SELECT COUNT(*) FROM login_account_emails e WHERE e.account_id=a.id AND ${eligible})=?
+        AND NOT EXISTS (SELECT e.email FROM login_account_emails e WHERE e.account_id=a.id AND ${eligible}
           EXCEPT SELECT value FROM json_each(?))
       ON CONFLICT(actor_id,request_id) DO NOTHING
     `,
@@ -74,9 +81,15 @@ export async function sendAccountNotice(
       ),
     db
       .prepare(
-        "SELECT payload_hash,accepted FROM account_notice_deliveries WHERE actor_id=? AND request_id=?",
+        `INSERT INTO account_notice_recipients(actor_id,request_id,account_id,email)
+      SELECT ?,?,?,value FROM json_each(?) WHERE changes()=1`,
       )
-      .bind(actorId, requestId),
+      .bind(actorId, requestId, accountId, JSON.stringify(expected)),
+    db
+      .prepare(
+        `SELECT payload_hash,accepted FROM account_notice_deliveries WHERE actor_id=? AND request_id=? AND ${noticeAdminSession}`,
+      )
+      .bind(actorId, requestId, sessionHash, actorId),
   ]);
   const record = receipt.results[0];
   check(
