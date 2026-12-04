@@ -1388,6 +1388,18 @@ test("explicit full days use the current event hours at commit for staff and pre
     const changed = await save(cookie, requestBody);
     assert.equal(changed.status, 422);
     assert.match(await changed.text(), /10:00.*17:00.*再読み込み/);
+    const staleHoursAndVersion = await save(cookie, {
+      ...requestBody,
+      version: "older",
+    });
+    assert.equal(staleHoursAndVersion.status, 422);
+    assert.match(await staleHoursAndVersion.text(), /10:00.*17:00.*再読み込み/);
+    const onlyStaleVersion = await save(cookie, {
+      ...requestBody,
+      version: "older",
+      availabilities: [range("10:00", "17:00")],
+    });
+    assert.equal(onlyStaleVersion.status, 409);
     assert.deepEqual(await read(cookie), previous);
     await setHours("", "");
     const removed = await save(cookie, requestBody);

@@ -4,6 +4,7 @@ import { normalizeAvailabilityRanges } from "./activity-timeline";
 import { requestableSessionSql } from "./preference-days";
 import { check } from "./db";
 import {
+  checkPreferenceVersion,
   eventDatesSql,
   getPreferenceWindow,
   fullDayAnswer,
@@ -141,7 +142,13 @@ export async function previewPreferences(
     availabilityDay !== undefined || section !== undefined,
     "登録する項目を確認してください",
   );
-  check(input.version === current.version, changed, 409);
+  const fullDay = fullDayAnswer(input, availabilityDay);
+  await checkPreferenceVersion(
+    db,
+    input.version === current.version,
+    changed,
+    fullDay,
+  );
   if (availabilityDay !== undefined) {
     check(
       dates.includes(availabilityDay),
@@ -208,11 +215,7 @@ export async function previewPreferences(
       AND (? OR EXISTS (SELECT 1 FROM app_settings WHERE key='shift_preferences_accepting' AND value='1'))`,
     )
     .bind(next, hash, raw, catalog, eventDates, mode === "shift" ? 1 : 0);
-  const [saved] = await guardedBatch(
-    db,
-    [write],
-    fullDayAnswer(input, availabilityDay),
-  );
+  const [saved] = await guardedBatch(db, [write], fullDay);
   check(saved.meta.changes === 1, changed, 409);
   return availabilityDay !== undefined
     ? Response.json(view(next))

@@ -322,6 +322,45 @@ export function fullDayAnswer(
   return { date, start: ranges[0].start_time, end: ranges[0].end_time };
 }
 
+async function checkFullDayHours(
+  db: D1Database,
+  requested: FullDay,
+  changedDuringSave = false,
+) {
+  const times = await db
+    .prepare("SELECT activity_start,activity_end FROM event_days WHERE date=?")
+    .bind(requested.date)
+    .first<{ activity_start: string; activity_end: string }>();
+  if (
+    !changedDuringSave &&
+    times?.activity_start &&
+    times.activity_end &&
+    requested.start === requested.date + "T" + times.activity_start &&
+    requested.end === requested.date + "T" + times.activity_end
+  )
+    return;
+  const latest =
+    times?.activity_start && times.activity_end
+      ? `現在の活動時間は${times.activity_start}〜${times.activity_end}です。`
+      : "現在、集合・解散時刻は設定されていません。";
+  throw new HttpError(
+    422,
+    `活動時間が変更されました。${latest}ページを再読み込みしてから選び直してください。`,
+  );
+}
+
+export async function checkPreferenceVersion(
+  db: D1Database,
+  matches: boolean,
+  message: string,
+  fullDay?: FullDay,
+) {
+  if (matches) return;
+  // A stale full-day schedule needs a fresh choice even when another tab already saved the old hours.
+  if (fullDay) await checkFullDayHours(db, fullDay);
+  throw new HttpError(409, message);
+}
+
 export function submissionSection(input: Record<string, unknown>) {
   const { complete, availabilityDay } = input;
   check(
@@ -483,7 +522,13 @@ export async function preferenceRoute(
   check(current.accepting, "セッション希望の受付を停止しています", 409);
   const input = await jsonObject(req);
   const { complete, availabilityDay } = submissionSection(input);
-  check(input.version === current.version, conflict, 409);
+  const fullDay = fullDayAnswer(input, availabilityDay);
+  await checkPreferenceVersion(
+    db,
+    input.version === current.version,
+    conflict,
+    fullDay,
+  );
   if (availabilityDay !== undefined)
     check(
       JSON.parse(state.dates).includes(availabilityDay),
@@ -547,11 +592,7 @@ export async function preferenceRoute(
       preferenceWindowGuard(db),
       readState,
     );
-    const results = await guardedBatch<PreferenceState>(
-      db,
-      changes,
-      fullDayAnswer(input, availabilityDay),
-    );
+    const results = await guardedBatch<PreferenceState>(db, changes, fullDay);
     const updated = results.at(-1)?.results[0];
     check(updated, conflict, 409);
     return stateResponse(preferenceView(updated, account.id, staffId));
@@ -688,22 +729,12 @@ export async function guardedBatch<T = unknown>(
       fullDay &&
       cause.includes("NOT NULL constraint failed: scheduler_revision.version")
     ) {
-      const times = await db
-        .prepare(
-          "SELECT activity_start,activity_end FROM event_days WHERE date=?",
-        )
-        .bind(fullDay.date)
-        .first<{ activity_start: string; activity_end: string }>();
-      const latest =
-        times?.activity_start && times.activity_end
-          ? `現在の活動時間は${times.activity_start}〜${times.activity_end}です。`
-          : "現在、集合・解散時刻は設定されていません。";
-      throw new HttpError(
-        422,
-        `活動時間が変更されました。${latest}ページを再読み込みしてから選び直してください。`,
-      );
+      await checkFullDayHours(db, fullDay, true);
     }
-    if (cause.includes("version >= 0")) throw new HttpError(409, conflict);
+    if (cause.includes("version >= 0")) {
+      if (fullDay) await checkFullDayHours(db, fullDay);
+      throw new HttpError(409, conflict);
+    }
     if (cause.includes("FOREIGN KEY constraint"))
       throw new HttpError(
         400,
