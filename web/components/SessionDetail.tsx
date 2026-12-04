@@ -106,6 +106,7 @@ function SpeakerCredit({
         <span className={styles.portrait} aria-hidden="true">
           {showPhoto ? (
             <img
+              key={photo}
               src={photo}
               srcSet={
                 optimized

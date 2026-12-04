@@ -79,6 +79,13 @@ test(
       await expect(localImage).toHaveAttribute("src", fallback);
       await expect
         .poll(() =>
+          localImage.evaluate((img: HTMLImageElement) =>
+            img.currentSrc ? new URL(img.currentSrc).pathname : "",
+          ),
+        )
+        .toBe(fallback);
+      await expect
+        .poll(() =>
           localImage.evaluate((img: HTMLImageElement) => img.naturalWidth),
         )
         .toBe(64);
