@@ -1,38 +1,84 @@
 import type { APIRequestContext } from "@playwright/test";
 import type { MailCampaignDetail, MailTemplate } from "../lib/mail-campaigns";
-import { expect, test } from "./fixture";
+import { expect, test as baseTest } from "./fixture";
 
-test.use({ storageState: ".e2e/admin.json" });
 const base = "/api/mail-campaigns";
 const stopped = "mail-e2e-stopped@example.test";
 
-async function stopAddress(request: APIRequestContext, enabled: boolean) {
+async function readTemplate(
+  request: APIRequestContext,
+  kind: MailTemplate["kind"],
+) {
+  const response = await request.get(base + "/templates/" + kind, {
+    timeout: 8_000,
+  });
+  await expect(response).toBeOK();
+  return (await response.json()) as MailTemplate;
+}
+
+async function setStopped(request: APIRequestContext, stop: boolean) {
   const path = "/api/notification-preferences/address";
-  const lookup = await request.post(path, { data: { email: stopped } });
+  const lookup = await request.post(path, {
+    data: { email: stopped },
+    timeout: 8_000,
+  });
   await expect(lookup).toBeOK();
   const [address] = (await lookup.json()).addresses;
-  if (address.adminStopped === !enabled) return;
-  await expect(
-    await request.patch(path, {
-      data: {
-        email: stopped,
-        version: address.version,
-        enabled,
-        reason: "自動テストの受信設定",
-      },
-    }),
-  ).toBeOK();
+  if (address.adminStopped !== stop) {
+    await expect(
+      await request.patch(path, {
+        data: {
+          email: stopped,
+          version: address.version,
+          enabled: !stop,
+          reason: "自動テストの受信設定",
+        },
+        timeout: 8_000,
+      }),
+    ).toBeOK();
+  }
+  return address.adminStopped as boolean;
 }
+
+const test = baseTest.extend<{
+  draftFixture: { subject: string; reminderSubject: string };
+}>({
+  draftFixture: [
+    async ({ request }, use, info) => {
+      const initial = await readTemplate(request, "announcement");
+      const reminder = await readTemplate(request, "reminder");
+      const subject = `合成テストの案内（${info.project.name}・${initial.version}）`;
+      const previousStop = await setStopped(request, true);
+      try {
+        await use({ subject, reminderSubject: reminder.subject });
+      } finally {
+        try {
+          const latest = await readTemplate(request, "announcement");
+          if (latest.subject === subject)
+            await expect(
+              await request.put(base + "/templates/announcement", {
+                data: {
+                  subject: initial.subject,
+                  text: initial.text,
+                  version: latest.version,
+                },
+                timeout: 8_000,
+              }),
+            ).toBeOK();
+        } finally {
+          await setStopped(request, previousStop);
+        }
+      }
+    },
+    { timeout: 30_000 },
+  ],
+});
+test.use({ storageState: ".e2e/admin.json", actionTimeout: 8_000 });
 
 test(
   "admin saves separate drafts, previews aliases and suppressed addresses, and cancels without sending",
   { tag: ["@desktop", "@mobile", "@webkit"] },
-  async ({ page, request }) => {
-    const url = base + "/templates/announcement";
-    const initial: MailTemplate = await (await request.get(url)).json();
-    const untouched: MailTemplate = await (
-      await request.get(base + "/templates/reminder")
-    ).json();
+  async ({ page, draftFixture }) => {
     let sendCalls = 0;
     await page.route("**/api/mail-campaigns", async (route) => {
       if (route.request().method() !== "POST") return route.continue();
@@ -42,36 +88,58 @@ test(
         json: { detail: "送信はテストで無効です" },
       });
     });
-    try {
-      await stopAddress(request, false);
+    const draft = page.getByRole("region", {
+      name: "シフト希望の案内の文面",
+      exact: true,
+    });
+    const reminder = page.getByRole("region", {
+      name: "未提出のリマインドの文面",
+      exact: true,
+    });
+    const audience = page.getByRole("region", {
+      name: "送信先の指定",
+      exact: true,
+    });
+    const preview = page.getByRole("region", {
+      name: "配信プレビュー",
+      exact: true,
+    });
+    const kind = page.getByLabel("メールの種類", { exact: true });
+    const body = "会場と希望の入力方法を確認してください。";
+
+    await test.step("案内の文面を編集し、保存後に再読み込みする", async () => {
       await page.goto("/mail-campaigns");
       await expect(
         page.getByRole("heading", { name: "メール配信", exact: true }),
       ).toBeVisible();
-      const subject = "合成テストの案内（保存のみ）";
-      const body = "会場と希望の入力方法を確認してください。";
-      await page.getByLabel("件名", { exact: true }).fill(subject);
-      await page.getByLabel("本文", { exact: true }).fill(body);
+      await draft
+        .getByLabel("件名", { exact: true })
+        .fill(draftFixture.subject);
+      await draft.getByLabel("本文", { exact: true }).fill(body);
       await expect(
-        page.getByRole("button", { name: "宛先をプレビュー" }),
+        audience.getByRole("button", { name: "宛先をプレビュー" }),
       ).toBeDisabled();
-      await page.getByRole("button", { name: "文面を保存" }).click();
+      await draft.getByRole("button", { name: "文面を保存" }).click();
       await expect(
         page.getByRole("status").filter({ hasText: "文面を保存しました" }),
       ).toBeVisible();
       await page.reload();
-      await expect(page.getByLabel("件名", { exact: true })).toHaveValue(
-        subject,
+      await expect(draft.getByLabel("件名", { exact: true })).toHaveValue(
+        draftFixture.subject,
       );
-      await page.getByLabel("メールの種類").selectOption("reminder");
-      const reminder = page.getByRole("region", {
-        name: "未提出のリマインドの文面",
-      });
-      await expect(reminder.getByLabel("件名")).toHaveValue(untouched.subject);
-      await page.getByLabel("メールの種類").selectOption("announcement");
-      await page
-        .getByRole("region", { name: "送信先の指定" })
-        .getByLabel("追加のメールアドレス（任意）")
+      await expect(draft.getByLabel("本文", { exact: true })).toHaveValue(body);
+    });
+    await test.step("リマインドの文面が独立していることを確認する", async () => {
+      await kind.selectOption("reminder");
+      await expect(reminder.getByLabel("件名", { exact: true })).toHaveValue(
+        draftFixture.reminderSubject,
+      );
+      await kind.selectOption("announcement");
+      await expect(draft).toBeVisible();
+    });
+    await test.step("名簿・手入力・配信停止のプレビューを確認する", async () => {
+      await audience
+        .getByLabel("追加のメールアドレス（任意）", { exact: true })
         .fill(
           [
             "editor-alias@example.test",
@@ -80,8 +148,8 @@ test(
             stopped,
           ].join("\n"),
         );
-      await page.getByRole("button", { name: "宛先をプレビュー" }).click();
-      const table = page.getByRole("table", { name: "確認した宛先" });
+      await audience.getByRole("button", { name: "宛先をプレビュー" }).click();
+      const table = preview.getByRole("table", { name: "確認した宛先" });
       await expect(
         table.getByRole("row").filter({ hasText: "editor@example.test" }),
       ).toContainText("送信対象");
@@ -94,7 +162,9 @@ test(
       await expect(
         table.getByRole("row").filter({ hasText: stopped }),
       ).toContainText("管理者が配信を停止");
-      await page.getByLabel("表示する宛先").selectOption("no");
+      await preview
+        .getByLabel("表示する宛先", { exact: true })
+        .selectOption("no");
       await expect(
         table.getByRole("row").filter({ hasText: "extra@example.test" }),
       ).toHaveCount(0);
@@ -103,46 +173,34 @@ test(
           () => document.documentElement.scrollWidth <= innerWidth + 1,
         ),
       ).toBeTruthy();
-      await page.getByRole("button", { name: "送信内容を確認" }).click();
+    });
+    await test.step("送信確認を取り消し、手入力での配信停止を再確認する", async () => {
+      await preview.getByRole("button", { name: "送信内容を確認" }).click();
       const confirm = page.getByRole("dialog", {
         name: "メール送信の最終確認",
       });
       await expect(confirm).toContainText(body);
       await confirm.getByRole("button", { name: "戻る" }).click();
       await expect(confirm).toBeHidden();
-      await page
+      await audience
         .getByRole("button", { name: "手入力のみ", exact: true })
         .click();
+      await expect(preview).toBeHidden();
+      const input = audience.getByLabel("メールアドレス", { exact: true });
+      await input.fill("invalid");
       await expect(
-        page.getByRole("region", { name: "配信プレビュー" }),
-      ).toBeHidden();
-      await page.getByLabel("メールアドレス", { exact: true }).fill("invalid");
-      await expect(
-        page.getByRole("button", { name: "宛先をプレビュー" }),
+        audience.getByRole("button", { name: "宛先をプレビュー" }),
       ).toBeDisabled();
-      await page.getByLabel("メールアドレス", { exact: true }).fill(stopped);
-      await page.getByRole("button", { name: "宛先をプレビュー" }).click();
+      await input.fill(stopped);
+      await audience.getByRole("button", { name: "宛先をプレビュー" }).click();
       await expect(
-        page.getByText("送信できるアドレスがありません。"),
+        preview.getByText("送信できるアドレスがありません。"),
       ).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "送信内容を確認" }),
+        preview.getByRole("button", { name: "送信内容を確認" }),
       ).toBeDisabled();
       expect(sendCalls).toBe(0);
-    } finally {
-      const latest: MailTemplate = await (await request.get(url)).json();
-      if (latest.version !== initial.version)
-        await expect(
-          await request.put(url, {
-            data: {
-              subject: initial.subject,
-              text: initial.text,
-              version: latest.version,
-            },
-          }),
-        ).toBeOK();
-      await stopAddress(request, true);
-    }
+    });
   },
 );
 

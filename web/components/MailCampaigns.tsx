@@ -69,14 +69,20 @@ function PreviewRecipients({ data }: { data: MailPreview }) {
             placeholder="氏名・メールアドレス"
           />
         </label>
-        <label>
-          表示する宛先
-          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <div className={css.field}>
+          <label htmlFor={`mail-filter-${data.template.kind}`}>
+            表示する宛先
+          </label>
+          <select
+            id={`mail-filter-${data.template.kind}`}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
             <option value="all">すべて</option>
             <option value="yes">送信対象</option>
             <option value="no">対象外</option>
           </select>
-        </label>
+        </div>
       </div>
       <div
         className={css.tableScroll}
@@ -323,9 +329,10 @@ function Composer({
                 }}
               />
             </label>
-            <label>
-              本文
+            <div className={css.field}>
+              <label htmlFor={`mail-body-${kind}`}>本文</label>
               <textarea
+                id={`mail-body-${kind}`}
                 rows={6}
                 maxLength={16000}
                 value={text}
@@ -335,7 +342,7 @@ function Composer({
                   setText(e.target.value);
                 }}
               />
-            </label>
+            </div>
             <div className={css.actions}>
               <button
                 className="light"
@@ -398,9 +405,12 @@ function Composer({
               手入力した登録スタッフにも提出状況の判定が適用されます。名簿外のアドレスには提出状況の判定はありません。
             </p>
           )}
-          <label>
-            {roster ? "追加のメールアドレス（任意）" : "メールアドレス"}
+          <div className={css.field}>
+            <label htmlFor={`mail-addresses-${kind}`}>
+              {roster ? "追加のメールアドレス（任意）" : "メールアドレス"}
+            </label>
             <textarea
+              id={`mail-addresses-${kind}`}
               rows={2}
               value={manual}
               disabled={!!busy}
@@ -410,7 +420,7 @@ function Composer({
                 setManual(e.target.value);
               }}
             />
-          </label>
+          </div>
           <p id={"mail-help-" + kind} className={css.note}>
             複数の宛先は改行またはカンマで区切ってください。重複はまとめ、配信停止中のアドレスは除外します。
           </p>
@@ -549,9 +559,10 @@ export default function MailCampaigns({ title }: { title: string }) {
           <p role="status">オフラインです。接続後に保存・送信できます。</p>
         )}
         <div hidden={view !== "compose"}>
-          <label className={css.kind}>
-            メールの種類
+          <div className={`${css.field} ${css.kind}`}>
+            <label htmlFor="mail-kind">メールの種類</label>
             <select
+              id="mail-kind"
               value={kind}
               onChange={(e) => choose(e.target.value as MailKind)}
             >
@@ -561,7 +572,7 @@ export default function MailCampaigns({ title }: { title: string }) {
                 </option>
               ))}
             </select>
-          </label>
+          </div>
           {(["announcement", "reminder"] as const)
             .filter((k) => k === "announcement" || usedReminder)
             .map((k) => (
