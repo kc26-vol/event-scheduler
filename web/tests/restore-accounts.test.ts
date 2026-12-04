@@ -14,6 +14,33 @@ const archive = (data: unknown) =>
     "event.zip",
   );
 
+test("the staging mail destination stays local to each installation on backup and restore", async (t) => {
+  const env = await scheduler(t);
+  const { DB: db } = env;
+  await db
+    .prepare(
+      "INSERT INTO app_settings(key,value) VALUES('staging_mailbox','sink@example.test')",
+    )
+    .run();
+  const { rows, version } = await snapshot(db);
+  const archiveText = strFromU8(
+    unzipSync(await backup(env, rows))["data.json"],
+  );
+  assert.ok(
+    !archiveText.includes("staging_mailbox") &&
+      !archiveText.includes("sink@example.test"),
+  );
+  const data = JSON.parse(archiveText);
+  data.settings.push({ key: "staging_mailbox", value: "changed@example.test" });
+  await restore(env, archive(data), version);
+  assert.equal(
+    await db
+      .prepare("SELECT value FROM app_settings WHERE key='staging_mailbox'")
+      .first("value"),
+    "sink@example.test",
+  );
+});
+
 test("restore follows the same staff identity, including after a change of row ID", async (t) => {
   const env = await scheduler(t);
   const db = env.DB;

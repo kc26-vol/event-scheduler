@@ -14,7 +14,8 @@ export type MailExclusion =
   | "inactive"
   | "removed"
   | "completed"
-  | "excluded_by_sender";
+  | "excluded_by_sender"
+  | "staging_recipient";
 export type MailTemplate = {
   kind: MailKind;
   subject: string;
@@ -93,7 +94,9 @@ const statuses: MailDeliveryStatus[] = [
 ];
 const adminSession = `EXISTS(SELECT 1 FROM login_sessions s JOIN login_accounts actor ON actor.id=s.account_id
   WHERE s.token_hash=? AND s.expires_at>unixepoch() AND s.shift_preview IS NULL AND actor.id=? AND actor.active=1 AND actor.role='admin')`;
-const audienceJson = `WITH candidates AS (${mailAudienceSql}), excluded AS (SELECT value AS email FROM json_each(?))
+const audienceJson = (
+  env: Bindings,
+) => `WITH candidates AS (${mailAudienceSql(env)}), excluded AS (SELECT value AS email FROM json_each(?))
   SELECT json_group_array(json_array(accountId,staffId,name,email,source,
     coalesce(reason, CASE WHEN email IN (SELECT email FROM excluded) THEN 'excluded_by_sender' END)
   ) ORDER BY email) AS snapshot FROM candidates`;
@@ -239,7 +242,7 @@ async function preview(
   const db = env.DB;
   const [templates, rec] = await readForAdmin(db, actorId, session, [
     db.prepare(templateSql).bind(kind),
-    db.prepare(audienceJson).bind(...args),
+    db.prepare(audienceJson(env)).bind(...args),
   ]);
   const template = templates.results[0] as MailTemplate | undefined;
   check(template, "テンプレートがありません", 404);
@@ -384,7 +387,7 @@ async function confirm(
     env.DB.prepare(
       `INSERT INTO notice_campaigns(id,kind,scope,subject,text,actor_id,preview_hash)
       SELECT ?,t.kind,?,t.subject,?,?,? FROM notice_templates t WHERE t.kind=? AND t.version=? AND t.subject=? AND t.text=?
-      AND ${adminSession} AND (${audienceJson})=?
+      AND ${adminSession} AND (${audienceJson(env)})=?
       ON CONFLICT(id) DO NOTHING`,
     ).bind(
       id,

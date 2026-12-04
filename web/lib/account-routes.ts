@@ -1,5 +1,6 @@
 import { check, HttpError, type Bindings } from "./db";
 import { appOrigin, isLocalHttp } from "./app-origin";
+import { mailAllowedSql } from "./staging-mail";
 import { finishGithub, githubBrowserCookie, startGithub } from "./github-oauth";
 import {
   type Account,
@@ -58,7 +59,7 @@ async function sendLoginLink(
     base = appOrigin(env);
   const result = await env.DB.prepare(
     `INSERT INTO login_links(token_hash,account_id,sent_at,expires_at,email)
-    SELECT ?,a.id,?,?,e.email FROM login_account_emails e JOIN login_accounts a ON a.id=e.account_id WHERE e.email=? AND a.active=1
+    SELECT ?,a.id,?,?,e.email FROM login_account_emails e JOIN login_accounts a ON a.id=e.account_id WHERE e.email=? AND a.active=1 AND ${mailAllowedSql(env, "e.email")}
     ON CONFLICT(email) DO UPDATE SET token_hash=excluded.token_hash,sent_at=excluded.sent_at,expires_at=excluded.expires_at
     WHERE login_links.sent_at<=?`,
   )

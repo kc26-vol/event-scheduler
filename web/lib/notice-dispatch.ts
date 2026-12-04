@@ -58,7 +58,7 @@ async function startSend(env: Bindings, recipient: Claimed, token: string) {
     db
       .prepare(
         `
-      WITH current AS (${mailAudienceSql}),
+      WITH current AS (${mailAudienceSql(env)}),
       decision AS (
         SELECT CASE WHEN c.reason='removed' THEN 'removed'
           WHEN c.email IS NULL OR c.accountId IS NOT r.account_id OR c.staffId IS NOT r.staff_id OR c.source<>r.source

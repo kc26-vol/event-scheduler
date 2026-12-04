@@ -20,6 +20,7 @@ const delivery: Record<MailDeliveryStatus, string> = {
   unknown: "結果不明",
 };
 const why: Record<string, string> = {
+  staging_recipient: "ステージングの対象外",
   excluded_by_sender: "今回の送信から除外",
   opted_out: "本人が配信を停止",
   admin_stopped: "管理者が配信を停止",
