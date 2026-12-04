@@ -291,6 +291,20 @@
   margin-top: 0.5rem;
   font-size: 0.88rem;
 }
+@container preference-form (max-width: 40rem) {
+  .choiceActions {
+    display: contents;
+  }
+  .choiceActions .detailButton {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .choiceActions select {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+}
 @container preference-form (max-width: 26rem) {
   .dayLinks {
     display: grid;
@@ -298,14 +312,6 @@
   }
   .dayLinks a {
     text-align: center;
-  }
-  .choices li[data-selected="true"] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .choices li[data-selected="true"] .choiceActions {
-    justify-content: flex-start;
-    flex-wrap: wrap;
-    padding-inline-start: 1.6rem;
   }
   .filters > label:first-child {
     flex-basis: 100%;
