@@ -74,7 +74,7 @@ export default function StaffDirectoryAdmin({
                 英語対応
               </th>
               <th scope="col" className={styles.preferences}>
-                セッション希望
+                セッション<wbr />希望
               </th>
               <th scope="col" className={styles.actions}>
                 操作

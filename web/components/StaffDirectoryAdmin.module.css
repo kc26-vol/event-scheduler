@@ -123,7 +123,11 @@
   width: 4.65rem;
 }
 .table .preferences {
-  width: 5.1rem;
+  width: 6.5rem;
+}
+.table thead th.preferences {
+  white-space: normal;
+  word-break: keep-all;
 }
 .table .actions {
   width: 2.85rem;
@@ -202,7 +206,7 @@
     width: 4rem;
   }
   .table .preferences {
-    width: 4.7rem;
+    width: 4.9rem;
   }
 }
 @container (max-width: 22rem) {
