@@ -2,7 +2,7 @@
 
 import { VenueLabel } from "./VenueLabel";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import type { ActivityDay } from "@/lib/activity-days";
 import { dayAnswer, rangesOnDay } from "@/lib/activity-timeline";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -18,7 +18,6 @@ import type {
 import type { AvailabilityRange, Session } from "@/lib/types";
 import {
   AvailabilityInput,
-  availabilityKey,
   eventDayLabel,
 } from "./Availability";
 import { api, ApiError, shortTime } from "./client";
@@ -196,6 +195,10 @@ type Draft = {
   ranges: AvailabilityRange[];
 };
 
+function sameDayAnswer(date: string, first: AvailabilityRange[], second: AvailabilityRange[]) {
+  return JSON.stringify(rangesOnDay(date, first)) === JSON.stringify(rangesOnDay(date, second));
+}
+
 function EntryForm({
   saved,
   online,
@@ -207,6 +210,8 @@ function EntryForm({
   next,
   sessionDays,
   reload,
+  acceptSnapshot,
+  reloadDays,
   onSessionDetails,
 }: {
   saved: ShiftPreferences;
@@ -219,6 +224,8 @@ function EntryForm({
   next?: string;
   sessionDays: string[];
   reload: () => Promise<boolean>;
+  acceptSnapshot: (snapshot: ShiftPreferences) => void;
+  reloadDays: () => Promise<ActivityDay[]>;
   onSessionDetails: (session: Session) => void;
 }) {
   const router = useRouter();
@@ -254,7 +261,11 @@ function EntryForm({
     },
     [saved.version, saved.availabilities],
   );
-  const [timeEditorKey, setTimeEditorKey] = useState(0);
+  const savingDay = useRef(false);
+  // After a lost response, an automatic refresh can find that the PUT did commit.
+  const [uncertain, setUncertain] = useState<{ date: string; ranges: AvailabilityRange[] } | null>(null);
+  const [conflictingDays, setConflictingDays] = useState<string[]>([]);
+  const [confirmedMissing, setConfirmedMissing] = useState<string | null>(null);
   const saveAttempt = useRef(0);
   const finalActions = useRef<HTMLDivElement>(null);
   const [focusFinalAction, setFocusFinalAction] = useState(false);
@@ -271,11 +282,17 @@ function EntryForm({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const editing = draft ?? timeEdit?.base;
-  const stale =
-    (!!editing && editing.version !== saved.version) ||
-    !!pendingDays?.some((date) => !eventDates.some((day) => day.date === date));
+  const versionChanged = !!editing && editing.version !== saved.version;
+  const alreadyReceived = !!uncertain && sameDayAnswer(uncertain.date, saved.availabilities, uncertain.ranges);
+  const stale = (versionChanged && !alreadyReceived) ||
+    conflictingDays.some((date) => pendingDays?.includes(date));
   const current = editing ?? baseline;
-  const { ranges } = current;
+  const ranges = current.ranges;
+  const missingDates = availability ? eventDates
+    .filter((day) => !dayAnswer(day, rangesOnDay(day.date, saved.availabilities)))
+    .map((day) => day.date) : [];
+  const missingKey = missingDates.join(",");
+  const partialAvailability = missingDates.length > 0 && missingDates.length < eventDates.length;
   const choices = saved.accepting ? current.choices : baseline.choices;
   const disabled = !online || busy || stale;
   useLayoutEffect(() => {
@@ -296,11 +313,7 @@ function EntryForm({
         ? "希望時間帯の登録へ"
         : eventDayLabel(next) + "のセッション希望へ";
   const action = done ? "更新" : "登録";
-  const subject = availability
-    ? "希望時間帯を"
-    : choices.length
-      ? dayLabel + "の希望を"
-      : "この日は希望なしで";
+  const subject = choices.length ? dayLabel + "の希望を" : "この日は希望なしで";
 
   useEffect(() => {
     if (!draft && !pendingDays) return;
@@ -312,29 +325,89 @@ function EntryForm({
     return () => window.removeEventListener("beforeunload", warn);
   }, [draft, pendingDays]);
 
-  function update(fields: Partial<Pick<Draft, "ranges" | "choices">>) {
-    const updated = { ...current, ...fields };
-    const originalRanks = new Map(
-      baseline.choices.map((p) => [p.session_id, p.priority]),
-    );
-    const originalRanges = new Set(baseline.ranges.map(availabilityKey));
-    const changed =
-      updated.choices.length !== baseline.choices.length ||
-      updated.choices.some(
-        (p) => originalRanks.get(p.session_id) !== p.priority,
-      ) ||
-      updated.ranges.length !== baseline.ranges.length ||
-      updated.ranges.some((r) => !originalRanges.has(availabilityKey(r)));
-    setDraft(changed ? updated : null);
+  function updateChoices(choices: SessionPreference[]) {
+    const originalRanks = new Map(baseline.choices.map((p) => [p.session_id, p.priority]));
+    const changed = choices.length !== baseline.choices.length ||
+      choices.some((p) => originalRanks.get(p.session_id) !== p.priority);
+    setDraft(changed ? { ...current, choices } : null);
     setMessage("");
     setError("");
+  }
+
+  async function saveDay(date: string, dayRanges: AvailabilityRange[], fullDay?: true) {
+    if (!saved.accepting || disabled || savingDay.current) return false as const;
+    savingDay.current = true;
+    setBusy(true);
+    setMissingDayWarning(null);
+    setConfirmedMissing(null);
+    setError("");
+    setMessage("");
+    try {
+      let fresh: ShiftPreferences;
+      try {
+        fresh = await api<ShiftPreferences>(endpoint, "PUT", {
+          version: current.version,
+          availabilityDay: date,
+          ...(fullDay && { fullDay }),
+          availabilities: dayRanges,
+        });
+      } catch (e) {
+        if (fullDay && e instanceof ApiError && e.status === 422) {
+          setUncertain(null);
+          return { scheduleChanged: e.message };
+        }
+        if (!(e instanceof ApiError) || e.status >= 500) setUncertain({ date, ranges: dayRanges });
+        if (!(e instanceof ApiError && e.status === 409)) {
+          if (e instanceof ApiError && e.status === 403) await reload();
+          throw e;
+        }
+        fresh = await api<ShiftPreferences>(endpoint);
+        if (fresh.staffId !== saved.staffId || fresh.preview !== saved.preview ||
+            !sameDayAnswer(date, dayRanges, fresh.availabilities)) {
+          acceptSnapshot(fresh);
+          setUncertain(null);
+          setError("ほかの更新がありました。最新の回答を確認してから、もう一度操作してください。");
+          return false as const;
+        }
+      }
+      // Reconcile this day's write without silently rebasing another person's
+      // change underneath a pending answer for a different day.
+      setConflictingDays((pendingDays ?? []).filter((other) => other !== date &&
+        !sameDayAnswer(other, current.ranges, fresh.availabilities)));
+      acceptSnapshot(fresh);
+      setTimeEdit((previous) => previous && {
+        ...previous,
+        base: { version: fresh.version, ranges: fresh.availabilities, choices: [] },
+      });
+      setUncertain(null);
+      setMessage(eventDayLabel(date) + "の希望時間帯を保存しました。");
+      return fresh.availabilities;
+    } catch (e) {
+      setError((e instanceof ApiError ? e.message + "。" : "保存結果を確認できませんでした。") +
+        "接続と受付状況を確認して、もう一度操作してください。");
+      return false as const;
+    } finally {
+      savingDay.current = false;
+      setBusy(false);
+    }
+  }
+
+  function continueAvailability(event: MouseEvent<HTMLAnchorElement>) {
+    if (busy || pendingDays) {
+      event.preventDefault();
+      return;
+    }
+    if (missingDates.length && confirmedMissing !== missingKey) {
+      event.preventDefault();
+      setConfirmedMissing(missingKey);
+      setMissingDayWarning({ dates: missingDates, attempt: ++saveAttempt.current });
+    }
   }
 
   async function submit() {
     if (
       !saved.accepting ||
       disabled ||
-      pendingDays ||
       (done && !draft)
     )
       return;
@@ -346,35 +419,17 @@ function EntryForm({
       await api(endpoint, "PUT", {
         version: current.version,
         complete: step,
-        ...(availability
-          ? { availabilities: ranges }
-          : { preferences: choices }),
+        preferences: choices,
       });
       setDraft(null);
-      setTimeEdit(null);
-      setTimeEditorKey((key) => key + 1);
       const refreshed = await reload();
-      if (availability) {
-        const missing = eventDates
-          .filter((day) => !dayAnswer(day, rangesOnDay(day.date, ranges)))
-          .map((day) => day.date);
-        if (missing.length) {
-          setMissingDayWarning({ dates: missing, attempt: ++saveAttempt.current });
-          setMessage(
-            refreshed
-              ? `希望時間帯を保存しました。未入力の日が${missing.length}日あります。`
-              : "希望時間帯を保存しました。最新の表示を取得するには再読み込みしてください。",
-          );
-          return;
-        }
-      }
       if (next && refreshed) {
         router.push(nextHref);
         return;
       }
       setMessage(
         !next
-          ? availability ? "希望時間帯を保存しました。" : "セッション希望の登録が完了しました。"
+          ? "セッション希望の登録が完了しました。"
           : "保存しました。次の項目に進むには、再読み込みしてください。",
       );
     } catch (e) {
@@ -393,10 +448,10 @@ function EntryForm({
           {availability ? "希望時間帯" : dayLabel + "のセッション希望"}
         </h2>
         <span className={styles.state} data-done={done}>
-          {done ? "登録済み" : "未登録"}
+          {availability && partialAvailability ? "保存済み・未入力あり" : done ? "登録済み" : "未登録"}
         </span>
       </div>
-      {message && (
+      {message && (!availability || !saved.accepting) && (
         <p className={styles.feedback} role="status">
           {message}
         </p>
@@ -425,10 +480,9 @@ function EntryForm({
           {(saved.accepting || editing) && (
             <div hidden={!saved.accepting}>
               <p className={styles.hint}>
-                日ごとの希望を選び、「適用」で次の日に進みます。最後に「希望時間帯を{action}」で保存してください。未入力の日があっても保存できます（日本時間）。
+                「適用」でその日の希望時間帯を保存します。未入力の日は後から回答できます（日本時間）。
               </p>
               <AvailabilityInput
-                key={timeEditorKey}
                 days={eventDates}
                 missingDayWarning={missingDayWarning}
                 showRangeDetails
@@ -436,7 +490,8 @@ function EntryForm({
                 disabled={disabled || !saved.accepting}
                 onPendingDaysChange={rememberTime}
                 onAllDaysApplied={() => setFocusFinalAction(true)}
-                onApply={(ranges) => update({ ranges })}
+                onSaveDay={saveDay}
+                reloadDays={reloadDays}
               />
             </div>
           )}
@@ -457,7 +512,7 @@ function EntryForm({
           <DailyChoices
             sessions={sessions}
             choices={choices}
-            onChange={(choices) => update({ choices })}
+            onChange={updateChoices}
             onSessionDetails={onSessionDetails}
             disabled={disabled}
           />
@@ -493,9 +548,14 @@ function EntryForm({
       {saved.accepting && (
         <div className={availability ? styles.scheduleFooter : styles.footer}>
           {availability ? (
-            (draft || pendingDays) && (
-              <span role="status">{pendingDays ? "未適用の入力あり" : "未保存"}</span>
-            )
+            <div>
+              {busy && <span role="status">保存中…</span>}
+              {message && <p className={styles.feedback} role="status">{message}</p>}
+              {error && <p role="alert">{error}</p>}
+              {confirmedMissing === missingKey && missingDates.length > 0 && (
+                <p className={styles.hint} role="status">未入力の日が{missingDates.length}日あります。</p>
+              )}
+            </div>
           ) : (
             <span>
               選択したセッション　<strong>{choices.length} 件</strong>
@@ -503,7 +563,14 @@ function EntryForm({
             </span>
           )}
           <div ref={finalActions} className={styles.actions}>
-            {done && !draft && !pendingDays ? (
+            {availability ? (
+              <a className={styles.primary} href={nextHref}
+                aria-disabled={busy || !!pendingDays || undefined}
+                onClick={continueAvailability}>
+                {confirmedMissing === missingKey && missingDates.length > 0 ? "未入力のまま進む" : nextLabel}
+                <span aria-hidden="true"> →</span>
+              </a>
+            ) : done && !draft ? (
               <a className={styles.primary} href={nextHref}>
                 {nextLabel}
                 <span aria-hidden="true"> →</span>
@@ -535,14 +602,15 @@ function EntryForm({
       {stale && saved.accepting && (
         <>
           <p role="alert">
-            保存内容が更新されました。最新の内容を確認して入力し直してください。
+            保存内容が更新されました。最新の内容を確認してください。
           </p>
           <button
             className="light"
             onClick={() => {
               setDraft(null);
-              setTimeEdit(null);
-              setTimeEditorKey((key) => key + 1);
+              setTimeEdit((previous) => previous && { ...previous, base: baseline });
+              setConflictingDays([]);
+              setUncertain(null);
               setError("");
             }}
           >
@@ -553,7 +621,7 @@ function EntryForm({
       {!saved.accepting && (draft || pendingDays) && (
         <p role="alert">受付停止前に保存しなかった変更は提出されていません。</p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (!availability || !saved.accepting) && <p role="alert">{error}</p>}
     </section>
   );
 }
@@ -565,6 +633,8 @@ export function PreferenceEntry({
   endpoint,
   sessions,
   reload,
+  acceptSnapshot,
+  reloadDays,
   onSessionDetails,
 }: {
   saved: ShiftPreferences;
@@ -573,6 +643,8 @@ export function PreferenceEntry({
   endpoint: string;
   sessions: Session[];
   reload: () => Promise<boolean>;
+  acceptSnapshot: (snapshot: ShiftPreferences) => void;
+  reloadDays: () => Promise<ActivityDay[]>;
   onSessionDetails: (session: Session) => void;
 }) {
   const params = useSearchParams();
@@ -585,6 +657,9 @@ export function PreferenceEntry({
       stepper.current?.focus();
     }
   }, [step]);
+  const hasAvailability = activityDays.some(
+    (day) => !!dayAnswer(day, rangesOnDay(day.date, saved.availabilities)),
+  );
   const savedAvailabilityLabel = activityDays.some(
     (day) => !dayAnswer(day, rangesOnDay(day.date, saved.availabilities)),
   ) ? "保存済み・未入力あり" : "保存済み";
@@ -619,7 +694,7 @@ export function PreferenceEntry({
           ) : (
             <a href={preferenceHref("availability")}>
               <small>ステップ1</small> 希望時間帯
-              {saved.completion.availability && (
+              {(saved.completion.availability || hasAvailability) && (
                 <span className={styles.savedStep}>{savedAvailabilityLabel}</span>
               )}
             </a>
@@ -644,6 +719,8 @@ export function PreferenceEntry({
           next={next}
           sessionDays={days}
           reload={reload}
+          acceptSnapshot={acceptSnapshot}
+          reloadDays={reloadDays}
           onSessionDetails={onSessionDetails}
         />
       ) : (

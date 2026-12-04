@@ -1,3 +1,4 @@
+import type { ShiftPreferences } from "../lib/shift-preferences";
 import { existsSync } from "node:fs";
 import { expect, test as base, type Locator } from "@playwright/test";
 
@@ -15,6 +16,33 @@ export const test = base.extend({
         : route.abort("blockedbyclient");
     });
     await page.clock.setFixedTime(new Date("2026-12-04T09:00:00+09:00"));
+    await use(page);
+  },
+});
+
+// Saving a day writes to D1. Keep editable cases off the staff member whose
+// empty TODOs and directory appear in other screenshots.
+export const availabilityEditor = test.extend({
+  storageState: ".e2e/member-editor.json",
+  page: async ({ page }, use) => {
+    const endpoint = "/api/shift-preferences?view=live";
+    const before = await page.request.get(endpoint);
+    await expect(before).toBeOK();
+    let state = (await before.json()) as ShiftPreferences;
+    const dates = new Set(
+      state.availabilities.map((range) => range.start_time.slice(0, 10)),
+    );
+    for (const date of dates) {
+      const cleared = await page.request.put(endpoint, {
+        data: {
+          version: state.version,
+          availabilityDay: date,
+          availabilities: [],
+        },
+      });
+      await expect(cleared).toBeOK();
+      state = await cleared.json();
+    }
     await use(page);
   },
 });

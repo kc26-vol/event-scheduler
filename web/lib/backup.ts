@@ -398,12 +398,18 @@ export async function restore(env: Bindings, file: File, revision: number) {
   }
   for (const entry of data.staff_availability_submissions) {
     check(
-      entry && Number.isSafeInteger(entry.staff_id) && entry.staff_id > 0,
+      entry &&
+        Number.isSafeInteger(entry.staff_id) &&
+        entry.staff_id > 0 &&
+        (entry.submission_method === undefined ||
+          entry.submission_method === "legacy" ||
+          entry.submission_method === "daily"),
       "希望時間帯の登録状況を確認してください",
     );
     changes.push(
       insert(db, "staff_availability_submissions", {
         staff_id: entry.staff_id,
+        submission_method: entry.submission_method ?? "legacy",
       }),
     );
   }

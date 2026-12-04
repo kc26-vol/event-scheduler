@@ -279,7 +279,11 @@
   font-size: 0.9rem;
   font-weight: 600;
 }
-.primary:hover:not(:disabled) {
+.primary[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+.primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--primary-hover);
   border-color: var(--primary-hover);
 }

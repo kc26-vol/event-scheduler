@@ -67,6 +67,7 @@ export default function Workspace({
     );
     setData(next);
     setReady(true);
+    return next;
   }, [offlineShell]);
   const refresh = useCallback(() => {
     void load().catch((e) => setErr(e.message));
@@ -311,6 +312,10 @@ export default function Workspace({
         <Operations path={path} data={data} task={task} admin={admin} />
       ) : path === "/shift-preferences" ? (
         <MyShiftPreferences
+          reloadDays={async () => {
+            const latest = await load();
+            return activityDays(latest.sessions, latest.eventDays);
+          }}
           onSessionDetails={setDetail}
           days={activityDays(data.sessions, data.eventDays)}
           sessions={data.sessions}

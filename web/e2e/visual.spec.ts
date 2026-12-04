@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { compareScreenshot, expect, test } from "./fixture";
+import { availabilityEditor, compareScreenshot, expect, test } from "./fixture";
 
 async function revealAvailabilityChart(chart: Locator) {
   const visible = await chart.evaluate(async (element) => {
@@ -74,7 +74,7 @@ test(
   },
 );
 
-test(
+availabilityEditor(
   "availability bars show answered days and the selected day's schedule",
   { tag: "@mobile" },
   async ({ page }) => {

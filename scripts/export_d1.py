@@ -51,6 +51,8 @@ def export(source: Path, output: Path) -> None:
             # Unclassified sessions retain the same 'other' default as migration 0004.
             if table == "sessions" and "program_format" not in source_schema:
                 schema.pop("program_format", None)
+            if table == "staff_availability_submissions" and "submission_method" not in source_schema:
+                schema.pop("submission_method", None)
             if not physical_table or not schema or source_schema != schema:
                 raise ValueError(f"Current event schema required: incompatible table {table}.")
             # The session insert trigger creates missing days; reject broken source

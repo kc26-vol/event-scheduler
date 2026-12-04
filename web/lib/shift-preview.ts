@@ -4,7 +4,10 @@ import { normalizeAvailabilityRanges } from "./activity-timeline";
 import { requestableSessionSql } from "./preference-days";
 import { check } from "./db";
 import {
+  eventDatesSql,
   getPreferenceWindow,
+  fullDayAnswer,
+  guardedBatch,
   jsonObject,
   readPreferences,
   readRanges,
@@ -17,6 +20,7 @@ type PreviewAnswers = Pick<
   "completion" | "preferences" | "availabilities"
 > & {
   attempt: string;
+  availabilityMethod?: "daily";
 };
 
 export function newShiftPreview(): string {
@@ -43,12 +47,16 @@ export async function previewPreferences(
       .bind(hash)
       .first<string>("shift_preview");
   const catalogSql = `SELECT json_group_array(json_array(s.id,s.event_date,(${requestableSessionSql})) ORDER BY s.id) AS catalog FROM sessions s`;
-  const [settings, initial, catalog] = await Promise.all([
+  const [settings, initial, catalogState] = await Promise.all([
     getPreferenceWindow(db),
     readState(),
-    db.prepare(catalogSql).first<string>("catalog"),
+    db
+      .prepare(`SELECT (${catalogSql}) AS catalog, (${eventDatesSql}) AS dates`)
+      .first<{ catalog: string; dates: string }>(),
   ]);
-  check(catalog !== null, "開催プログラムを読み込めませんでした", 500);
+  check(catalogState !== null, "開催プログラムを読み込めませんでした", 500);
+  const { catalog, dates: eventDates } = catalogState;
+  const dates: string[] = JSON.parse(eventDates);
   const sessions: [number, string, number][] = JSON.parse(catalog);
   const byId = new Map(
     sessions.map(([id, date, allowed]) => [id, { date, allowed }]),
@@ -69,22 +77,39 @@ export async function previewPreferences(
   const changed =
     "プレビューが更新または終了しました。再読み込みしてください。";
   check(raw, changed, 409);
-  const { attempt, completion, preferences, availabilities }: PreviewAnswers =
-    JSON.parse(raw);
-  const answers = { attempt, completion, preferences, availabilities };
+  const {
+    attempt,
+    completion,
+    preferences,
+    availabilities,
+    availabilityMethod,
+  }: PreviewAnswers = JSON.parse(raw);
+  const answers: PreviewAnswers = {
+    attempt,
+    completion,
+    preferences,
+    availabilities,
+  };
+  if (availabilityMethod === "daily") answers.availabilityMethod = "daily";
   const accepting = mode === "shift" || settings.accepting;
-  const version = digest(JSON.stringify([raw, catalog]));
-  const eligiblePreferences = answers.preferences.filter(
-    (p) => byId.get(p.session_id)?.allowed,
-  );
-  const withdrawnDays = new Set(
-    answers.preferences.flatMap((p) => {
-      const s = byId.get(p.session_id);
-      return s && !s.allowed ? [s.date] : [];
-    }),
-  );
-  if (request.method === "GET")
-    return Response.json({
+  const rangeDay = (range: { start_time: string }) =>
+    eventDateTime(range.start_time).slice(0, 10);
+  function view(saved: string): ShiftPreferences {
+    const availabilities = answers.availabilities.filter((range) =>
+      dates.includes(rangeDay(range)),
+    );
+    const answered = new Set(availabilities.map(rangeDay));
+    const version = digest(JSON.stringify([saved, catalog, eventDates]));
+    const eligiblePreferences = answers.preferences.filter(
+      (p) => byId.get(p.session_id)?.allowed,
+    );
+    const withdrawnDays = new Set(
+      answers.preferences.flatMap((p) => {
+        const s = byId.get(p.session_id);
+        return s && !s.allowed ? [s.date] : [];
+      }),
+    );
+    return {
       accepting,
       showPeriod: settings.showPeriod,
       opensAt: settings.showPeriod ? settings.opensAt : null,
@@ -93,30 +118,63 @@ export async function previewPreferences(
       staffId: null,
       version,
       preferences: eligiblePreferences,
-      availabilities: normalizeAvailabilityRanges(answers.availabilities),
+      availabilities: normalizeAvailabilityRanges(availabilities),
       completion: {
-        ...answers.completion,
+        availability:
+          answers.availabilityMethod === "daily"
+            ? dates.length > 0 && dates.every((date) => answered.has(date))
+            : answers.completion.availability,
         sessionDays: answers.completion.sessionDays.filter(
           (d) => eligibleDays.has(d) && !withdrawnDays.has(d),
         ),
       },
       sessionIds: eligiblePreferences.map((p) => p.session_id),
-    } satisfies ShiftPreferences);
+    };
+  }
+  const current = view(raw);
+  if (request.method === "GET") return Response.json(current);
 
   check(accepting, "セッション希望の受付を停止しています", 409);
   const input = await jsonObject(request);
-  const section = submissionSection(input);
-  check(section !== undefined, "登録する項目を確認してください");
-  check(input.version === version, changed, 409);
-  if (section === "availability") {
+  const { complete: section, availabilityDay } = submissionSection(input);
+  check(
+    availabilityDay !== undefined || section !== undefined,
+    "登録する項目を確認してください",
+  );
+  check(input.version === current.version, changed, 409);
+  if (availabilityDay !== undefined) {
+    check(
+      dates.includes(availabilityDay),
+      "登録されている開催日を確認してください",
+    );
+    const ranges = readRanges(
+      input.availabilities,
+      answers.availabilities,
+      availabilityDay,
+    );
+    answers.availabilities = [
+      ...current.availabilities.filter(
+        (range) => rangeDay(range) !== availabilityDay,
+      ),
+      ...ranges,
+    ];
+    answers.availabilityMethod = "daily";
+  } else if (section === "availability") {
     answers.availabilities = readRanges(
       input.availabilities,
       answers.availabilities,
     );
+    check(
+      answers.availabilities.every((range) =>
+        dates.includes(eventDateTime(range.start_time).slice(0, 10)),
+      ),
+      "登録されている開催日を確認してください",
+    );
+    delete answers.availabilityMethod;
     answers.completion.availability = true;
-  } else {
+  } else if (section !== undefined) {
     const saved = new Map(
-      eligiblePreferences.map((p) => [p.session_id, p.priority]),
+      current.preferences.map((p) => [p.session_id, p.priority]),
     );
     const picks = readPreferences(input, saved);
     const day = new Set(
@@ -142,30 +200,21 @@ export async function previewPreferences(
       ...new Set([...answers.completion.sessionDays, section]),
     ].sort();
   }
-  const dates =
-    section === "availability"
-      ? [
-          ...new Set(
-            answers.availabilities.map((r) =>
-              eventDateTime(r.start_time).slice(0, 10),
-            ),
-          ),
-        ]
-      : [section];
-  const requested = JSON.stringify(dates);
-  const knownDays = `NOT EXISTS (
-    SELECT 1 FROM json_each(?) requested
-    WHERE NOT EXISTS (SELECT 1 FROM event_days d WHERE d.date=requested.value)
-  )`;
-  const [validation, saved] = await db.batch<{ valid: number }>([
-    db.prepare(`SELECT ${knownDays} AS valid`).bind(requested),
-    db
-      .prepare(
-        `UPDATE login_sessions SET shift_preview=? WHERE ${live} AND shift_preview=? AND ${knownDays} AND (${catalogSql})=?`,
-      )
-      .bind(JSON.stringify(answers), hash, raw, requested, catalog),
-  ]);
-  check(validation.results[0].valid, "登録されている開催日を確認してください");
+  const next = JSON.stringify(answers);
+  const write = db
+    .prepare(
+      `UPDATE login_sessions SET shift_preview=? WHERE ${live} AND shift_preview=?
+      AND (${catalogSql})=? AND (${eventDatesSql})=?
+      AND (? OR EXISTS (SELECT 1 FROM app_settings WHERE key='shift_preferences_accepting' AND value='1'))`,
+    )
+    .bind(next, hash, raw, catalog, eventDates, mode === "shift" ? 1 : 0);
+  const [saved] = await guardedBatch(
+    db,
+    [write],
+    fullDayAnswer(input, availabilityDay),
+  );
   check(saved.meta.changes === 1, changed, 409);
-  return new Response(null, { status: 204 });
+  return availabilityDay !== undefined
+    ? Response.json(view(next))
+    : new Response(null, { status: 204 });
 }

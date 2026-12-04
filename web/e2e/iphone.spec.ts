@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, test } from "./fixture";
+import { availabilityEditor, expect, test } from "./fixture";
 
 async function enlargeText(page: Page) {
   await page.setViewportSize({ width: 320, height: 700 });
@@ -48,7 +48,7 @@ async function expectClockEditorToFit(editor: Locator) {
   ).toBeLessThanOrEqual(1);
 }
 
-test(
+availabilityEditor(
   "iPhone volunteers can open their TODO and keep an unfinished time when switching days",
   { tag: "@webkit" },
   async ({ page }) => {
@@ -75,11 +75,18 @@ test(
     await expect(page.getByRole("combobox", { name: "終了の時" })).toHaveValue(
       "18",
     );
-    const submit = page.getByRole("button", { name: "希望時間帯を登録" });
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (
+        new URL(request.url()).pathname === "/api/shift-preferences" &&
+        request.method() === "PUT"
+      )
+        writes.push(request.postDataJSON().availabilityDay);
+    });
     const apply = page.getByRole("button", { name: "適用", exact: true });
     const seventh = days.getByRole("button", { name: /12月7日/ });
     await expect(seventh).toHaveAccessibleName(/未入力/);
-    await expect(submit).toBeDisabled();
+    expect(writes).toEqual([]);
     await page.getByRole("button", { name: "取り消す", exact: true }).tap();
     await expect(seventh).toHaveAccessibleName(/未入力/);
     await expect(
@@ -89,12 +96,12 @@ test(
     await apply.tap();
     await expect(page.getByRole("heading", { name: /12月8日/ })).toBeFocused();
     await expect(seventh).toHaveAccessibleName(/終日活動可能/);
-    await expect(submit).toBeEnabled();
+    expect(writes).toEqual(["2026-12-07"]);
     await seventh.tap();
     await page.getByRole("radio", { name: "時間帯を指定" }).check();
     await startHour.selectOption("11");
     await expect(startMinute).toHaveValue("");
-    await expect(submit).toBeDisabled();
+    expect(writes).toEqual(["2026-12-07"]);
     await days.getByRole("button", { name: /12月8日/ }).tap();
     await days.getByRole("button", { name: /12月7日/ }).tap();
     await expect(startHour).toHaveValue("11");
@@ -102,7 +109,7 @@ test(
     await startMinute.selectOption("20");
     await page.getByRole("combobox", { name: "終了の時" }).selectOption("12");
     await page.getByRole("combobox", { name: "終了の分" }).selectOption("00");
-    await expect(submit).toBeDisabled();
+    expect(writes).toEqual(["2026-12-07"]);
     await expect(
       days.getByRole("button", { name: /12月7日.*終日活動可能/ }),
     ).toBeVisible();
@@ -116,7 +123,7 @@ test(
     await expect(
       days.getByRole("button", { name: /12月7日.*11:20–12:00/ }),
     ).toBeVisible();
-    await expect(submit).toBeEnabled();
+    expect(writes).toEqual(["2026-12-07", "2026-12-07"]);
   },
 );
 
