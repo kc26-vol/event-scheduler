@@ -7,6 +7,10 @@ import {
   write,
   type Bindings,
 } from "./db";
+import {
+  localSpeakerPortrait,
+  officialSpeakerPortrait,
+} from "./speaker-portrait-source";
 import { sessionSourceUrl } from "./session-source";
 import { equal } from "./auth";
 import { DEFAULT_SITE_TITLE } from "./site-title";
@@ -97,8 +101,12 @@ export async function publishing(
     for (const s of data.sessions) {
       for (const entry of [s, ...s.lt_talks])
         entry.speaker_photo_url = publicPhoto(entry.speaker_photo);
-      for (const person of s.speakers ?? [])
-        person.photo_url = publicPhoto(person.photo_url);
+      for (const person of s.speakers ?? []) {
+        const source = officialSpeakerPortrait(person.source_photo_url);
+        person.photo_url =
+          publicPhoto(localSpeakerPortrait(person.photo_url)) || source;
+        if (!source) delete person.source_photo_url;
+      }
     }
     if (path.join("/") === "schedule") return json(data);
     check(
@@ -186,7 +194,18 @@ export async function publishing(
       speaker_title: s.speaker_title,
       speaker_profile: s.speaker_profile,
       speaker_photo: s.speaker_photo,
-      speakers: s.speakers,
+      speakers: s.speakers?.map(
+        ({ name, role, profile_url, photo_url, source_photo_url }) => {
+          const source = officialSpeakerPortrait(source_photo_url);
+          return {
+            name,
+            role,
+            profile_url,
+            photo_url: localSpeakerPortrait(photo_url),
+            ...(source && { source_photo_url: source }),
+          };
+        },
+      ),
       start_time: s.start_time,
       end_time: s.end_time,
       room_id: s.room_id,

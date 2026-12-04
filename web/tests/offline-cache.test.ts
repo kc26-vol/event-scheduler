@@ -25,6 +25,7 @@ function latch() {
 function worker(snapshotScope?: string) {
   let owner: string | null = sessionA;
   let network = true;
+  let revisions = ["abc", "abc"];
   let imagesInFlight = 0,
     peak = 0;
   const calls = new Map<string, number>();
@@ -44,19 +45,26 @@ function worker(snapshotScope?: string) {
       return Response.json(
         {
           maps: [],
-          staffs: [],
+          staffs: Array.from({ length: 8 }, (_, i) => ({
+            photo: "/uploads/p" + i + ".jpg",
+          })),
           sessions: [
             {
+              id: 11,
               lt_talks: [],
-              speakers: Array.from({ length: 12 }, (_, i) => ({
-                photo_url: "/uploads/p" + (i % 8) + ".jpg",
+              speakers: revisions.map((revision) => ({
+                source_photo_url:
+                  "https://avatars.sched.co/a/bc/100001/avatar.jpg?" + revision,
               })),
             },
           ],
         },
         { headers: { "X-Offline-Scope": snapshotScope ?? owner ?? "" } },
       );
-    if (path.startsWith("/uploads/")) {
+    if (
+      path.startsWith("/uploads/") ||
+      path.startsWith("/api/speaker-portrait/")
+    ) {
       const requestedBy = owner;
       imagesInFlight++;
       peak = Math.max(peak, imagesInFlight);
@@ -66,7 +74,9 @@ function worker(snapshotScope?: string) {
       await images.promise;
       imagesInFlight--;
       return new Response("image for " + requestedBy, {
-        headers: { "Content-Type": "image/jpeg" },
+        headers: {
+          "Content-Type": path.endsWith(".webp") ? "image/webp" : "image/jpeg",
+        },
       });
     }
     return new Response();
@@ -85,6 +95,10 @@ function worker(snapshotScope?: string) {
       }
       const storage = map;
       return {
+        keys: async () =>
+          [...storage.keys()].map((path) => new Request(origin + path)),
+        delete: async (request: string | { url: string }) =>
+          storage.delete(pageUrl(request)),
         match: async (r: string | { url: string }) =>
           storage.get(pageUrl(r))?.clone(),
         put: async (r: string | { url: string }, response: Response) => {
@@ -134,6 +148,9 @@ function worker(snapshotScope?: string) {
   return {
     calls,
     cacheStore,
+    changeCredits: (next: string[]) => {
+      revisions = next;
+    },
     activate() {
       let activated!: Promise<void>;
       observers.get("activate")!({
@@ -246,4 +263,36 @@ test("activating the new workspace format removes prior private snapshots before
   w.cacheStore.set("unrelated", new Map());
   await w.activate();
   assert.deepEqual([...w.cacheStore.keys()], ["unrelated"]);
+});
+
+test("offline speaker variants share a download across credits and serve high-density requests only in the authenticated scope", async () => {
+  const w = worker();
+  w.finishImages();
+  await w.save();
+  const path = "/api/speaker-portrait/11/";
+  assert.equal(w.calls.get(path + "0/64.webp"), 1);
+  assert.equal(w.calls.get(path + "1/64.webp"), undefined);
+  w.setNetwork(false);
+  for (const file of ["0/64.webp", "1/128.webp"]) {
+    const response = await w.visit(path + file, "cors");
+    assert.equal(response.headers.get("Content-Type"), "image/webp");
+    assert.equal(await response.text(), "image for " + sessionA);
+  }
+  w.setOwner(sessionB);
+  await assert.rejects(w.visit(path + "1/128.webp", "cors"));
+});
+
+test("refreshing the program replaces reassigned credit portraits and removes stale positions from offline storage", async () => {
+  const w = worker();
+  const first = "/api/speaker-portrait/11/0/64.webp";
+  w.finishImages();
+  await w.save();
+  await w.save();
+  assert.equal(w.calls.get(first), 1);
+  w.changeCredits(["def"]);
+  await w.save();
+  assert.equal(w.calls.get(first), 2);
+  w.setNetwork(false);
+  assert.equal((await w.visit(first, "cors")).status, 200);
+  await assert.rejects(w.visit("/api/speaker-portrait/11/1/128.webp", "cors"));
 });

@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urljoin
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 from zoneinfo import ZoneInfo
 
@@ -20,6 +20,7 @@ from PIL import Image, ImageOps
 SCHED_HOST = "ossjapan2026.sched.com"
 SCHED = "https://" + SCHED_HOST
 SCHED_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+SCHED_PORTRAIT = re.compile(r"https://avatars\.sched\.co/[0-9a-f]/[0-9a-f]{2}/[0-9]{6,8}/avatar\.jpg\?[0-9a-f]{3}")
 JST = ZoneInfo("Asia/Tokyo")
 
 
@@ -59,7 +60,7 @@ class Credits(HTMLParser):
             self.avatar_owner = href
         elif self.person_card and self.avatar_owner and tag == "img":
             src = urljoin(SCHED, attrs.get("src", ""))
-            if re.fullmatch(r"https://avatars\.sched\.co/[\w/-]+/avatar\.jpg(?:\?[\w.-]+)?", src):
+            if SCHED_PORTRAIT.fullmatch(src):
                 self.photo = src
         elif self.person_card and tag == "h2":
             self.name_heading = True
@@ -199,27 +200,39 @@ def program(calendar, listing):
     }
 
 
-def open_official(url, accept):
-    return urlopen(Request(url, headers={
+class DirectPortrait(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_official(url, accept, opener=urlopen):
+    return opener(Request(url, headers={
         "User-Agent": "Event-Scheduler/1.0 (OSS Japan program importer)",
         "Accept": accept,
     }), timeout=30)
 
 
 def download_photo(url):
-    with open_official(url, "image/*") as response:
+    if not SCHED_PORTRAIT.fullmatch(url):
+        raise ValueError("Invalid official portrait URL")
+    with open_official(url, "image/*", build_opener(DirectPortrait).open) as response:
         content = response.read(10 * 1024 * 1024 + 1)
     if len(content) > 10 * 1024 * 1024:
         raise ValueError(f"Portrait is too large: {url}")
+    return content
+
+
+def portrait_webp(content):
     with Image.open(BytesIO(content)) as image:
         if image.format not in ("JPEG", "PNG", "WEBP", "GIF"):
-            raise ValueError(f"Invalid portrait format: {url}")
-        portrait = ImageOps.exif_transpose(image).convert("RGBA")
-        portrait.thumbnail((512, 512), Image.Resampling.LANCZOS)
-        result = Image.new("RGB", portrait.size, "white")
-        result.paste(portrait, mask=portrait.getchannel("A"))
+            raise ValueError("Unexpected portrait image format")
+        portrait = ImageOps.exif_transpose(image)
+        portrait.thumbnail((256, 256), Image.Resampling.LANCZOS)
+        # Rebuild pixels so the original's EXIF/location metadata is never embedded.
+        pixels = Image.new("RGBA", portrait.size)
+        pixels.paste(portrait.convert("RGBA"))
         output = BytesIO()
-        result.save(output, "JPEG", quality=90, optimize=True)
+        pixels.save(output, "WEBP", quality=82, method=6)
         return output.getvalue()
 
 
@@ -229,21 +242,20 @@ def write_archive(destination, data, read_photo=download_photo):
     paths, files = {}, {}
     speakers = [p for s in data["sessions"] for p in s.get("speakers", []) if p["photo_url"]]
     urls = list(dict.fromkeys(p["photo_url"] for p in speakers))
+    def fetch_portrait(url):
+        if not SCHED_PORTRAIT.fullmatch(url):
+            raise ValueError("Invalid official portrait URL")
+        return portrait_webp(read_photo(url))
+
     with ThreadPoolExecutor(max_workers=6) as pool:
-        for url, photo in zip(urls, pool.map(read_photo, urls), strict=True):
-            if not 3 < len(photo) <= 2 * 1024 * 1024:
-                raise ValueError(f"Invalid portrait size: {url}")
-            if photo.startswith(b"\xff\xd8\xff"):
-                ext = "jpg"
-            elif photo.startswith(b"\x89PNG\r\n\x1a\n"):
-                ext = "png"
-            else:
-                raise ValueError(f"Unexpected portrait format: {url}")
-            path = "uploads/sched-" + sha256(photo).hexdigest() + "." + ext
+        for url, photo in zip(urls, pool.map(fetch_portrait, urls), strict=True):
+            path = "uploads/sched-" + sha256(photo).hexdigest() + ".webp"
             paths[url] = "/" + path
             files[path] = photo
     for speaker in speakers:
-        speaker["photo_url"] = paths[speaker["photo_url"]]
+        source = speaker["photo_url"]
+        speaker["photo_url"] = paths[source]
+        speaker["source_photo_url"] = source
     files["data.json"] = json.dumps(data, ensure_ascii=False).encode("utf-8")
     if sum(map(len, files.values())) > 32 * 1024 * 1024:
         raise ValueError("Program exceeds the scheduler's 32 MiB ZIP restore limit")

@@ -6,6 +6,10 @@ import { strFromU8, unzipSync } from "fflate";
 import { getPlatformProxy } from "wrangler";
 import { check, write, type Bindings, type Row } from "../lib/db";
 import { validSessionExternalId } from "../lib/session-source";
+import {
+  isWebpImage,
+  officialSpeakerPortrait,
+} from "../lib/speaker-portrait-source";
 import { sessionSpeakers } from "../lib/session-speakers";
 import type { SessionSpeaker } from "../lib/types";
 
@@ -22,7 +26,7 @@ export async function importOssjSpeakers(env: Bindings, archive: Uint8Array) {
       check(expanded <= maxBytes, "Expanded ZIP exceeds 32 MiB");
       return (
         entry.name === "data.json" ||
-        /^uploads\/sched-[a-f0-9]{64}\.(jpg|png)$/.test(entry.name)
+        /^uploads\/sched-[a-f0-9]{64}\.(jpg|png|webp)$/.test(entry.name)
       );
     },
   });
@@ -130,16 +134,18 @@ export async function importOssjSpeakers(env: Bindings, archive: Uint8Array) {
       String(session.speakers_json),
     );
     const merged = speakers.map((person) => {
-      if (person.photo_url) {
-        photos.add(person.photo_url.slice(1));
-        return person;
-      }
+      if (person.photo_url) photos.add(person.photo_url.slice(1));
       const previous = existing.find(
         (p) => p.profile_url === person.profile_url,
       );
-      return previous?.photo_url
-        ? { ...person, photo_url: previous.photo_url }
-        : person;
+      const source =
+        person.source_photo_url ||
+        officialSpeakerPortrait(previous?.source_photo_url);
+      return {
+        ...person,
+        photo_url: person.photo_url || previous?.photo_url || "",
+        ...(source && { source_photo_url: source }),
+      };
     });
     if (JSON.stringify(existing) !== JSON.stringify(merged)) {
       changes.push(
@@ -159,14 +165,16 @@ export async function importOssjSpeakers(env: Bindings, archive: Uint8Array) {
     const png = Buffer.from(bytes.subarray(0, 8)).equals(
       Buffer.from("89504e470d0a1a0a", "hex"),
     );
+    const ext = jpeg ? "jpg" : png ? "png" : isWebpImage(bytes) ? "webp" : "";
     check(
-      (jpeg || png) &&
-        key === "uploads/sched-" + hash + (jpeg ? ".jpg" : ".png"),
+      ext && key === "uploads/sched-" + hash + "." + ext,
       "Portrait file does not match its content address",
     );
     if (!(await env.STORAGE.head(key)))
       await env.STORAGE.put(key, new Uint8Array(bytes).buffer, {
-        httpMetadata: { contentType: jpeg ? "image/jpeg" : "image/png" },
+        httpMetadata: {
+          contentType: "image/" + (ext === "jpg" ? "jpeg" : ext),
+        },
       });
   }
   if (changes.length)

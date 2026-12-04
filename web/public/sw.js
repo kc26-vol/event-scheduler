@@ -1,11 +1,16 @@
 // Only the read-only schedule is available offline. Private caches belong to a login.
 const PREFIX = "scheduler-next-";
 const STATIC = PREFIX + "static-v4";
-const PRIVATE = PREFIX + "staff-v4-";
+const PRIVATE = PREFIX + "staff-v5-";
 const SNAPSHOT = "/api/offline";
 const asset = (path) =>
   path.startsWith("/_next/static/") || path.startsWith("/icons/");
-const photo = (path) => /^\/uploads\/[\w.-]+$/.test(path);
+const upload = (path) => /^\/uploads\/[\w.-]+$/.test(path);
+const portrait = (path) =>
+  /^\/api\/speaker-portrait\/[1-9]\d*\/(?:0|[1-9]\d*)\/(?:64|128)\.webp$/.test(
+    path,
+  );
+const photo = (path) => upload(path) || portrait(path);
 const participantPage = (path) =>
   /^\/(?:|schedule|staff-detail|venue|help|sessions\/[1-9]\d*|staffs\/\d+|rooms\/\d+\/roster)$/.test(
     path,
@@ -111,35 +116,86 @@ async function saveSchedule(session, signal) {
       if (!(await shared.match(path))) await shared.add(path).catch(() => {});
     }
 
-    const pictures = new Set(
-      [
-        ...data.maps.map((m) => m.image),
-        ...data.staffs.map((s) => s.photo),
-        ...data.sessions.flatMap((s) => [
-          s.speaker_photo,
-          ...(s.speakers ?? []).map((speaker) => speaker.photo_url),
-          ...s.lt_talks.map((t) => t.speaker_photo),
-        ]),
-      ].filter((path) => path && photo(path)),
-    );
+    const pictures = new Map();
+    const active = new Map();
+    function add(path, source = null, fallback = null) {
+      if (!path || !photo(path)) return;
+      const key = source || path;
+      const group = pictures.get(key) || { paths: new Set(), source, fallback };
+      group.paths.add(path);
+      pictures.set(key, group);
+      if (source) active.set(path, source);
+    }
+    for (const map of data.maps) add(map.image);
+    for (const staff of data.staffs) add(staff.photo);
+    for (const session of data.sessions) {
+      const credits = session.speakers || [];
+      if (!credits.some((c) => c.photo_url === session.speaker_photo))
+        add(session.speaker_photo);
+      for (const talk of session.lt_talks) add(talk.speaker_photo);
+      for (const [index, credit] of credits.entries()) {
+        if (!credit.photo_url && !credit.source_photo_url) continue;
+        const path =
+          "/api/speaker-portrait/" + session.id + "/" + index + "/64.webp";
+        const source = encodeURIComponent(
+          JSON.stringify([credit.photo_url, credit.source_photo_url]),
+        );
+        add(path, source, upload(credit.photo_url) ? credit.photo_url : null);
+      }
+    }
+    // Credit positions can be reassigned when the program is updated.
+    for (const key of await cache.keys()) {
+      const path = new URL(key.url).pathname;
+      if (
+        portrait(path) &&
+        (await cache.match(key))?.headers.get("X-Offline-Portrait") !==
+          active.get(path)
+      )
+        await cache.delete(key);
+    }
     const remaining = pictures.values();
     async function savePictures() {
-      for (const path of remaining) {
+      for (const { paths, source, fallback } of remaining) {
         if (!(await isCurrent())) return;
-        if (await cache.match(path)) continue;
-        const image = await fetch(path, options).catch(() => null);
+        const pending = [];
+        let saved;
+        for (const path of paths) {
+          const existing = await cache.match(path);
+          if (existing) saved = existing;
+          else pending.push(path);
+        }
+        if (!pending.length) continue;
+        const picture =
+          saved || (await fetch(pending[0], options).catch(() => null));
         if (!(await isCurrent())) return;
-        if (!image) return;
-        if (image.status === 401 || (image.redirected && denied(image))) {
+        if (!picture) continue;
+        if (denied(picture)) {
           await invalidate();
           return;
         }
         if (
-          image.ok &&
-          !image.redirected &&
-          image.headers.get("Content-Type")?.startsWith("image/")
-        )
-          await cache.put(path, image).catch(() => {});
+          !picture.ok ||
+          picture.redirected ||
+          !picture.headers.get("Content-Type")?.startsWith("image/")
+        ) {
+          // If local transformation is unavailable, retain the existing local portrait offline.
+          if (fallback && !(await cache.match(fallback))) {
+            const raw = await fetch(fallback, options).catch(() => null);
+            if (
+              raw?.ok &&
+              !raw.redirected &&
+              raw.headers.get("Content-Type")?.startsWith("image/") &&
+              (await isCurrent())
+            )
+              await cache.put(fallback, raw).catch(() => {});
+          }
+          continue;
+        }
+        const headers = new Headers(picture.headers);
+        if (source) headers.set("X-Offline-Portrait", source);
+        const stored = new Response(picture.body, { headers });
+        for (const path of pending)
+          await cache.put(path, stored.clone()).catch(() => {});
       }
     }
     await Promise.all(
@@ -154,10 +210,14 @@ async function saveSchedule(session, signal) {
 async function fallback(path, page, session, previous) {
   if (!session || authRequests || generation !== previous) return;
   const key = page ? "/" : photo(path) ? path : SNAPSHOT;
-  const saved = await caches.match(key, {
+  let saved = await caches.match(key, {
     cacheName: PRIVATE + session,
     ignoreVary: page,
   });
+  if (!saved && portrait(path) && path.endsWith("/128.webp"))
+    saved = await caches.match(path.replace(/128\.webp$/, "64.webp"), {
+      cacheName: PRIVATE + session,
+    });
   if (!saved || (await scope()) !== session || previous !== generation) return;
   if (!page) return saved;
   const headers = new Headers(saved.headers);

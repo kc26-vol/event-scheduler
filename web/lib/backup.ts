@@ -16,6 +16,7 @@ import {
 import { durationRange, fields } from "./resources";
 import { overlapsAllHands } from "./assign";
 import type { Session } from "./types";
+import { isWebpImage } from "./speaker-portrait-source";
 import { sessionSpeakers } from "./session-speakers";
 import { memberHeadline } from "./member-profile";
 import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
@@ -138,6 +139,10 @@ export async function restore(env: Bindings, file: File, revision: number) {
       Array.isArray(data.staffs),
     "バージョン6のイベントバックアップを指定してください",
   );
+  for (const [filename, bytes] of Object.entries(files)) {
+    if (filename.toLowerCase().endsWith(".webp"))
+      check(isWebpImage(bytes), "WebP 画像の形式を確認してください");
+  }
   const uploads = new Map(
     Object.keys(files)
       .filter((k) => k !== "data.json")
