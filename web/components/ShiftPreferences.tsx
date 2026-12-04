@@ -10,6 +10,7 @@ import type {
 } from "@/lib/shift-preferences";
 import type {ActivityDay} from "@/lib/activity-days";
 import {isNonparticipatingDay} from "@/lib/activity-timeline";
+import { activityTimestamp } from "@/lib/event-time";
 import type {Session, Staff} from "@/lib/types";
 import {
   canRequestSession,
@@ -180,30 +181,34 @@ function ReceptionBadge({ accepting }: { accepting: boolean }) {
 function ReceptionPeriod({ saved }: { saved: PreferenceWindow }) {
   if (!saved.showPeriod || !saved.opensAt || !saved.closesAt) return null;
   const bounds = [
-    { label: "開始", value: saved.opensAt },
-    { label: "締切", value: saved.closesAt },
+    { label: "開始", date: new Date(activityTimestamp(saved.opensAt)) },
+    { label: "締切", date: new Date(activityTimestamp(saved.closesAt)) },
   ];
+  if (bounds.some(({ date }) => !Number.isFinite(date.getTime()))) return null;
   return (
-    <div className={homeStyles.period} role="group" aria-label="受付期間（日本時間）">
+    <div
+      className={homeStyles.period}
+      role="group"
+      aria-label="受付期間（日本時間）"
+    >
       <div className={homeStyles.periodHeading}>
         <WorkspaceIcon name="schedule" />
-        <span>受付期間 <small>日本時間</small></span>
+        <span>
+          受付期間 <small>日本時間</small>
+        </span>
       </div>
       <dl className={homeStyles.periodBounds}>
-        {bounds.map(({ label, value }) => {
-          const date = new Date(value);
-          return (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>
-                <time dateTime={value}>
-                  <span>{periodDate.format(date)}</span>{" "}
-                  <span>{periodClock.format(date)}</span>
-                </time>
-              </dd>
-            </div>
-          );
-        })}
+        {bounds.map(({ label, date }) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              <time dateTime={date.toISOString()}>
+                <span>{periodDate.format(date)}</span>{" "}
+                <span>{periodClock.format(date)}</span>
+              </time>
+            </dd>
+          </div>
+        ))}
       </dl>
     </div>
   );
