@@ -3,7 +3,7 @@
 import { VenueLabel } from "./VenueLabel";
 
 import { useState, type ReactNode } from "react";
-import type { Session } from "@/lib/types";
+import type { Category, Session } from "@/lib/types";
 import styles from "./CompactSessionTable.module.css";
 
 type Props = {
@@ -17,7 +17,13 @@ type Props = {
   extraColumn?: { label: string; render: (row: Session) => ReactNode };
   rowAction?: (row: Session) => ReactNode;
   emptyNoun?: string;
+  /** Shows a category filter, labelled from these registered categories. */
+  categories?: Category[];
 };
+
+function categoryFilterValue(category: string | null | undefined) {
+  return category ? "key:" + category : "unset";
+}
 
 function displayDate(day: string) {
   const [year, month, date] = day.split("-");
@@ -46,8 +52,10 @@ export default function CompactSessionTable({
   extraColumn,
   rowAction,
   emptyNoun = "セッション",
+  categories,
 }: Props) {
   const [date, setDate] = useState("");
+  const [category, setCategory] = useState("");
   const [room, setRoom] = useState("");
   const [search, setSearch] = useState("");
   const days = [
@@ -58,11 +66,30 @@ export default function CompactSessionTable({
       rows.map((row) => [row.room_id, row.room?.name || "未設定"]),
     ).entries(),
   ].sort((a, b) => a[1].localeCompare(b[1], "ja"));
+  const labels = new Map(categories?.map((c) => [c.key, c] as const));
+  const categoryOptions = [...new Set(rows.map((row) => row.category || ""))]
+    .map((key) => ({
+      // The empty option value means "all", so encode a missing category apart from it.
+      value: categoryFilterValue(key),
+      label:
+        key === "overall"
+          ? "全体活動"
+          : labels.get(key)?.label || key || "未設定",
+      order: labels.get(key)?.order ?? Number.MAX_SAFE_INTEGER,
+    }))
+    .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, "ja"));
+  // A bulk change can empty the filtered category; then the filter no longer applies.
+  const activeCategory = categoryOptions.some((o) => o.value === category)
+    ? category
+    : "";
   const query = search.trim().toLocaleLowerCase("ja");
   const visible = rows.filter(
     (row) =>
       (!date || row.start_time.startsWith(date)) &&
       (!room || String(row.room_id) === room) &&
+      (!categories ||
+        !activeCategory ||
+        categoryFilterValue(row.category) === activeCategory) &&
       (!query ||
         [row.title, row.speaker, row.room?.name].some((value) =>
           value?.toLocaleLowerCase("ja").includes(query),
@@ -122,6 +149,24 @@ export default function CompactSessionTable({
             ))}
           </select>
         </label>
+        {categories && (
+          <label>
+            カテゴリ
+            <select
+              value={activeCategory}
+              onChange={(event) =>
+                changeFilter(setCategory, event.target.value)
+              }
+            >
+              <option value="">すべてのカテゴリ</option>
+              {categoryOptions.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {toolbarAction && (
           <div className={styles.toolbarAction}>{toolbarAction}</div>
         )}

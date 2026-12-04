@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { check, HttpError, type Bindings } from "./db";
+import { notBuiltinCategorySql } from "./builtin-categories";
 
 export type Account = {
   id: number;
@@ -230,7 +231,7 @@ async function initializeNewEvent(db: D1Database, sessionHash: string) {
       .prepare(
         `INSERT OR IGNORE INTO app_settings(key,value) SELECT 'setup_completed',? WHERE
       NOT EXISTS(SELECT 1 FROM rooms) AND NOT EXISTS(SELECT 1 FROM sessions) AND NOT EXISTS(SELECT 1 FROM staffs)
-      AND NOT EXISTS(SELECT 1 FROM categories) AND NOT EXISTS(SELECT 1 FROM session_groups)
+      AND NOT EXISTS(SELECT 1 FROM categories WHERE ${notBuiltinCategorySql}) AND NOT EXISTS(SELECT 1 FROM session_groups)
       AND NOT EXISTS(SELECT 1 FROM venue_maps) AND NOT EXISTS(SELECT 1 FROM app_settings)`,
       )
       .bind(sessionHash),

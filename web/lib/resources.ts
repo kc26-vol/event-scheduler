@@ -28,6 +28,7 @@ import {
   preferenceWindowGuard,
 } from "./shift-preferences";
 import { canRequestSession, requestableSessionSql } from "./preference-days";
+import { isBuiltinCategory } from "./builtin-categories";
 import {
   activityTimestamp,
   isNonparticipatingDay,
@@ -545,6 +546,62 @@ export async function resources(
     }
     return json({ updated: changed.length });
   }
+  if (resource === "sessions" && part === "category" && !sub) {
+    check(staffId === undefined, "管理者権限が必要です", 403);
+    check(method === "PATCH", "Method not allowed", 405);
+    const body = await bodyOf(req);
+    const category = body?.category;
+    check(
+      typeof category === "string" &&
+        (category === "overall" ||
+          data.categories.some((c) => c.key === category)),
+      "変更先のカテゴリを選んでください",
+    );
+    check(
+      Array.isArray(body.changes) && body.changes.length,
+      "変更する枠を選んでください",
+    );
+    const byId = new Map(data.sessions.map((s) => [s.id, s]));
+    const ids = new Set<number>();
+    for (const change of body.changes) {
+      check(
+        change &&
+          Number.isSafeInteger(change.id) &&
+          change.id > 0 &&
+          // Imported rows can lack a category.
+          (typeof change.previous_category === "string" ||
+            change.previous_category === null) &&
+          !ids.has(change.id),
+        "対象の枠とカテゴリを確認してください",
+      );
+      const session = byId.get(change.id);
+      check(
+        session && (session.category ?? null) === change.previous_category,
+        "枠またはカテゴリが変更されました。再読み込みしてください",
+        409,
+      );
+      // Same rule as editing one frame: shift frames do not become all-hands activities.
+      check(
+        category !== "overall" ||
+          sessionKind(session) !== "volunteer" ||
+          session.category === "overall",
+        "運営シフト枠のカテゴリを確認してください",
+      );
+      ids.add(change.id);
+    }
+    const changed = [...ids].filter(
+      (id) => byId.get(id)!.category !== category,
+    );
+    if (changed.length)
+      await write(db, version, [
+        db
+          .prepare(
+            "UPDATE sessions SET category=? WHERE id IN (SELECT value FROM json_each(?))",
+          )
+          .bind(category, JSON.stringify(changed)),
+      ]);
+    return json({ updated: changed.length });
+  }
   if (
     resource === "sessions" &&
     part === "calc-required-staff" &&
@@ -820,11 +877,16 @@ export async function resources(
     } else {
       if (resource === "rooms")
         check(record!.name !== "全体", "全体は削除できません");
-      if (resource === "categories")
+      if (resource === "categories") {
+        check(
+          !isBuiltinCategory(record!.key),
+          "組み込みカテゴリは削除できません",
+        );
         check(
           !data.sessions.some((s) => s.category === record!.key),
           "使用中のカテゴリです",
         );
+      }
       changes.push(db.prepare("DELETE FROM " + table + " WHERE id=?").bind(id));
     }
     await write(db, version, changes);
@@ -930,6 +992,11 @@ export async function resources(
     check(
       merged.name && merged.name !== "全体" && record?.name !== "全体",
       "この部屋名は使用できません",
+    );
+  if (table === "categories")
+    check(
+      !isBuiltinCategory(record?.key) || merged.key === record!.key,
+      "組み込みカテゴリのキーは変更できません",
     );
   if (table === "categories" && !merged.key) {
     let suffix = 1;

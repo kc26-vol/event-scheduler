@@ -4,6 +4,7 @@ import {
   assignmentExclusions,
 } from "./activity-timeline";
 import { sessionKind, type Session, type Staff } from "./types";
+import { GENERAL_CATEGORY, isBuiltinCategory } from "./builtin-categories";
 
 type Pair = { session_id: number; staff_id: number; role: string };
 type Options = {
@@ -51,7 +52,8 @@ export function permittedRoles(
 ) {
   const role =
     data.categories.some((c) => c.key === session.category) ||
-    (sessionKind(session) === "volunteer" && session.category === "general")
+    (sessionKind(session) === "volunteer" &&
+      session.category === GENERAL_CATEGORY)
       ? session.category
       : "session";
   const linked = (key: string, id: string) => {
@@ -62,8 +64,14 @@ export function permittedRoles(
       return [];
     }
   };
+  // Built-in categories resolved to "session" before they were registered (all
+  // but shift frames in general). Staff and role links for it remain eligible.
+  const legacy =
+    isBuiltinCategory(role) &&
+    !(sessionKind(session) === "volunteer" && role === GENERAL_CATEGORY);
   return [
     role,
+    ...(legacy ? ["session", ...linked("category_role_links", "session")] : []),
     ...linked("category_role_links", role),
     ...linked("group_role_links", String(session.group_id)),
   ];

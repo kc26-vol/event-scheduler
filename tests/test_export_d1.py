@@ -51,7 +51,7 @@ def test_current_event_round_trip(tmp_path):
         create_current_schema(restored)
         restored.executescript(output.read_text())
         for table in (
-            "event_days", "session_groups", "rooms", "sessions", "session_external_ids", "staffs",
+            "event_days", "session_groups", "categories", "rooms", "sessions", "session_external_ids", "staffs",
             "staff_availability_days", "staff_availability_windows", "staff_preferred_sessions",
             "staff_blocked_sessions", "staff_availability_submissions", "staff_shift_day_submissions", "assignments",
         ):
@@ -68,6 +68,26 @@ def test_current_event_round_trip(tmp_path):
         assert not restored.execute("PRAGMA foreign_key_check").fetchall()
     with pytest.raises(FileExistsError):
         export(source, output)
+
+
+def test_legacy_categories_replace_the_registered_builtin_categories(tmp_path):
+    source = tmp_path / "source.sqlite"
+    output = tmp_path / "event.sql"
+    with sqlite3.connect(source) as db:
+        create_current_schema(db)
+        # A database from before built-ins were registered can reuse their row IDs.
+        db.executescript("""
+            DELETE FROM categories;
+            INSERT INTO categories(id,key,label,"order") VALUES(1,'desk','Desk',1);
+        """)
+    export(source, output)
+    with sqlite3.connect(":memory:") as restored:
+        create_current_schema(restored)
+        restored.executescript(output.read_text())
+        assert [k for (k,) in restored.execute('SELECT key FROM categories ORDER BY "order",id')] == [
+            "general", "tech", "workshop", "keynote", "lt", "panel", "desk"
+        ]
+        assert restored.execute("SELECT id FROM categories WHERE key='desk'").fetchone() == (1,)
 
 
 def test_old_schema_fails_before_publishing(tmp_path):

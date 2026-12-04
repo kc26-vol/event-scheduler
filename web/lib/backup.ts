@@ -24,6 +24,7 @@ import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
 import { eventDayRecord } from "./event-days";
 import { validSessionExternalId } from "./session-source";
 import { stagingMailboxKey } from "./staging-mail";
+import { ensureBuiltinCategories } from "./builtin-categories";
 
 const safeImage = /^uploads\/[\w.-]+\.(jpg|jpeg|gif|webp|png)$/i;
 const maxBytes = 32 * 1024 * 1024;
@@ -209,6 +210,8 @@ export async function restore(env: Bindings, file: File, revision: number) {
     "session_groups",
   ] as const)
     for (const r of data[t] ?? []) add(t, r);
+  // Backups taken before built-in categories were registered do not contain them.
+  changes.push(...ensureBuiltinCategories(db));
   for (const s of data.sessions) {
     const format = s?.program_format === undefined ? "other" : s.program_format;
     check(

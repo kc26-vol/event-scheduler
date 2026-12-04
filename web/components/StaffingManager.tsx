@@ -8,6 +8,9 @@ import CompactSessionTable from "./CompactSessionTable";
 import { Dialog } from "./Dialog";
 import { api, ApiError, type Task } from "./client";
 import styles from "./StaffingManager.module.css";
+import { CategoryDialog } from "./CategoryDialog";
+import { BUILTIN_CATEGORIES, GENERAL_CATEGORY } from "@/lib/builtin-categories";
+import { useDialogTask, type DialogActions } from "./dialog-task";
 
 type Props = {
   path: string;
@@ -19,6 +22,7 @@ type Props = {
 
 type Editor =
   | { type: "capacity"; targets: Session[] }
+  | { type: "category"; targets: Session[] }
   | { type: "shift"; session?: Session };
 
 function capacityLabel(value: number) {
@@ -79,6 +83,7 @@ export default function StaffingManager({
         tableLabel={volunteer ? "運営シフト枠一覧" : "セッションの必要人数一覧"}
         emptyNoun={volunteer ? "運営シフト枠" : "セッション"}
         rows={rows}
+        categories={data.categories}
         selectedIds={selected}
         onSelectionChange={setSelected}
         onOpen={(s) =>
@@ -132,24 +137,41 @@ export default function StaffingManager({
             </button>
           ) : undefined
         }
-        selectionActions={(ids) => (
-          <button
-            type="button"
-            onClick={() =>
-              open({
-                type: "capacity",
-                targets: rows.filter((s) => ids.includes(s.id)),
-              })
-            }
-          >
-            選択した{ids.length}件の必要人数を設定
-          </button>
-        )}
+        selectionActions={(ids) => {
+          const targets = rows.filter((s) => ids.includes(s.id));
+          return (
+            <>
+              <button
+                type="button"
+                onClick={() => open({ type: "capacity", targets })}
+              >
+                選択した{ids.length}件の必要人数を設定
+              </button>
+              <button
+                type="button"
+                className="light"
+                onClick={() => open({ type: "category", targets })}
+              >
+                選択した{ids.length}件のカテゴリを変更
+              </button>
+            </>
+          );
+        }}
       />
       {editor?.type === "capacity" && (
         <CapacityDialog
           targets={editor.targets}
           assigned={assigned}
+          task={task}
+          feedback={feedback}
+          close={close}
+          saved={saved}
+        />
+      )}
+      {editor?.type === "category" && (
+        <CategoryDialog
+          targets={editor.targets}
+          data={data}
           task={task}
           feedback={feedback}
           close={close}
@@ -168,50 +190,6 @@ export default function StaffingManager({
       )}
     </section>
   );
-}
-
-type DialogActions = {
-  feedback: ReactNode;
-  task: Task;
-  close: () => void;
-  saved: () => void;
-};
-
-function useDialogTask(task: Task, close: () => void, saved: () => void) {
-  const locked = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const [written, setWritten] = useState(false);
-  async function run(
-    operation: () => Promise<unknown>,
-    message: string,
-    mutates = true,
-  ) {
-    if (locked.current) return;
-    locked.current = true;
-    setBusy(true);
-    try {
-      if (
-        await task(async () => {
-          await operation();
-          // If the following workspace reload fails, retry only the read.
-          if (mutates) setWritten(true);
-        }, message)
-      )
-        saved();
-    } finally {
-      locked.current = false;
-      setBusy(false);
-    }
-  }
-  return {
-    busy,
-    written,
-    run,
-    close: () => {
-      if (!locked.current) close();
-    },
-    refresh: () => run(async () => {}, "最新の一覧を読み込みました", false),
-  };
 }
 
 function CapacityDialog({
@@ -379,7 +357,7 @@ function ShiftDialog({
   const dialog = useDialogTask(task, close, saved);
   const { busy, written } = dialog;
   const categories = new Map([
-    ["general", "一般"],
+    [GENERAL_CATEGORY, BUILTIN_CATEGORIES[0].label],
     ...data.categories
       .filter((c) => c.key !== "overall")
       .map((c) => [c.key, c.label] as const),
@@ -535,7 +513,7 @@ function ShiftDialog({
             カテゴリ
             <select
               name="category"
-              defaultValue={session?.category ?? "general"}
+              defaultValue={session?.category ?? GENERAL_CATEGORY}
             >
               {Array.from(categories, ([k, l]) => (
                 <option key={k} value={k}>
