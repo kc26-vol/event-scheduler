@@ -223,6 +223,9 @@ async function verifyPreferenceDrafts(page, date) {
     await start.waitFor();
     assert.equal(await start.inputValue(), "09");
     await page.getByRole("radio", { name: "この日は参加しない" }).check();
+    assert.match(await day.getAttribute("aria-label"), /未入力/);
+    assert.ok(await save.isDisabled());
+    await page.getByRole("button", { name: "適用", exact: true }).click();
     assert.match(await day.getAttribute("aria-label"), /参加なし/);
     assert.ok(await save.isEnabled());
 
@@ -830,13 +833,10 @@ async function verifyShiftPreferences(
     assert.equal(await detailBar.count(), 1);
   }
   await dayRow(firstEventDay).waitFor();
+  await detailBar.waitFor();
+  assert.equal(await dayRow(firstEventDay).getAttribute("aria-expanded"), "true");
   await verifyPreferenceDrafts(staffPage, firstEventDay);
   await assertSimpleEntry(staffPage);
-  assert.equal(await detailBar.count(), 0);
-  assert.equal(
-    await dayRow(firstEventDay).getAttribute("aria-expanded"),
-    "false",
-  );
   assert.equal(await timeline.getByRole("listitem").count(), 2);
   await chooseActivityDay(firstEventDay);
   assert.equal(await staffPage.locator('input[type="date"]').count(), 0);
@@ -913,6 +913,7 @@ async function verifyShiftPreferences(
   assert.equal(await midnightDetails.count(), 0);
   assert.ok(await submitHours.isDisabled());
   await applyTime.click();
+  await chooseActivityDay(firstEventDay);
   await midnightDetails.click();
   await staffPage
     .locator(".availability-list")
@@ -942,6 +943,7 @@ async function verifyShiftPreferences(
   await startTime.select("09:00");
   await endTime.select("10:40");
   await applyTime.click();
+  await chooseActivityDay(firstEventDay);
   await startTime.select("10:30");
   await endTime.select("11:20");
   await detailBar.getByText("09:00–10:40", { exact: true }).waitFor();
@@ -949,6 +951,7 @@ async function verifyShiftPreferences(
   await startTime.select("10:30");
   await endTime.select("11:00");
   await applyTime.click();
+  await chooseActivityDay(firstEventDay);
   await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
   assert.match(
     await dayRow(firstEventDay).getAttribute("aria-label"),
@@ -993,18 +996,24 @@ async function verifyShiftPreferences(
   await allDay.check();
   assert.equal(await startTime.hour.count(), 0);
   assert.equal(await endTime.hour.count(), 0);
+  assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /未入力/);
+  await applyTime.click();
+  const pendingHeading = staffPage.getByRole("heading", {
+    name: new RegExp(forDay(firstEventDay)),
+  });
+  await pendingHeading.waitFor();
+  assert.ok(await pendingHeading.evaluate((heading) => heading === document.activeElement));
   assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /参加なし/);
-  await detailBar.getByText("参加なし", { exact: true }).waitFor();
   assert.ok(
     await staffPage.getByRole("button", { name: submitTimes }).isDisabled(),
   );
-  await chooseActivityDay(firstEventDay);
   assert.ok(await removeTime.isChecked());
   assert.equal(await startTime.value(), "10:00");
   await endTime.select("10:30");
   await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
   assert.ok(await submitHours.isDisabled());
   await applyTime.click();
+  await chooseActivityDay(firstEventDay);
   await detailBar
     .getByText("09:00–10:00、10:30–11:00", { exact: true })
     .waitFor();
@@ -1063,7 +1072,12 @@ async function verifyShiftPreferences(
   await fullDay.check();
   assert.equal(await startTime.value(), "07:15");
   assert.equal(await endTime.value(), "19:15");
-  await detailBar.getByText("07:15–19:15", { exact: true }).waitFor();
+  await detailBar.getByText("参加なし", { exact: true }).waitFor();
+  await applyTime.click();
+  const updateHours = staffPage.getByRole("button", { name: "希望時間帯を更新", exact: true });
+  await updateHours.waitFor();
+  assert.ok(await updateHours.evaluate((button) => button === document.activeElement));
+  assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /終日活動可能/);
   await submitPreferenceTask(staffPage, "希望時間帯を更新", firstDayPath);
   await staffPage.goto(url + availabilityPath);
   await chooseActivityDay(secondEventDay);

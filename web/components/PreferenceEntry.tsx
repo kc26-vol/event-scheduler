@@ -2,7 +2,7 @@
 
 import { VenueLabel } from "./VenueLabel";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ActivityDay } from "@/lib/activity-days";
 import { dayAnswer, rangesOnDay } from "@/lib/activity-timeline";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -256,6 +256,8 @@ function EntryForm({
   );
   const [timeEditorKey, setTimeEditorKey] = useState(0);
   const saveAttempt = useRef(0);
+  const finalActions = useRef<HTMLDivElement>(null);
+  const [focusFinalAction, setFocusFinalAction] = useState(false);
   const [missingDayWarning, setMissingDayWarning] = useState<{
     dates: string[];
     attempt: number;
@@ -276,6 +278,15 @@ function EntryForm({
   const { ranges } = current;
   const choices = saved.accepting ? current.choices : baseline.choices;
   const disabled = !online || busy || stale;
+  useLayoutEffect(() => {
+    if (!focusFinalAction || pendingDays) return;
+    if (saved.accepting && !disabled) {
+      const action = finalActions.current?.querySelector<HTMLElement>("button:not([disabled]), a[href]");
+      action?.focus({ preventScroll: true });
+      action?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    }
+    setFocusFinalAction(false);
+  }, [focusFinalAction, pendingDays, saved.accepting, disabled]);
   const nextHref = next ? preferenceHref(next) : "/";
   const nextLabel = !next
     ? "マイページに戻る"
@@ -363,7 +374,7 @@ function EntryForm({
       }
       setMessage(
         !next
-          ? "セッション希望の登録が完了しました。"
+          ? availability ? "希望時間帯を保存しました。" : "セッション希望の登録が完了しました。"
           : "保存しました。次の項目に進むには、再読み込みしてください。",
       );
     } catch (e) {
@@ -414,17 +425,17 @@ function EntryForm({
           {(saved.accepting || editing) && (
             <div hidden={!saved.accepting}>
               <p className={styles.hint}>
-                日付ごとに活動希望を選び、最後に「希望時間帯を{action}」を押してください。未入力の日があっても保存できます（日本時間）。
+                日ごとの希望を選び、「適用」で次の日に進みます。最後に「希望時間帯を{action}」で保存してください。未入力の日があっても保存できます（日本時間）。
               </p>
               <AvailabilityInput
                 key={timeEditorKey}
                 days={eventDates}
-                registered={done}
                 missingDayWarning={missingDayWarning}
                 showRangeDetails
                 ranges={ranges}
                 disabled={disabled || !saved.accepting}
                 onPendingDaysChange={rememberTime}
+                onAllDaysApplied={() => setFocusFinalAction(true)}
                 onApply={(ranges) => update({ ranges })}
               />
             </div>
@@ -434,7 +445,6 @@ function EntryForm({
               key="read-only"
               days={eventDates}
               ranges={baseline.ranges}
-              registered={done}
               showRangeDetails
             />
           )}
@@ -492,7 +502,7 @@ function EntryForm({
               {draft && "（未保存）"}
             </span>
           )}
-          <div className={styles.actions}>
+          <div ref={finalActions} className={styles.actions}>
             {done && !draft && !pendingDays ? (
               <a className={styles.primary} href={nextHref}>
                 {nextLabel}
@@ -575,6 +585,9 @@ export function PreferenceEntry({
       stepper.current?.focus();
     }
   }, [step]);
+  const savedAvailabilityLabel = activityDays.some(
+    (day) => !dayAnswer(day, rangesOnDay(day.date, saved.availabilities)),
+  ) ? "保存済み・未入力あり" : "保存済み";
   const days = preferenceDays(sessions);
   const steps = ["availability", ...days];
   const isDone = (item: string) =>
@@ -606,6 +619,9 @@ export function PreferenceEntry({
           ) : (
             <a href={preferenceHref("availability")}>
               <small>ステップ1</small> 希望時間帯
+              {saved.completion.availability && (
+                <span className={styles.savedStep}>{savedAvailabilityLabel}</span>
+              )}
             </a>
           )}
         </li>

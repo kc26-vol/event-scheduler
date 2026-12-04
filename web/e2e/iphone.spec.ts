@@ -75,12 +75,23 @@ test(
     await expect(page.getByRole("combobox", { name: "終了の時" })).toHaveValue(
       "18",
     );
-    await expect(
-      days.getByRole("button", { name: /12月7日.*終日活動可能/ }),
-    ).toBeVisible();
-    await page.getByRole("radio", { name: "時間帯を指定" }).check();
     const submit = page.getByRole("button", { name: "希望時間帯を登録" });
+    const apply = page.getByRole("button", { name: "適用", exact: true });
+    const seventh = days.getByRole("button", { name: /12月7日/ });
+    await expect(seventh).toHaveAccessibleName(/未入力/);
+    await expect(submit).toBeDisabled();
+    await page.getByRole("button", { name: "取り消す", exact: true }).tap();
+    await expect(seventh).toHaveAccessibleName(/未入力/);
+    await expect(
+      page.getByRole("radio", { name: "終日活動可能" }),
+    ).not.toBeChecked();
+    await page.getByRole("radio", { name: "終日活動可能" }).check();
+    await apply.tap();
+    await expect(page.getByRole("heading", { name: /12月8日/ })).toBeFocused();
+    await expect(seventh).toHaveAccessibleName(/終日活動可能/);
     await expect(submit).toBeEnabled();
+    await seventh.tap();
+    await page.getByRole("radio", { name: "時間帯を指定" }).check();
     await startHour.selectOption("11");
     await expect(startMinute).toHaveValue("");
     await expect(submit).toBeDisabled();
@@ -98,7 +109,6 @@ test(
     await expectClockEditorToFit(
       page.getByRole("group", { name: "日ごとの活動希望" }),
     );
-    const apply = page.getByRole("button", { name: "適用", exact: true });
     const box = await apply.boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(44);
     expect(box!.width).toBeGreaterThanOrEqual(44);

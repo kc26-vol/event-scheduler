@@ -106,10 +106,28 @@ test.describe("availability with no English assessment", () => {
         { number: 10, start: "09:10", end: "12:20" },
         { number: 11, start: "13:20", end: "16:30" },
       ];
+      const submit = page.getByRole("button", {
+        name: /^希望時間帯を(登録|更新)$/,
+      });
       for (const { number, start, end } of extras) {
-        await days
-          .getByRole("button", { name: new RegExp("12月" + number + "日") })
-          .click();
+        const dateHeading = editor.getByRole("heading", {
+          name: new RegExp("12月" + number + "日"),
+        });
+        await expect(dateHeading).toBeVisible();
+        if (number === 11) {
+          await expect(dateHeading).toBeFocused();
+          await expect(dateHeading).toBeInViewport({ ratio: 1 });
+          await expect
+            .poll(() =>
+              dateHeading.evaluate((heading) => {
+                const { x, y, width, height } = heading.getBoundingClientRect();
+                return heading.contains(
+                  document.elementFromPoint(x + width / 2, y + height / 2),
+                );
+              }),
+            )
+            .toBe(true);
+        }
         await editor.getByRole("radio", { name: "時間帯を指定" }).check();
         await editor
           .getByRole("combobox", { name: "開始の時" })
@@ -140,9 +158,9 @@ test.describe("availability with no English assessment", () => {
           new URL(r.url()).pathname === "/api/shift-preferences" &&
           r.method() === "PUT",
       );
-      await page
-        .getByRole("button", { name: /^希望時間帯を(登録|更新)$/ })
-        .click();
+      await expect(submit).toBeFocused();
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      await submit.click();
       expect((await write).postDataJSON()).not.toHaveProperty("englishLevel");
       await expect(page).toHaveURL(/shift-preferences\?day=/);
       const saved = await read<ShiftPreferences>(page.request, live);
@@ -260,13 +278,21 @@ test.describe("administrator's private shift preview", () => {
       await noEnglishQuestion(page);
       const days = page.getByRole("region", { name: "日付別の希望時間帯" });
       const first = days.getByRole("button", { name: /12月6日/ });
+      await expect(first).toHaveAttribute("aria-expanded", "true");
       await first.click();
+      await expect(first).toHaveAttribute("aria-expanded", "true");
       await page.getByRole("radio", { name: "この日は参加しない" }).check();
+      const submit = page.getByRole("button", { name: "希望時間帯を登録" });
+      await expect(first).toHaveAccessibleName(/未入力/);
+      await expect(submit).toBeDisabled();
+      await page.getByRole("button", { name: "適用", exact: true }).click();
       await expect(first).toHaveAccessibleName(/参加なし/);
+      await expect(
+        page.getByRole("heading", { name: /12月7日/ }),
+      ).toBeFocused();
       expect(
         (await read<ShiftPreferences>(page.request, preview)).availabilities,
       ).toEqual([]);
-      const submit = page.getByRole("button", { name: "希望時間帯を登録" });
       await expect(submit).toBeEnabled();
       await submit.click();
       const missing = days.locator('button[data-missing="true"]');
@@ -280,6 +306,11 @@ test.describe("administrator's private shift preview", () => {
       expect(saved.availabilities).toHaveLength(1);
       expect(saved).not.toHaveProperty("englishLevel");
       await expect(missing).toHaveCount(0, { timeout: 10000 });
+      await page.reload();
+      await expect(first).toHaveAccessibleName(/参加なし/);
+      await expect(
+        days.getByRole("button", { name: /12月7日/ }),
+      ).toHaveAttribute("aria-expanded", "true");
       await page.getByRole("link", { name: "セッション希望の登録へ" }).click();
       await expect(page).toHaveURL(/shift-preferences\?day=/);
       await page.goto("/profile");

@@ -36,6 +36,11 @@
   background: var(--primary);
   color: var(--on-primary);
 }
+.savedStep {
+  color: var(--success);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
 .stepper a {
   color: inherit;
   text-underline-offset: 0.2em;

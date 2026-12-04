@@ -85,12 +85,18 @@ test(
     });
     const days = editor.getByRole("region", { name: "日付別の希望時間帯" });
     await expect(days.getByRole("button")).toHaveCount(6);
-    await days.getByRole("button", { name: /12月6日/ }).tap();
+    const sixth = days.getByRole("button", { name: /12月6日/ });
+    await expect(sixth).toHaveAttribute("aria-expanded", "true");
+    const apply = editor.getByRole("button", { name: "適用", exact: true });
     await editor.getByRole("radio", { name: "この日は参加しない" }).check();
+    await expect(sixth).toHaveAccessibleName(/未入力/);
+    await apply.tap();
+    await expect(
+      editor.getByRole("heading", { name: /12月7日/ }),
+    ).toBeFocused();
     await expect(
       days.getByRole("button", { name: /12月6日.*参加なし/ }),
     ).toBeVisible();
-    await days.getByRole("button", { name: /12月7日/ }).tap();
     await editor.getByRole("radio", { name: "時間帯を指定" }).check();
     await editor.getByRole("combobox", { name: "開始の時" }).selectOption("09");
     await editor.getByRole("combobox", { name: "開始の分" }).selectOption("00");
@@ -99,7 +105,11 @@ test(
     await expect(
       days.getByRole("button", { name: /12月7日.*未入力/ }),
     ).toBeVisible();
-    await editor.getByRole("button", { name: "適用", exact: true }).tap();
+    await apply.tap();
+    await expect(
+      editor.getByRole("heading", { name: /12月8日/ }),
+    ).toBeFocused();
+    await days.getByRole("button", { name: /12月7日/ }).tap();
     await expect(
       days.getByRole("button", { name: /12月6日.*参加なし/ }),
     ).toBeVisible();
@@ -118,6 +128,11 @@ test(
     // Missing or changed baselines have already failed the comparison above.
     if (test.info().errors.length === 0) {
       await editor.getByRole("radio", { name: "終日活動可能" }).check();
+      await expect(
+        schedule.getByText("09:00–10:00", { exact: true }),
+      ).toBeVisible();
+      await apply.tap();
+      await days.getByRole("button", { name: /12月7日/ }).tap();
       await expect(
         days.getByRole("button", { name: /12月7日.*終日活動可能/ }),
       ).toBeVisible();

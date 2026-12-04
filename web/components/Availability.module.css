@@ -42,9 +42,14 @@
   border-radius: 8px;
 }
 .detail h3 {
+  scroll-margin-block: 4rem;
   margin: 0;
   color: var(--primary-ink);
   font-size: 1rem;
+}
+.detail h3:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
 }
 .meeting {
   display: grid;
