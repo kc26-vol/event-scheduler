@@ -494,7 +494,7 @@ export function AvailabilityInput({
               {day.notes && <span>{day.notes}</span>}
             </p>
           )}
-          <DayScheduleBar day={day} ranges={ranges} />
+          <DayScheduleBar key={date} day={day} ranges={ranges} />
           {scheduleConflict?.date === date && (
             <div>
               <p role="alert">{scheduleConflict.message}</p>

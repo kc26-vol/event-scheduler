@@ -300,7 +300,7 @@ function EntryForm({
     if (saved.accepting && !disabled) {
       const action = finalActions.current?.querySelector<HTMLElement>("button:not([disabled]), a[href]");
       action?.focus({ preventScroll: true });
-      action?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      action?.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     }
     setFocusFinalAction(false);
   }, [focusFinalAction, pendingDays, saved.accepting, disabled]);
