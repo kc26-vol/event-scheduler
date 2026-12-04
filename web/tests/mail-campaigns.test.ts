@@ -47,6 +47,9 @@ async function setup(t: TestContext) {
       "INSERT INTO staff_availability_submissions(staff_id) VALUES(31),(32),(33)",
     ),
     env.DB.prepare(
+      "INSERT INTO staff_availability_days(staff_id,event_date,answer) SELECT sub.staff_id,d.date,'nonparticipating' FROM staff_availability_submissions sub CROSS JOIN event_days d",
+    ),
+    env.DB.prepare(
       "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(31,'2026-12-06'),(32,'2026-12-06'),(33,'2026-12-06')",
     ),
     env.DB.prepare(

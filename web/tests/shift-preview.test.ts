@@ -71,6 +71,11 @@ test("an admin can complete an isolated shift preview while real reception is cl
       end_time: "2030-03-01T16:00",
       kind: "available",
     },
+    {
+      start_time: "2030-03-02T00:00",
+      end_time: "2030-03-03T00:00",
+      kind: "unavailable",
+    },
   ];
   async function complete(cookie: string, input: unknown) {
     const saved = await request(env, path, "PUT", input, cookie);
@@ -102,6 +107,7 @@ test("an admin can complete an isolated shift preview while real reception is cl
     availabilities: [
       { ...availability[0], start_time: "2030-03-01T13:00" },
       { ...availability[0], end_time: "2030-03-01T13:20" },
+      availability[1],
     ],
   });
   assert.deepEqual(withTimes.availabilities, availability);
@@ -224,6 +230,9 @@ test("an existing development staff-view session can start or resume the recepti
   await env.DB.prepare(
     "INSERT INTO login_accounts(email,role) VALUES('preview@example.test','admin')",
   ).run();
+  await env.DB.prepare(
+    "INSERT INTO event_days(date) VALUES('2030-03-01')",
+  ).run();
   const login = await loginFixture(env.DB, "preview@example.test");
   async function switchView(path: string, cookie: string) {
     const result = await request(
@@ -268,7 +277,13 @@ test("an existing development staff-view session can start or resume the recepti
     {
       complete: "availability",
       version: initial.version,
-      availabilities: [],
+      availabilities: [
+        {
+          kind: "available",
+          start_time: "2030-03-01T09:00",
+          end_time: "2030-03-01T10:00",
+        },
+      ],
     },
     forced,
   );
@@ -279,6 +294,12 @@ test("an existing development staff-view session can start or resume the recepti
   ).json<ShiftPreferences>();
   assert.equal(data.accepting, false);
   assert.equal(data.completion.availability, true);
+  await env.DB.prepare("INSERT INTO event_days(date) VALUES('2030-03-02')").run();
+  const partial = await (
+    await request(env, path, "GET", undefined, back)
+  ).json<ShiftPreferences>();
+  assert.equal(partial.completion.availability, false);
+  assert.deepEqual(partial.availabilities, data.availabilities);
 });
 
 test("an administrator's daily applies persist across preview reads without editing the linked staff member", async (t) => {

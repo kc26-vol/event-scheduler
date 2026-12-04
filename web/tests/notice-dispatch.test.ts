@@ -162,6 +162,10 @@ test("send rechecks consent, live owner, member link and incomplete reminder inc
     recipient(db, "r", "new-owner@example.test"),
     recipient(db, "r", "guest@example.test"),
     recipient(db, "r", "operator@example.test", 1),
+    db.prepare("INSERT INTO event_days(date) VALUES('2030-03-01')"),
+    db.prepare(
+      "INSERT INTO staff_availability_days(staff_id,event_date,answer) VALUES(1,'2030-03-01','nonparticipating')",
+    ),
     db.prepare(
       "INSERT INTO staff_availability_submissions(staff_id) VALUES(1)",
     ),

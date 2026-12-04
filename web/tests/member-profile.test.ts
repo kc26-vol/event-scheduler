@@ -432,10 +432,21 @@ test("each member chooses which links others can see; roster IDs cannot be chang
   });
 });
 
+const submittedHours = [
+  {
+    kind: "available",
+    start_time: "2030-03-01T09:00",
+    end_time: "2030-03-01T10:00",
+  },
+];
+
 test("staff can submit their hours without an English level and only administrators can change that level", async (t) => {
   const { env, alice, bob, admin } = await setup(t);
   await env.DB.prepare(
     "INSERT INTO app_settings(key,value) VALUES('shift_preferences_accepting','1')",
+  ).run();
+  await env.DB.prepare(
+    "INSERT INTO event_days(date) VALUES('2030-03-01')",
   ).run();
   const staffPath = "/api/staffs/1";
   const hoursPath = "/api/shift-preferences";
@@ -448,7 +459,7 @@ test("staff can submit their hours without an English level and only administrat
   const submission = {
     version: hours.version,
     complete: "availability",
-    availabilities: [],
+    availabilities: submittedHours,
   };
   assert.equal(hours.completion.availability, false);
   assert.equal(
@@ -548,9 +559,12 @@ test("an existing administrator preview keeps its submitted hours without exposi
   const cookie = admin + "; " + toggle.headers.getSetCookie()[0].split(";")[0];
   const tokenHash = digest(admin.slice("es_session=".length));
   await env.DB.prepare(
-    "UPDATE login_sessions SET shift_preview=json_set(shift_preview,'$.englishLevel','business','$.completion.availability',json('true')) WHERE token_hash=?",
+    "INSERT INTO event_days(date) VALUES('2030-03-01')",
+  ).run();
+  await env.DB.prepare(
+    "UPDATE login_sessions SET shift_preview=json_set(shift_preview,'$.englishLevel','business','$.completion.availability',json('true'),'$.availabilities',json(?)) WHERE token_hash=?",
   )
-    .bind(tokenHash)
+    .bind(JSON.stringify(submittedHours), tokenHash)
     .run();
   const path = "/api/shift-preferences";
   const previous = await (
@@ -558,6 +572,7 @@ test("an existing administrator preview keeps its submitted hours without exposi
   ).json<import("../lib/shift-preferences").ShiftPreferences>();
   assert.equal("englishLevel" in previous, false);
   assert.equal(previous.completion.availability, true);
+  assert.deepEqual(previous.availabilities, submittedHours);
   const profile = await read(env, cookie);
   assert.ok(profile.member);
   assert.equal("englishLevel" in profile.member, false);

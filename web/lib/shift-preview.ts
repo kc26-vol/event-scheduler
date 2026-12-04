@@ -122,9 +122,8 @@ export async function previewPreferences(
       availabilities: normalizeAvailabilityRanges(availabilities),
       completion: {
         availability:
-          answers.availabilityMethod === "daily"
-            ? dates.length > 0 && dates.every((date) => answered.has(date))
-            : answers.completion.availability,
+          (answers.availabilityMethod === "daily" || answers.completion.availability) &&
+          dates.length > 0 && dates.every((date) => answered.has(date)),
         sessionDays: answers.completion.sessionDays.filter(
           (d) => eligibleDays.has(d) && !withdrawnDays.has(d),
         ),
