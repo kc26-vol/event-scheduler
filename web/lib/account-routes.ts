@@ -1,4 +1,5 @@
 import { check, HttpError, type Bindings } from "./db";
+import { appOrigin, isLocalHttp } from "./app-origin";
 import { finishGithub, githubBrowserCookie, startGithub } from "./github-oauth";
 import {
   type Account,
@@ -32,22 +33,6 @@ const json = (value: unknown, status = 200, headers = new Headers()) => {
   headers.set("Cache-Control", "no-store");
   return Response.json(value, { status, headers });
 };
-function isLocalHttp(url: URL | null) {
-  return (
-    url?.protocol === "http:" &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-  );
-}
-function origin(env: Bindings) {
-  check(env.APP_ORIGIN, "APP_ORIGIN が未設定です", 503);
-  const base = new URL(env.APP_ORIGIN);
-  check(
-    base.protocol === "https:" || isLocalHttp(base),
-    "公開 URL を確認してください",
-    503,
-  );
-  return base.origin;
-}
 async function body(req: Request) {
   check(
     req.headers.get("content-type")?.split(";")[0].trim() ===
@@ -70,7 +55,7 @@ async function sendLoginLink(
   const raw = token(),
     stamp = now(),
     hash = digest(raw),
-    base = origin(env);
+    base = appOrigin(env);
   const result = await env.DB.prepare(
     `INSERT INTO login_links(token_hash,account_id,sent_at,expires_at,email)
     SELECT ?,a.id,?,?,e.email FROM login_account_emails e JOIN login_accounts a ON a.id=e.account_id WHERE e.email=? AND a.active=1
@@ -183,7 +168,7 @@ export async function accountRoute(
     return new Response(null, { status: 303, headers });
   }
   if (action === "github-callback" && req.method === "GET")
-    return finishGithub(req, env, origin(env) + "/auth/github-callback");
+    return finishGithub(req, env, appOrigin(env) + "/auth/github-callback");
   if (action === "line-callback" && req.method === "GET") {
     const params = new URL(req.url).searchParams;
     const headers = new Headers({
@@ -243,7 +228,7 @@ export async function accountRoute(
       stage = "provider";
       const subject = await verifyLine(
         env,
-        origin(env) + "/auth/line-callback",
+        appOrigin(env) + "/auth/line-callback",
         code,
         row.nonce,
       );
@@ -332,7 +317,7 @@ export async function accountRoute(
   if (action === "github-start")
     return startGithub(
       env,
-      origin(env) + "/auth/github-callback",
+      appOrigin(env) + "/auth/github-callback",
       await linkSession(req, env, data),
     );
   if (action === "line-start") {
@@ -343,7 +328,7 @@ export async function accountRoute(
       stamp = now();
     const url = lineAuthorize(
       env,
-      origin(env) + "/auth/line-callback",
+      appOrigin(env) + "/auth/line-callback",
       state,
       nonce,
     );

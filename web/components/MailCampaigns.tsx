@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { MailKind, MailPreview, MailTemplate } from "@/lib/mail-campaigns";
 import { api, ApiError } from "./client";
 import { Dialog } from "./Dialog";
+import { MailRecipientList, MailRosterPicker } from "./MailRecipientList";
 import MailCampaignHistory from "./MailCampaignHistory";
 import NotificationPreferences from "./NotificationPreferences";
 import { useWorkspaceConnection, WorkspaceShell } from "./WorkspaceShell";
@@ -19,15 +20,38 @@ const criteria: Record<MailKind, string> = {
   reminder:
     "希望時間帯の登録、またはいずれかの日のシフト希望の提出が済んでいないスタッフが対象です。",
 };
-type Audience = { scope: "roster" | "manual" | "combined"; emails: string[] };
-type Checked = { data: MailPreview; audience: Audience; requestId: string };
-const exclusions: Record<string, string> = {
-  opted_out: "本人が配信を停止",
-  admin_stopped: "管理者が配信を停止",
-  inactive: "無効なアカウント",
-  removed: "削除された宛先",
-  completed: "希望を提出済み",
+type Audience = {
+  scope: "roster" | "manual" | "combined";
+  emails: string[];
+  excludedEmails: string[];
 };
+type Checked = { data: MailPreview; audience: Audience; requestId: string };
+
+function addressesFromInput(input: string) {
+  return [
+    ...new Set(
+      input
+        .trim()
+        .toLowerCase()
+        .split(/[\s,;、，；]+/u)
+        .filter(Boolean),
+    ),
+  ];
+}
+
+function DeliveryText({ data }: { data: MailPreview }) {
+  const { deliveryText, myPageLink, myPageLinkStart } = data;
+  const end = myPageLinkStart + myPageLink.length;
+  return (
+    <p>
+      {deliveryText.slice(0, myPageLinkStart)}
+      <a href={myPageLink} target="_blank" rel="noopener noreferrer">
+        {myPageLink}
+      </a>
+      {deliveryText.slice(end)}
+    </p>
+  );
+}
 
 function previousAttempt(kind: MailKind, token: string) {
   try {
@@ -40,112 +64,15 @@ function previousAttempt(kind: MailKind, token: string) {
   return crypto.randomUUID();
 }
 
-function PreviewRecipients({ data }: { data: MailPreview }) {
-  const [filter, setFilter] = useState("all");
-  const [search, setSearch] = useState("");
-  const query = search.trim().toLowerCase();
-  const rows = data.recipients.filter(
-    (r) =>
-      (filter === "all" || r.eligible === (filter === "yes")) &&
-      (r.email + " " + r.name).toLowerCase().includes(query),
-  );
-  return (
-    <div className={css.recipients}>
-      <div className={css.counts} aria-label="宛先の集計">
-        <span>
-          <strong>{data.addresses}</strong> 送信先
-        </span>
-        <span>登録スタッフ {data.rosterPeople}人</span>
-        <span>名簿外 {data.manualAddresses}件</span>
-        <span>対象外 {data.skipped}件</span>
-      </div>
-      <div className={css.filters}>
-        <label>
-          宛先を検索
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="氏名・メールアドレス"
-          />
-        </label>
-        <div className={css.field}>
-          <label htmlFor={`mail-filter-${data.template.kind}`}>
-            表示する宛先
-          </label>
-          <select
-            id={`mail-filter-${data.template.kind}`}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="all">すべて</option>
-            <option value="yes">送信対象</option>
-            <option value="no">対象外</option>
-          </select>
-        </div>
-      </div>
-      <div
-        className={css.tableScroll}
-        role="region"
-        aria-label="プレビューの宛先一覧"
-        tabIndex={0}
-      >
-        <table className={css.table}>
-          <caption className={css.visuallyHidden}>確認した宛先</caption>
-          <thead>
-            <tr>
-              <th scope="col">宛先</th>
-              <th scope="col">配信判定</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.email}>
-                <td>
-                  <strong>
-                    {r.name ||
-                      (r.source === "manual" ? "手入力の宛先" : "登録アドレス")}
-                  </strong>
-                  <span className={css.email}>{r.email}</span>
-                </td>
-                <td>
-                  <span
-                    className={css.tag}
-                    data-tone={r.eligible ? "positive" : "muted"}
-                  >
-                    {r.eligible ? "送信対象" : "対象外"}
-                  </span>
-                  <small>
-                    {r.reason
-                      ? (exclusions[r.reason] ?? "受付対象外")
-                      : r.source === "manual"
-                        ? "手入力"
-                        : "名簿のアドレス"}
-                  </small>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!rows.length && (
-          <p className={css.empty}>
-            {data.recipients.length
-              ? "条件に一致する宛先はありません。"
-              : "宛先はありません。"}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function Composer({
   kind,
   online,
+  active,
   onQueued,
 }: {
   kind: MailKind;
   online: boolean;
+  active: boolean;
   onQueued: (id: string) => void;
 }) {
   const [template, setTemplate] = useState<MailTemplate | null>(null);
@@ -153,15 +80,19 @@ function Composer({
   const [text, setText] = useState("");
   const [roster, setRoster] = useState(true);
   const [manual, setManual] = useState("");
+  const [emails, setEmails] = useState<string[]>([]);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [previewError, setPreviewError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [loadingRecipients, setLoadingRecipients] = useState(false);
   const [checked, setChecked] = useState<Checked | null>(null);
-  const [confirm, setConfirm] = useState(false);
+  const [confirmation, setConfirmation] = useState<Checked | null>(null);
   const [outdated, setOutdated] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const lock = useRef(false);
   const [generation, setGeneration] = useState(0);
-  const previewHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     let current = true;
     setError("");
@@ -182,34 +113,94 @@ function Composer({
       current = false;
     };
   }, [kind, generation]);
-  useEffect(() => {
-    if (checked) previewHeading.current?.focus();
-  }, [checked]);
   const dirty =
     template && (subject !== template.subject || text !== template.text);
-  const emails = [
-    ...new Set(
-      manual
-        .trim()
-        .toLowerCase()
-        .split(/[\s,;、，；]+/u)
-        .filter(Boolean),
-    ),
-  ];
-  const audience: Audience = {
-    scope: roster ? (emails.length ? "combined" : "roster") : "manual",
-    emails,
-  };
-  const invalid = emails.some(
-    (e) =>
-      !/^\S+@[^@\s]+\.[^@\s]+$/.test(e) ||
-      e.indexOf("@") !== e.lastIndexOf("@"),
+  const audience = useMemo<Audience>(
+    () => ({
+      scope: roster ? (emails.length ? "combined" : "roster") : "manual",
+      emails,
+      excludedEmails: roster
+        ? excluded
+        : excluded.filter((email) => emails.includes(email)),
+    }),
+    [roster, emails, excluded],
   );
+  const hasCandidates = roster || !!emails.length;
+  const version = template?.version;
+  useEffect(() => {
+    if (!active || !online || !hasCandidates || version === undefined) return;
+    let current = true;
+    setLoadingRecipients(true);
+    setPreviewError("");
+    api<MailPreview>(base + "/preview/" + kind, "POST", audience)
+      .then((data) => {
+        if (!current) return;
+        setChecked({
+          data,
+          audience,
+          requestId: previousAttempt(kind, data.token),
+        });
+        if (data.template.version !== version) setOutdated(true);
+      })
+      .catch((e) => {
+        if (current) {
+          setChecked(null);
+          setPreviewError(e.message);
+        }
+      })
+      .finally(() => {
+        if (current) setLoadingRecipients(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [active, online, audience, hasCandidates, kind, refresh, version]);
+
+  const pending = addressesFromInput(manual);
+  const invalid = pending.some(
+    (email) =>
+      email.length > 254 ||
+      !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/u.test(email) ||
+      /[\x00-\x1f\x7f]/u.test(email),
+  );
+  const ready =
+    checked &&
+    checked.audience === audience &&
+    hasCandidates &&
+    checked.data.template.version === version &&
+    !loadingRecipients &&
+    !previewError;
+  const visible =
+    hasCandidates && checked && roster === (checked.audience.scope !== "manual")
+      ? checked.data
+      : null;
   function changed() {
-    setChecked(null);
-    setConfirm(false);
+    setConfirmation(null);
     setNotice("");
     setError("");
+  }
+  function addAddresses(addresses: string[]) {
+    if (!addresses.length) return;
+    changed();
+    const added = new Set(addresses);
+    const newEmails = addresses.filter((email) => !emails.includes(email));
+    const restored = excluded.some((email) => added.has(email));
+    if (newEmails.length) setEmails((previous) => [...previous, ...newEmails]);
+    if (restored)
+      setExcluded((previous) => previous.filter((email) => !added.has(email)));
+    setNotice(
+      newEmails.length || restored
+        ? "宛先の選択を更新しました。"
+        : "入力した宛先は一覧に含まれています。",
+    );
+  }
+  function toggleAddress(email: string, include: boolean) {
+    changed();
+    setExcluded((previous) =>
+      include
+        ? previous.filter((item) => item !== email)
+        : [...new Set([...previous, email])],
+    );
   }
   async function run(name: string, job: () => Promise<void>) {
     if (lock.current) return;
@@ -246,54 +237,38 @@ function Composer({
       }
     });
   }
-  async function preview() {
-    await run("preview", async () => {
-      setChecked(null);
-      const data = await api<MailPreview>(
-        base + "/preview/" + kind,
-        "POST",
-        audience,
-      );
-      setTemplate(data.template);
-      setSubject(data.template.subject);
-      setText(data.template.text);
-      setChecked({
-        data,
-        audience,
-        requestId: previousAttempt(kind, data.token),
-      });
-    });
-  }
   async function send() {
-    if (!checked || !checked.data.addresses || !confirm || !online) return;
+    if (!confirmation || !confirmation.data.addresses || !online) return;
+    const reviewed = confirmation;
     await run("send", async () => {
       try {
         try {
           sessionStorage.setItem(
             "mail-send-" + kind,
             JSON.stringify({
-              token: checked.data.token,
-              requestId: checked.requestId,
+              token: reviewed.data.token,
+              requestId: reviewed.requestId,
             }),
           );
         } catch {}
         const result = await api<{ id: string }>(base, "POST", {
           kind,
-          token: checked.data.token,
-          requestId: checked.requestId,
+          token: reviewed.data.token,
+          requestId: reviewed.requestId,
           confirmed: true,
-          ...checked.audience,
+          ...reviewed.audience,
         });
         try {
           sessionStorage.removeItem("mail-send-" + kind);
         } catch {}
-        setConfirm(false);
+        setConfirmation(null);
         setChecked(null);
         onQueued(result.id);
       } catch (e) {
-        setConfirm(false);
+        setConfirmation(null);
         if (e instanceof ApiError && e.status === 409) {
           setChecked(null);
+          setRefresh((n) => n + 1);
         }
         if (!(e instanceof ApiError))
           throw new Error(
@@ -343,6 +318,9 @@ function Composer({
                 }}
               />
             </div>
+            <p className={css.note}>
+              本文にマイページへのリンクがなければ、送信時に末尾に追加します。
+            </p>
             <div className={css.actions}>
               <button
                 className="light"
@@ -374,98 +352,140 @@ function Composer({
         <section className={css.panel} aria-label="送信先の指定">
           <h2>送信先</h2>
           <div className={css.segment} role="group" aria-label="宛先の指定方法">
-            <button
-              aria-pressed={roster}
-              disabled={!!busy}
-              onClick={() => {
-                changed();
-                setRoster(true);
-              }}
-            >
-              名簿の対象者を含める
-            </button>
-            <button
-              aria-pressed={!roster}
-              disabled={!!busy}
-              onClick={() => {
-                changed();
-                setRoster(false);
-              }}
-            >
-              手入力のみ
-            </button>
+            {(
+              [
+                [true, "名簿の対象者全員"],
+                [false, "個別に選ぶ"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={roster === value}
+                disabled={disabled}
+                onClick={() => {
+                  changed();
+                  setRoster(value);
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          {roster && (
+          {roster ? (
             <p className={css.note}>
-              {criteria[kind]} 複数の登録アドレスには、それぞれ配信します。
+              {criteria[kind]}{" "}
+              各スタッフの登録アドレスごとに送信先を調整できます。
             </p>
+          ) : (
+            <MailRosterPicker
+              kind={kind}
+              online={online && active}
+              disabled={disabled}
+              selected={emails.filter((email) => !excluded.includes(email))}
+              add={addAddresses}
+            />
           )}
           {kind === "reminder" && (!roster || emails.length > 0) && (
             <p className={css.note}>
               手入力した登録スタッフにも提出状況の判定が適用されます。名簿外のアドレスには提出状況の判定はありません。
             </p>
           )}
-          <div className={css.field}>
-            <label htmlFor={`mail-addresses-${kind}`}>
-              {roster ? "追加のメールアドレス（任意）" : "メールアドレス"}
+          <div className={css.addressEntry}>
+            <label htmlFor={"mail-addresses-" + kind}>
+              追加するメールアドレス
             </label>
             <textarea
-              id={`mail-addresses-${kind}`}
+              id={"mail-addresses-" + kind}
               rows={2}
               value={manual}
-              disabled={!!busy}
-              aria-describedby={"mail-help-" + kind}
+              disabled={disabled}
+              placeholder="複数の場合は改行またはカンマで区切る"
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? "mail-invalid-" + kind : undefined}
               onChange={(e) => {
                 changed();
                 setManual(e.target.value);
               }}
             />
-          </div>
-          <p id={"mail-help-" + kind} className={css.note}>
-            複数の宛先は改行またはカンマで区切ってください。重複はまとめ、配信停止中のアドレスは除外します。
-          </p>
-          {invalid && (
-            <p role="alert">メールアドレスの形式を確認してください。</p>
-          )}
-          {dirty && (
-            <p className={css.note}>
-              編集した文面を保存すると、宛先を確認できます。
-            </p>
-          )}
-          <div className={css.actions}>
             <button
               type="button"
               className="light"
-              disabled={
-                disabled ||
-                !!dirty ||
-                outdated ||
-                invalid ||
-                (!roster && !emails.length) ||
-                !template.subject.trim() ||
-                !template.text.trim()
-              }
-              onClick={preview}
+              disabled={disabled || !pending.length || invalid}
+              onClick={() => {
+                addAddresses(pending);
+                setManual("");
+              }}
             >
-              {busy === "preview" ? "確認中…" : "宛先をプレビュー"}
+              宛先を追加
             </button>
           </div>
+          {invalid && (
+            <p role="alert" id={"mail-invalid-" + kind}>
+              メールアドレスの形式を確認してください。
+            </p>
+          )}
         </section>
       )}
-      {checked && (
-        <section className={css.panel} aria-label="配信プレビュー">
-          <h2 ref={previewHeading} tabIndex={-1}>
-            宛先のプレビュー
-          </h2>
-          <PreviewRecipients data={checked.data} />
-          {!checked.data.addresses && (
+      {template && (
+        <section className={css.panel} aria-label="送信予定の宛先">
+          <h2>送信予定の宛先</h2>
+          {visible && (
+            <MailRecipientList
+              data={visible}
+              kind={kind}
+              disabled={disabled || !ready}
+              toggle={toggleAddress}
+            />
+          )}
+          {!hasCandidates ? (
+            <p className={css.empty}>
+              名簿から選ぶか、メールアドレスを追加してください。
+            </p>
+          ) : previewError ? (
+            <div role="alert">
+              {previewError}{" "}
+              <button
+                className="light"
+                disabled={disabled}
+                onClick={() => setRefresh((n) => n + 1)}
+              >
+                宛先を再読み込み
+              </button>
+            </div>
+          ) : !ready && online && !outdated ? (
+            <p role="status" className={css.note}>
+              送信先を確認中…
+            </p>
+          ) : null}
+          {ready && !checked.data.addresses && (
             <p className={css.note}>送信できるアドレスがありません。</p>
           )}
+          {dirty && (
+            <p className={css.note}>
+              編集した文面を保存すると、送信内容を確認できます。
+            </p>
+          )}
+          {manual.trim() && !invalid && (
+            <p className={css.note}>
+              入力中のアドレスは「宛先を追加」で一覧に反映されます。
+            </p>
+          )}
           <button
-            disabled={disabled || !checked.data.addresses}
+            type="button"
+            disabled={
+              disabled ||
+              !ready ||
+              !checked.data.addresses ||
+              !!dirty ||
+              outdated ||
+              !!manual.trim() ||
+              !template.subject.trim() ||
+              !template.text.trim()
+            }
             onClick={() => {
               setError("");
-              setConfirm(true);
+              setConfirmation(checked);
             }}
           >
             送信内容を確認
@@ -474,35 +494,51 @@ function Composer({
       )}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {confirm && checked && (
+      {confirmation && (
         <Dialog
           title="メール送信の最終確認"
           close={() => {
-            if (!busy) setConfirm(false);
+            if (!busy) setConfirmation(null);
           }}
         >
           <h2>メール送信の最終確認</h2>
           <p>
-            <strong>{checked.data.addresses}件のアドレス</strong>に「
+            <strong>{confirmation.data.addresses}件のアドレス</strong>に「
             {kinds[kind]}」を送信します。
           </p>
+          <h3 className={css.confirmLabel}>送信先</h3>
+          <ul
+            className={css.confirmRecipients}
+            aria-label="送信するメールアドレス"
+            tabIndex={0}
+          >
+            {confirmation.data.recipients
+              .filter((r) => r.eligible)
+              .map((r) => (
+                <li key={r.email}>
+                  {r.name && <span>{r.name}</span>}
+                  <span>{r.email}</span>
+                </li>
+              ))}
+          </ul>
+          <h3 className={css.confirmLabel}>件名・本文</h3>
           <div className={css.message}>
-            <strong>{checked.data.template.subject}</strong>
-            <p>{checked.data.template.text}</p>
+            <strong>{confirmation.data.template.subject}</strong>
+            <DeliveryText data={confirmation.data} />
           </div>
           <div className={css.actions}>
             <button
               className="light"
               autoFocus
               disabled={!!busy}
-              onClick={() => setConfirm(false)}
+              onClick={() => setConfirmation(null)}
             >
               戻る
             </button>
             <button disabled={disabled} onClick={send}>
               {busy === "send"
                 ? "受付中…"
-                : checked.data.addresses + "件に送信する"}
+                : confirmation.data.addresses + "件に送信する"}
             </button>
           </div>
         </Dialog>
@@ -580,6 +616,7 @@ export default function MailCampaigns({ title }: { title: string }) {
                 <Composer
                   kind={k}
                   online={online}
+                  active={view === "compose" && k === kind}
                   onQueued={(id) => {
                     setCampaign(id);
                     setQueued(true);
