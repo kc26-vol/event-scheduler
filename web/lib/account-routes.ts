@@ -531,6 +531,14 @@ export async function directoryRoute(
       values.push(staffID(data.staff_id));
     }
     check(update.length, "更新項目がありません");
+    const promoteStaff = "requireActiveStaff" in data;
+    if (promoteStaff)
+      check(
+        data.requireActiveStaff === true &&
+          data.role === "admin" &&
+          update.length === 1,
+        "権限の変更対象を確認してください",
+      );
     // A single UPDATE guards simultaneous demotions. Keep a registered, active administrator.
     const reducesAdmin = data.active === false || data.role === "staff";
     const [authorized, before, changed] = await db.batch([
@@ -538,7 +546,8 @@ export async function directoryRoute(
       db.prepare("SELECT id FROM login_accounts WHERE id=?").bind(id),
       db
         .prepare(
-          `UPDATE login_accounts SET ${update.join(",")} WHERE id=? AND ${adminSession} AND
+          `UPDATE login_accounts SET ${update.join(",")} WHERE id=? AND ${adminSession}
+       ${promoteStaff ? "AND active=1 AND role='staff'" : ""} AND
        (?=0 OR active=0 OR role<>'admin' OR EXISTS(SELECT 1 FROM login_accounts a
          WHERE a.role='admin' AND a.active=1 AND a.registered=1 AND a.id<>?))`,
         )
@@ -558,7 +567,9 @@ export async function directoryRoute(
     check(before.results.length, "Not found", 404);
     check(
       changed.meta.changes === 1,
-      "最後の登録済み管理者を解除できません",
+      promoteStaff
+        ? "このアカウントの状態が変わりました。再読み込みして選び直してください。"
+        : "最後の登録済み管理者を解除できません",
       409,
     );
     return json({ status: "ok" });

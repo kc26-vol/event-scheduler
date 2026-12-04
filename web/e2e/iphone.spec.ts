@@ -112,9 +112,7 @@ test.describe("administrator viewing a volunteer on a small phone", () => {
       await enlargeText(page);
       const name = "検証 花子";
       await page
-        .getByRole("article")
-        .filter({ hasText: name })
-        .getByRole("button", { name: "希望・活動時間・配置制限" })
+        .getByRole("button", { name: name + "の希望・活動時間・配置制限" })
         .tap();
       const dialog = page.getByRole("dialog", { name });
       const editor = dialog.getByRole("group", { name: "日ごとの活動希望" });

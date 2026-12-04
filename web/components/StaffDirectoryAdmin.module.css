@@ -1,0 +1,225 @@
+.directory {
+  container-type: inline-size;
+  min-width: 0;
+}
+.toolbar,
+.commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.4rem 0.55rem;
+}
+.search {
+  flex: 1 1 13rem;
+  max-width: 24rem;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.search input {
+  display: block;
+  min-height: 2.25rem;
+  margin-top: 0.15rem;
+  padding: 0.28rem 0.55rem;
+  font-size: 0.88rem;
+}
+.commands {
+  margin-inline-start: auto;
+}
+.commands :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  padding: 0.28rem 0.7rem;
+  white-space: nowrap;
+  font-size: 0.83rem;
+}
+.count {
+  margin: 0.5rem 0 0.25rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.table {
+  width: 100%;
+  table-layout: fixed;
+  border: 1px solid var(--outline);
+  border-spacing: 0;
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  text-align: start;
+}
+.table thead th {
+  padding: 0.33rem 0.5rem;
+  background: var(--surface-tint);
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 0.75rem;
+  font-weight: 650;
+  text-align: start;
+}
+.table thead th:first-child {
+  border-start-start-radius: 5px;
+}
+.table thead th:last-child {
+  border-start-end-radius: 5px;
+}
+.table tbody :is(th, td) {
+  height: 2.25rem;
+  padding: 0.08rem 0.5rem;
+  border-top: 1px solid var(--outline);
+  vertical-align: middle;
+  text-align: start;
+}
+.table tbody tr:hover,
+.table tbody tr:focus-within {
+  background: var(--surface-hover);
+}
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2rem;
+  color: var(--primary-ink);
+  text-decoration: none;
+}
+.identity:hover .names > span {
+  text-decoration: underline;
+}
+.identity > :first-child {
+  width: 1.55rem;
+  height: 1.55rem;
+  font-size: 0.8rem;
+}
+.names {
+  min-width: 0;
+}
+.names > span,
+.names small,
+.table tbody :is(.slack, .role) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.names small {
+  display: none;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+.table tbody :is(.slack, .role) {
+  display: table-cell;
+}
+.table .slack {
+  width: 18%;
+}
+.table .role {
+  width: 16%;
+}
+.table .english {
+  width: 4.65rem;
+}
+.table .preferences {
+  width: 5.1rem;
+}
+.table .actions {
+  width: 2.85rem;
+  text-align: center;
+}
+.table tbody :is(.preferences, .actions) {
+  padding: 0 0.1rem;
+}
+.table :is(.preferences, .actions) button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.12rem 0.34rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--primary-ink);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.table .actions button {
+  width: 2.4rem;
+}
+.table :is(.preferences, .actions) button:hover {
+  background: var(--primary-soft);
+}
+.table .answer {
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+.answer {
+  color: var(--muted);
+}
+.answer[data-capable="true"] {
+  color: var(--success);
+}
+.empty {
+  margin: 0.6rem 0;
+  color: var(--muted);
+}
+@container (max-width: 48rem) {
+  .table :is(th, td).role {
+    display: none;
+  }
+}
+@container (max-width: 36rem) {
+  .table :is(th, td).slack {
+    display: none;
+  }
+  .names small {
+    display: block;
+  }
+  .toolbar {
+    align-items: stretch;
+  }
+  .search {
+    max-width: none;
+  }
+  .commands {
+    margin-inline-start: 0;
+  }
+  .table tbody :is(th, td) {
+    height: 2.8rem;
+  }
+  .table :is(.preferences, .actions) button,
+  .identity {
+    min-height: 2.75rem;
+  }
+  .table .actions {
+    width: 2.85rem;
+  }
+  .table .actions button {
+    width: 2.75rem;
+  }
+  .table .english {
+    width: 4rem;
+  }
+  .table .preferences {
+    width: 4.7rem;
+  }
+}
+@container (max-width: 22rem) {
+  .table thead th,
+  .table tbody :is(th, td) {
+    padding-inline: 0.25rem;
+  }
+  .identity {
+    gap: 0.2rem;
+  }
+  .identity > :first-child {
+    display: none;
+  }
+  .table .english {
+    width: 3.45rem;
+  }
+  .table .preferences {
+    width: 4.4rem;
+  }
+}

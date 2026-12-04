@@ -5,6 +5,7 @@ import { AvailabilityInput } from "./Availability";
 import { Dialog } from "./Dialog";
 import { VenueLabel } from "./VenueLabel";
 import CompactSessionTable from "./CompactSessionTable";
+import StaffDirectoryAdmin from "./StaffDirectoryAdmin";
 import styles from "./CompactSessionTable.module.css";
 import { sessionKind, type Session } from "@/lib/types";
 import { useCallback, useRef, useState, type ReactNode } from "react";
@@ -110,7 +111,6 @@ export default function Manager({
     categories: data.categories,
     "session-groups": data.groups,
     "venue-maps": data.maps,
-    staffs: data.staffs,
     sessions: data.sessions,
   };
   const [edit, setEdit] = useState<Editor | null>(null),
@@ -147,7 +147,7 @@ export default function Manager({
         })
       : [];
   const rows =
-    resource === "sessions"
+    resource === "sessions" || resource === "staffs"
       ? []
       : lists[resource].filter((r) =>
           String(r.name || r.title || r.label)
@@ -293,6 +293,20 @@ export default function Manager({
             </button>
           )}
         />
+      ) : resource === "staffs" ? (
+        <StaffDirectoryAdmin
+          staff={data.staffs}
+          onAdd={() => start()}
+          onEdit={start}
+          onPreferences={(person) => {
+            clearFeedback();
+            setExtra(person);
+          }}
+          onDelete={(person) => void task(
+            () => api(prefix + "/" + person.id, "DELETE"),
+            "削除しました",
+          )}
+        />
       ) : (
         <div className="filters">
           <label>
@@ -353,19 +367,6 @@ export default function Manager({
                 </a>
               </>
             )}
-            {resource === "staffs" && <a href={"/staffs/" + r.id}>担当表</a>}
-            {resource === "staffs" && (
-              <button
-                className="light"
-                onClick={() => {
-                  clearFeedback();
-                  setExtra(r);
-                  setEdit(null);
-                }}
-              >
-                希望・活動時間・配置制限
-              </button>
-            )}
             {r.name !== "全体" && (
               <>
                 <button className="light" onClick={() => start(r)}>
@@ -392,7 +393,7 @@ export default function Manager({
           </div>
         </article>
       ))}
-      {resource !== "sessions" && !rows.length && <p>登録がありません。</p>}
+      {resource !== "sessions" && resource !== "staffs" && !rows.length && <p>登録がありません。</p>}
       {actionsRow && (
         <Dialog
           title={actionsRow.title + "の操作"}
