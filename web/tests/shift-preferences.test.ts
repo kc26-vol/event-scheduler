@@ -1228,3 +1228,209 @@ test("withdrawn choices reopen only dates with remaining talks and preserve staf
   assert.equal(rows.assignments[0].session_id, 1);
   assert.equal(rows.staff_preferred_sessions.length, 0);
 });
+
+test("daily applies persist only that day's answer, complete the last date and reopen a cleared day", async (t) => {
+  const { db, alice, bob, unlinked, read, save, setWindow } = await fixture(t);
+  // Both remaining dates have no sessions; setup days still count for availability.
+  const first = "2026-12-02";
+  const second = "2026-12-07";
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO staff_availability_days(staff_id,event_date,answer) SELECT 1,date,'nonparticipating' FROM event_days WHERE date NOT IN (?,?)",
+      )
+      .bind(first, second),
+    db.prepare(
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,3)",
+    ),
+    db.prepare(
+      "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(1,'2030-04-01')",
+    ),
+  ]);
+  const before = await read(alice);
+  const other = await read(bob);
+  const firstRange = {
+    kind: "available",
+    start_time: first + "T17:30",
+    end_time: "2026-12-03T00:00",
+  };
+  const secondRange = {
+    kind: "unavailable",
+    start_time: second + "T00:00",
+    end_time: "2026-12-08T00:00",
+  };
+  const dayInput = {
+    availabilityDay: first,
+    availabilities: [{ ...firstRange, end_time: first + "T24:00" }],
+    version: before.version,
+  };
+  assert.equal((await save(alice, dayInput)).status, 409);
+  await setWindow(open);
+  assert.equal((await save(unlinked, dayInput)).status, 403);
+  for (const invalid of [
+    { ...dayInput, availabilityDay: null },
+    { ...dayInput, availabilityDay: "2026-02-30" },
+    { ...dayInput, availabilityDay: "2040-01-01", availabilities: [] },
+    { ...dayInput, complete: "availability" },
+    { ...dayInput, preferences: [] },
+    { ...dayInput, staffId: 2 },
+    { ...dayInput, availabilities: undefined },
+    { ...dayInput, availabilities: [firstRange, secondRange] },
+    {
+      ...dayInput,
+      availabilities: [{ ...firstRange, end_time: "2026-12-03T00:10" }],
+    },
+  ])
+    assert.equal((await save(alice, invalid)).status, 400);
+  assert.equal((await read(alice)).version, before.version);
+
+  async function apply(input: object) {
+    const result = await save(alice, input);
+    assert.equal(result.status, 200, await result.clone().text());
+    const persisted = await result.json<ShiftPreferences>();
+    assert.deepEqual(persisted, await read(alice));
+    assert.deepEqual(persisted.preferences, before.preferences);
+    assert.deepEqual(
+      persisted.completion.sessionDays,
+      before.completion.sessionDays,
+    );
+    return persisted;
+  }
+  const partial = await apply(dayInput);
+  assert.equal(partial.completion.availability, false);
+  assert.deepEqual(partial.availabilities, [
+    firstRange,
+    ...before.availabilities,
+  ]);
+  assert.notEqual(partial.version, before.version);
+
+  const last = {
+    availabilityDay: second,
+    availabilities: [secondRange],
+    version: partial.version,
+  };
+  assert.equal(
+    (await save(alice, { ...last, version: before.version })).status,
+    409,
+  );
+  const full = await apply(last);
+  assert.equal(full.completion.availability, true);
+  assert.deepEqual(full.availabilities, [
+    firstRange,
+    secondRange,
+    ...before.availabilities,
+  ]);
+  const cleared = await apply({
+    ...dayInput,
+    availabilities: [],
+    version: full.version,
+  });
+  assert.equal(cleared.completion.availability, false);
+  assert.deepEqual(cleared.availabilities, [
+    secondRange,
+    ...before.availabilities,
+  ]);
+  assert.deepEqual((await read(bob)).version, other.version);
+
+  await db.prepare("INSERT INTO event_days(date) VALUES('2040-01-01')").run();
+  assert.equal(
+    (await save(alice, { ...dayInput, version: cleared.version })).status,
+    409,
+  );
+  const latest = await read(alice);
+  const simultaneous = await Promise.all([
+    save(alice, { ...dayInput, version: latest.version }),
+    save(alice, { ...last, availabilities: [], version: latest.version }),
+  ]);
+  assert.deepEqual(
+    simultaneous.map((response) => response.status).sort(),
+    [200, 409],
+  );
+  const accepted = simultaneous.find((response) => response.status === 200)!;
+  assert.deepEqual(await accepted.json(), await read(alice));
+});
+
+test("explicit full days use the current event hours at commit for staff and preview, while custom hours remain valid", async (t) => {
+  const { env, db, alice, admin, read, save, setWindow } = await fixture(t);
+  await setWindow(open);
+  const toggle = await request(
+    env,
+    "/auth/shift-preview",
+    "POST",
+    { role: "staff" },
+    admin,
+  );
+  assert.equal(toggle.status, 204);
+  const preview = admin + "; " + toggle.headers.getSetCookie()[0].split(";")[0];
+  const day = "2026-12-07";
+  const setHours = (start: string, end: string) =>
+    db
+      .prepare(
+        "UPDATE event_days SET activity_start=?,activity_end=? WHERE date=?",
+      )
+      .bind(start, end, day)
+      .run();
+  const range = (start: string, end: string) => ({
+    kind: "available",
+    start_time: day + "T" + start,
+    end_time: day + "T" + end,
+  });
+  for (const cookie of [alice, preview]) {
+    await setHours("09:00", "18:00");
+    const previous = await read(cookie);
+    const requestBody = {
+      availabilityDay: day,
+      fullDay: true,
+      availabilities: [range("09:00", "18:00")],
+      version: previous.version,
+    };
+    await setHours("10:00", "17:00");
+    const changed = await save(cookie, requestBody);
+    assert.equal(changed.status, 422);
+    assert.match(await changed.text(), /10:00.*17:00.*再読み込み/);
+    const staleHoursAndVersion = await save(cookie, {
+      ...requestBody,
+      version: "older",
+    });
+    assert.equal(staleHoursAndVersion.status, 422);
+    assert.match(await staleHoursAndVersion.text(), /10:00.*17:00.*再読み込み/);
+    const onlyStaleVersion = await save(cookie, {
+      ...requestBody,
+      version: "older",
+      availabilities: [range("10:00", "17:00")],
+    });
+    assert.equal(onlyStaleVersion.status, 409);
+    assert.deepEqual(await read(cookie), previous);
+    await setHours("", "");
+    const removed = await save(cookie, requestBody);
+    assert.equal(removed.status, 422);
+    assert.match(await removed.text(), /設定されていません.*再読み込み/);
+    assert.deepEqual(await read(cookie), previous);
+    // An explicit custom answer equal to the former hours is the volunteer's chosen range.
+    const custom = await save(cookie, { ...requestBody, fullDay: undefined });
+    assert.equal(custom.status, 200);
+    const customState = await custom.json<ShiftPreferences>();
+    assert.deepEqual(customState.availabilities, requestBody.availabilities);
+    await setHours("10:00", "17:00");
+    const fresh = {
+      ...requestBody,
+      version: customState.version,
+      availabilities: [range("10:00", "17:00")],
+    };
+    assert.equal(
+      (
+        await save(cookie, {
+          ...fresh,
+          availabilities: [range("10:00", "15:00"), range("15:00", "17:00")],
+        })
+      ).status,
+      400,
+    );
+    const valid = await save(cookie, fresh);
+    assert.equal(valid.status, 200);
+    assert.deepEqual(
+      (await valid.json<ShiftPreferences>()).availabilities,
+      fresh.availabilities,
+    );
+  }
+});

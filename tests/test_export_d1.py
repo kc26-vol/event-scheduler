@@ -36,7 +36,7 @@ def test_current_event_round_trip(tmp_path):
                 (26,27,'2030-05-10','windows'),(12,27,'2030-05-11','nonparticipating');
             INSERT INTO staff_availability_windows(id,day_id,start_ms,end_ms)
             VALUES(19,26,0,1500000),(22,26,3600000,86400000);
-            INSERT INTO staff_availability_submissions(staff_id) VALUES(27);
+            INSERT INTO staff_availability_submissions(staff_id,submission_method) VALUES(27,'daily');
             INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(27,'2030-05-11');
             INSERT INTO app_settings(key,value) VALUES('shift_preferences_accepting','1'),
                 ('login_password','fixture-private'),('public_api_github_token','fixture-private'),
@@ -97,6 +97,7 @@ def test_event_without_english_levels_or_program_formats_keeps_its_original_data
     with sqlite3.connect(source) as db:
         db.executescript((MIGRATIONS / "0001_initial.sql").read_text())
         db.execute("INSERT INTO staffs(id,name,english_ok) VALUES(1,'Fixture A',1),(2,'Fixture B',0)")
+        db.execute("INSERT INTO staff_availability_submissions(staff_id) VALUES(1)")
         db.execute("INSERT INTO rooms(id,name,capacity) VALUES(1,'Example venue',10)")
         db.executemany(
             "INSERT INTO sessions(title,speaker,room_id,start_time,end_time,kind) "
@@ -107,6 +108,7 @@ def test_event_without_english_levels_or_program_formats_keeps_its_original_data
     with sqlite3.connect(":memory:") as restored:
         create_current_schema(restored)
         restored.executescript(output.read_text())
+        assert restored.execute("SELECT staff_id,submission_method FROM staff_availability_submissions").fetchall() == [(1, "legacy")]
         assert restored.execute("SELECT english_ok,english_level FROM staffs ORDER BY id").fetchall() == [
             (1, None), (0, None)
         ]

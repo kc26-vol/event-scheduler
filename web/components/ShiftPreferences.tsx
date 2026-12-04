@@ -131,6 +131,12 @@ function useRemoteValue<T>(endpoint: string, enabled = true) {
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState("");
   const sequence = useRef(0);
+  const acceptSnapshot = useCallback((next: T) => {
+    // A refresh already in flight may have read the state before this write committed.
+    sequence.current++;
+    setValue(next);
+    setError("");
+  }, []);
   const reload = useCallback(async () => {
     const request = ++sequence.current;
     try {
@@ -154,7 +160,7 @@ function useRemoteValue<T>(endpoint: string, enabled = true) {
       sequence.current++;
     };
   }, [reload, enabled]);
-  return {value, reload, error};
+  return {value, reload, error, acceptSnapshot};
 }
 
 function LoadError({message, retry}: { message: string; retry: () => void }) {
@@ -369,10 +375,12 @@ export function MyShiftPreferences({
                                      days,
                                      online,
                                      endpoint,
+                                     reloadDays,
                                      onSessionDetails,
                                    }: {
   sessions: Session[];
   days: ActivityDay[];
+  reloadDays: () => Promise<ActivityDay[]>;
   online: boolean;
   endpoint: string;
   onSessionDetails: (session: Session) => void;
@@ -380,6 +388,7 @@ export function MyShiftPreferences({
   const {
     value: saved,
     reload,
+    acceptSnapshot,
     error,
   } = useRemoteValue<ShiftPreferences>(endpoint, online);
   useWindowStatus(reload, online);
@@ -413,6 +422,8 @@ export function MyShiftPreferences({
               endpoint={endpoint}
               saved={saved}
               sessions={sessions}
+              acceptSnapshot={acceptSnapshot}
+              reloadDays={reloadDays}
               reload={reload}
             />
           ) : (

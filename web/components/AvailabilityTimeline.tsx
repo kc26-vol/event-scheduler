@@ -18,7 +18,7 @@ export function AvailabilityTimeline({
   ranges,
   selectedDate,
   onSelect,
-  registered,
+  pendingDays,
   disabled,
   missingDayWarning,
 }: {
@@ -26,7 +26,7 @@ export function AvailabilityTimeline({
   ranges: AvailabilityRange[];
   selectedDate?: string;
   onSelect?: (date: string) => void;
-  registered: boolean;
+  pendingDays?: readonly string[] | null;
   disabled?: boolean;
   missingDayWarning?: MissingDayWarning | null;
 }) {
@@ -76,13 +76,14 @@ export function AvailabilityTimeline({
           const times = byKind.available.map(intervalLabel).join("、");
           const missing =
             answer === null && !!missingDayWarning?.dates.includes(day.date);
-          let summary = registered && !missing ? "指定なし" : "未入力";
+          let summary = "未入力";
           if (answer === "none") summary = "参加なし";
           else if (answer === "full") summary = "終日活動可能";
           else if (times) summary = "活動可能 " + times;
           else if (byKind.unavailable.length) summary = "活動可能時間を要確認";
           const date = eventDayLabel(day.date);
           const selected = selectedDate === day.date;
+          const pending = pendingDays?.includes(day.date);
           const content = (
             <>
               <span className={styles.date}>
@@ -112,6 +113,7 @@ export function AvailabilityTimeline({
                     {times && <i aria-hidden="true" />}
                     {summary}
                   </span>
+                  {pending && <span className={styles.pending}>未適用</span>}
                 </span>
               </span>
             </>
@@ -133,7 +135,7 @@ export function AvailabilityTimeline({
                     (hours
                       ? hours.start + "集合 " + hours.end + "解散予定 "
                       : "") +
-                    summary
+                    summary + (pending ? " 未適用" : "")
                   }
                   onClick={() => onSelect(day.date)}
                 >

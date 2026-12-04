@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import {
   activityTimestamp,
@@ -32,6 +32,24 @@ export function availabilityKey(range: AvailabilityRange) {
     activityTimestamp(range.start_time),
     activityTimestamp(range.end_time),
   ]);
+}
+
+// Keep the original timestamp strings for precise, previously saved boundaries.
+function rangesForDate(ranges: AvailabilityRange[], date: string) {
+  const startTime = date + "T00:00";
+  const endTime = nextActivityDate(date) + "T00:00";
+  const start = activityTimestamp(startTime);
+  const end = activityTimestamp(endTime);
+  return ranges.flatMap((range) => {
+    const from = activityTimestamp(range.start_time);
+    const to = activityTimestamp(range.end_time);
+    if (from >= end || to <= start) return [];
+    return [{
+      kind: range.kind,
+      start_time: from < start ? startTime : range.start_time,
+      end_time: to > end ? endTime : range.end_time,
+    }];
+  });
 }
 
 function rangeLabel(range: AvailabilityRange, days: ActivityDay[]) {
@@ -203,22 +221,30 @@ function applyOperation(
   return combined;
 }
 
+export type FullDayConflict = { scheduleChanged: string };
+
 export function AvailabilityInput({
   days,
   ranges: originalRanges,
   onApply,
+  onSaveDay,
+  reloadDays,
   onPendingDaysChange,
+  onAllDaysApplied,
   missingDayWarning,
-  registered = false,
+  saveFeedback,
   disabled,
   showRangeDetails = false,
 }: {
   days: ActivityDay[];
   ranges: AvailabilityRange[];
   onApply?: (ranges: AvailabilityRange[]) => void | Promise<boolean>;
+  onSaveDay?: (date: string, ranges: AvailabilityRange[], fullDay?: true) => Promise<AvailabilityRange[] | FullDayConflict | false>;
+  reloadDays?: () => Promise<ActivityDay[]>;
   onPendingDaysChange?: (dates: string[] | null) => void;
+  onAllDaysApplied?: () => void;
   missingDayWarning?: MissingDayWarning | null;
-  registered?: boolean;
+  saveFeedback?: ReactNode;
   disabled?: boolean;
   showRangeDetails?: boolean;
 }) {
@@ -228,8 +254,41 @@ export function AvailabilityInput({
     [originalRanges],
   );
   const [drafts, setDrafts] = useState<Record<string, TimeFields>>({});
-  const [chosenDate, setDate] = useState("");
-  const day = days.find((item) => item.date === chosenDate);
+  const [scheduleConflict, setScheduleConflict] = useState<{ date: string; message: string } | null>(null);
+  const [refreshingDays, setRefreshingDays] = useState(false);
+  const [scheduleNotice, setScheduleNotice] = useState("");
+  const guided = !!onSaveDay;
+  const editable = !!(onSaveDay || onApply);
+  const detailRanges = useMemo(() => guided
+    ? days.flatMap((item) => rangesForDate(ranges, item.date))
+    : ranges, [days, guided, ranges]);
+  const editor = useRef<HTMLFieldSetElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const applyButton = useRef<HTMLButtonElement>(null);
+  const [retryFocus, setRetryFocus] = useState(false);
+  useLayoutEffect(() => {
+    if (!retryFocus || disabled) return;
+    applyButton.current?.focus();
+    setRetryFocus(false);
+  }, [retryFocus, disabled]);
+  const moveToHeading = useRef(false);
+  // null follows the first unanswered day until a volunteer chooses, edits or closes a day.
+  const [chosenDate, setDate] = useState<string | null>(null);
+  const [removedDrafts, setRemovedDrafts] = useState<string[]>([]);
+  useEffect(() => {
+    if (!guided) return;
+    const active = new Set(days.map((item) => item.date));
+    if (chosenDate && !active.has(chosenDate)) setDate(null);
+    const removed = Object.keys(drafts).filter((date) => !active.has(date));
+    if (!removed.length) return;
+    setDrafts((previous) => Object.fromEntries(
+      Object.entries(previous).filter(([date]) => active.has(date)),
+    ));
+    setRemovedDrafts(removed);
+  }, [chosenDate, days, drafts, guided]);
+  const day = guided && chosenDate === null
+    ? days.find((item) => !dayAnswer(item, rangesOnDay(item.date, ranges)))
+    : days.find((item) => item.date === chosenDate);
   const date = day?.date ?? "";
   const savedMode = day ? dayAnswer(day, rangesOnDay(date, ranges)) : null;
   const fields =
@@ -256,17 +315,39 @@ export function AvailabilityInput({
   const duplicate = !!range && nextRanges === ranges;
   const canExclude = !!day && rangesOnDay(date, ranges).available.length > 0;
   const pendingDays = useMemo(() => {
-    const dates = Object.keys(drafts)
-      .filter((date) => drafts[date].start || drafts[date].end)
-      .sort();
+    const dates = Object.keys(drafts).sort();
     return dates.length ? dates : null;
   }, [drafts]);
   useLayoutEffect(() => {
     onPendingDaysChange?.(pendingDays);
   }, [onPendingDaysChange, pendingDays]);
 
+  function focusHeading() {
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  }
+  useLayoutEffect(() => {
+    if (moveToHeading.current) {
+      moveToHeading.current = false;
+      focusHeading();
+    }
+  }, [date]);
+  function openDay(nextDate: string) {
+    if (!guided) {
+      setDate(nextDate === date ? "" : nextDate);
+      return;
+    }
+    if (nextDate === date) focusHeading();
+    else moveToHeading.current = true;
+    setDate(nextDate);
+  }
+  function closeDay() {
+    editor.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+    setDate("");
+  }
+
   function removeRange(removed: AvailabilityRange) {
-    if (!onApply) return;
+    const removedDate = eventDateTime(removed.start_time).slice(0, 10);
     const start = activityTimestamp(removed.start_time);
     const end = activityTimestamp(removed.end_time);
     // An imported overnight block can extend past the displayed segment.
@@ -279,10 +360,19 @@ export function AvailabilityInput({
       if (end < to) parts.push({ ...row, start_time: removed.end_time });
       return parts;
     });
-    return onApply(normalizeAvailabilityRanges(kept));
+    const normalized = normalizeAvailabilityRanges(kept);
+    if (onSaveDay) {
+      void onSaveDay(removedDate, rangesForDate(normalized, removedDate));
+    } else {
+      void onApply?.(normalized);
+    }
   }
 
   function change(changes: Partial<TimeFields>) {
+    setScheduleNotice("");
+    if (changes.mode !== "full" && scheduleConflict?.date === date) setScheduleConflict(null);
+    setDate(date);
+    setRemovedDrafts([]);
     setDrafts((prev) => ({
       ...prev,
       [date]: { ...(prev[date] ?? fields), ...changes },
@@ -297,23 +387,17 @@ export function AvailabilityInput({
     });
   }
   function selectMode(value: DayAnswer) {
-    if (!day || !onApply) return;
+    if (!day || !editable) return;
     if (value === "custom") {
       switchOperation("available");
       return;
     }
-    if (value !== savedMode) {
-      const preset = fieldsForMode(day, value, blankFields);
-      // The administrator's editor writes directly to the roster on Save.
-      if (!onPendingDaysChange) {
-        change(preset);
-        return;
-      }
-      onApply(applyOperation(ranges, day, preset));
-    }
-    reset();
+    if (value === savedMode) reset();
+    else change(fieldsForMode(day, value, blankFields));
   }
   function reset() {
+    if (scheduleConflict?.date === date) setScheduleConflict(null);
+    setScheduleNotice("");
     setDrafts((prev) => {
       if (!prev[date]) return prev;
       const updated = { ...prev };
@@ -322,42 +406,103 @@ export function AvailabilityInput({
     });
   }
 
+  async function refreshFullDay() {
+    if (!reloadDays || !scheduleConflict || refreshingDays) return;
+    const target = scheduleConflict.date;
+    setRefreshingDays(true);
+    try {
+      const latest = (await reloadDays()).find((item) => item.date === target);
+      setScheduleConflict(null);
+      if (!latest) return;
+      setDrafts((previous) => previous[target]?.mode === "full" ? {
+        ...previous,
+        [target]: fieldsForMode(latest, latest.volunteerHours ? "full" : "custom", blankFields),
+      } : previous);
+      const hours = latest.volunteerHours;
+      setScheduleNotice(hours
+        ? eventDayLabel(target) + "の最新の活動時間は" + hours.start + "–" + hours.end + "です。確認して適用してください。"
+        : eventDayLabel(target) + "の集合・解散時刻は未定です。活動希望を選び直してください。");
+    } catch {
+      setScheduleConflict({ date: target, message: "日程を読み込めませんでした。接続を確認して、もう一度お試しください。" });
+    } finally {
+      setRefreshingDays(false);
+      focusHeading();
+    }
+  }
+
+  async function applyDay() {
+    if (!day || !nextRanges || !range || duplicate) return;
+    if (!onSaveDay) {
+      if (onApply && (await onApply(nextRanges)) !== false) reset();
+      return;
+    }
+    const savedRanges = await onSaveDay(date, rangesForDate(nextRanges, date), mode === "full" ? true : undefined);
+    if (savedRanges === false) {
+      setRetryFocus(true);
+      return;
+    }
+    if (!Array.isArray(savedRanges)) {
+      setScheduleConflict({ date, message: savedRanges.scheduleChanged });
+      return;
+    }
+    reset();
+    const index = days.indexOf(day);
+    const following = [...days.slice(index + 1), ...days.slice(0, index + 1)];
+    const next = following.find((item) => item.date !== date && drafts[item.date]) ??
+      following.find((item) => !dayAnswer(item, rangesOnDay(item.date, savedRanges)));
+    if (next) openDay(next.date);
+    else {
+      setDate("");
+      onAllDaysApplied?.();
+    }
+  }
+
   return (
-    <fieldset className={styles.editor} disabled={disabled}>
+    <fieldset ref={editor} className={styles.editor} disabled={disabled || refreshingDays}>
       <legend className={styles.srOnly}>日ごとの活動希望</legend>
+      {removedDrafts.length > 0 && (
+        <p role="status">{removedDrafts.map(eventDayLabel).join("・")}は開催日から外れたため、入力中の回答を取り消しました。</p>
+      )}
       <AvailabilityTimeline
         days={days}
         ranges={ranges}
         selectedDate={date}
-        onSelect={(nextDate) =>
-          setDate((active) => (active === nextDate ? "" : nextDate))
-        }
-        registered={registered}
+        onSelect={openDay}
+        pendingDays={guided ? pendingDays : null}
         disabled={disabled}
         missingDayWarning={missingDayWarning}
       />
+      {!day && saveFeedback}
       {day && (
         <div className={styles.detail}>
           <div className={styles.editHeading}>
-            <h3>
+            <h3 ref={heading} tabIndex={-1}>
               {day.label}　{eventDayLabel(date)}
             </h3>
             <button
               type="button"
               className={styles.reset}
-              onClick={() => setDate("")}
+              onClick={closeDay}
             >
               閉じる
             </button>
           </div>
+          {saveFeedback}
           {(day.meetingPlace || day.notes) && (
             <p className={styles.meeting}>
               {day.meetingPlace && <span>集合場所　{day.meetingPlace}</span>}
               {day.notes && <span>{day.notes}</span>}
             </p>
           )}
-          <DayScheduleBar day={day} ranges={ranges} />
-          {onApply && (
+          <DayScheduleBar key={date} day={day} ranges={ranges} />
+          {scheduleConflict?.date === date && (
+            <div>
+              <p role="alert">{scheduleConflict.message}</p>
+              <button type="button" className="light" onClick={refreshFullDay}>日程を再読み込み</button>
+            </div>
+          )}
+          {scheduleNotice && <p role="status">{scheduleNotice}</p>}
+          {editable && (
             <>
               <fieldset className={styles.group}>
                 <legend>この日の活動希望</legend>
@@ -477,24 +622,25 @@ export function AvailabilityInput({
                     : "この時間帯は追加済みです。"}
                 </p>
               )}
-              {(mode === "custom" || drafts[date]) && (
+              {(guided || mode === "custom" || drafts[date]) && (
                 <div className={styles.actions}>
                   <button
                     type="button"
                     className={styles.add}
+                    ref={applyButton}
                     disabled={!range || duplicate}
-                    onClick={async () => {
-                      if (nextRanges && (await onApply(nextRanges)) !== false)
-                        reset();
-                    }}
+                    onClick={applyDay}
                   >
-                    {onPendingDaysChange ? "適用" : "保存"}
+                    {guided ? "適用" : "保存"}
                   </button>
                   {drafts[date] && (
                     <button
                       type="button"
                       className={styles.reset}
-                      onClick={reset}
+                      onClick={() => {
+                        reset();
+                        if (guided) focusHeading();
+                      }}
                     >
                       取り消す
                     </button>
@@ -505,14 +651,14 @@ export function AvailabilityInput({
           )}
         </div>
       )}
-      {showRangeDetails && ranges.length > 0 && (
+      {showRangeDetails && detailRanges.length > 0 && (
         <details className={styles.rangeDetails}>
-          <summary>時間帯の明細（{ranges.length}件）</summary>
+          <summary>時間帯の明細（{detailRanges.length}件）</summary>
           <AvailabilityList
             days={days}
-            ranges={ranges}
+            ranges={detailRanges}
             disabled={disabled}
-            onRemove={onApply ? removeRange : undefined}
+            onRemove={editable ? removeRange : undefined}
           />
         </details>
       )}

@@ -1,11 +1,15 @@
 import type { Bindings } from "./db";
 import { mailAllowedSql } from "./staging-mail";
-import { completedShiftDaySql, requestableSessionSql } from "./preference-days";
+import {
+  completedAvailabilitySql,
+  completedShiftDaySql,
+  requestableSessionSql,
+} from "./preference-days";
 
 // A date submitted with zero shift selections counts as complete, as it does on My Page.
 // If a choice is withdrawn, the original day is open for review while talks remain.
 export const mailReminderCompleteSql = `(
-  EXISTS(SELECT 1 FROM staff_availability_submissions v WHERE v.staff_id=st.id)
+  ${completedAvailabilitySql("st.id")}
   AND NOT EXISTS (
     SELECT 1 FROM sessions s
     WHERE ${requestableSessionSql}

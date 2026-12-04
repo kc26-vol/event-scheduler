@@ -186,8 +186,8 @@ async function verifyPreferenceDrafts(page, date) {
   }).format(new Date(date + "T12:00:00+09:00"));
   const day = page.getByRole("button", { name: new RegExp(dayLabel) });
   const start = page.getByRole("combobox", { name: "開始の時", exact: true });
-  const save = page.getByRole("button", {
-    name: "希望時間帯を登録",
+  const apply = page.getByRole("button", {
+    name: "適用",
     exact: true,
   });
   const intercept = (route) => route.fulfill({ json: snapshot });
@@ -206,7 +206,7 @@ async function verifyPreferenceDrafts(page, date) {
   const offline = page.getByText(/オフラインです。入力内容/);
   await offline.waitFor();
   assert.equal(await start.inputValue(), "09");
-  assert.ok(await save.isDisabled());
+  assert.ok(await apply.isDisabled());
   await page.context().setOffline(false);
   await offline.waitFor({ state: "hidden" });
   assert.equal(await start.inputValue(), "09");
@@ -216,15 +216,15 @@ async function verifyPreferenceDrafts(page, date) {
     snapshot = { ...original, accepting: false };
     await refresh();
     await page.getByText("受付停止中", { exact: true }).waitFor();
-    assert.equal(await save.count(), 0);
+    assert.equal(await apply.count(), 0);
     assert.match(await day.getAttribute("aria-label"), /未入力/);
     snapshot = original;
     await refresh();
     await start.waitFor();
     assert.equal(await start.inputValue(), "09");
     await page.getByRole("radio", { name: "この日は参加しない" }).check();
-    assert.match(await day.getAttribute("aria-label"), /参加なし/);
-    assert.ok(await save.isEnabled());
+    assert.match(await day.getAttribute("aria-label"), /未入力/);
+    assert.ok(await apply.isEnabled());
 
     snapshot = {
       ...original,
@@ -242,10 +242,11 @@ async function verifyPreferenceDrafts(page, date) {
       .getByRole("alert")
       .filter({ hasText: "保存内容が更新されました" })
       .waitFor();
-    assert.ok(await save.isDisabled());
+    assert.ok(await apply.isDisabled());
     await page.getByRole("button", { name: "最新の内容を表示" }).click();
     await page.getByRole("button", { name: /活動可能 13:00–14:00/ }).waitFor();
-    assert.equal(await page.getByText("未保存", { exact: true }).count(), 0);
+    assert.ok(await page.getByRole("radio", { name: "この日は参加しない" }).isChecked());
+    await page.getByRole("button", { name: "取り消す", exact: true }).click();
   } finally {
     await page.unroute(endpoint, intercept);
     await refresh();
@@ -830,13 +831,10 @@ async function verifyShiftPreferences(
     assert.equal(await detailBar.count(), 1);
   }
   await dayRow(firstEventDay).waitFor();
+  await detailBar.waitFor();
+  assert.equal(await dayRow(firstEventDay).getAttribute("aria-expanded"), "true");
   await verifyPreferenceDrafts(staffPage, firstEventDay);
   await assertSimpleEntry(staffPage);
-  assert.equal(await detailBar.count(), 0);
-  assert.equal(
-    await dayRow(firstEventDay).getAttribute("aria-expanded"),
-    "false",
-  );
   assert.equal(await timeline.getByRole("listitem").count(), 2);
   await chooseActivityDay(firstEventDay);
   assert.equal(await staffPage.locator('input[type="date"]').count(), 0);
@@ -846,8 +844,36 @@ async function verifyShiftPreferences(
   );
   const applyTime = staffPage.getByRole("button", { name: "適用", exact: true });
   const discardTime = staffPage.getByRole("button", { name: "取り消す", exact: true });
-  const submitTimes = "希望時間帯を登録";
-  const submitHours = staffPage.getByRole("button", { name: submitTimes, exact: true });
+  const continueToSessions = staffPage.getByRole("link", { name: "セッション希望の登録へ", exact: true });
+  const writes = [];
+  staffPage.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/shift-preferences" && request.method() === "PUT")
+      writes.push(request.postDataJSON());
+  });
+  async function saveDay(day, { button = applyTime, fullDay = false } = {}) {
+    const [response] = await Promise.all([
+      staffPage.waitForResponse((r) => new URL(r.url()).pathname === "/api/shift-preferences" && r.request().method() === "PUT"),
+      button.click(),
+    ]);
+    assert.equal(response.status(), 200);
+    const body = response.request().postDataJSON();
+    const fields = ["availabilities", "availabilityDay", "version"];
+    if (fullDay) {
+      fields.push("fullDay");
+      assert.equal(body.fullDay, true);
+    }
+    assert.deepEqual(Object.keys(body).sort(), fields.sort());
+    assert.equal(body.availabilityDay, day);
+    assert.ok(body.availabilities.every((range) => range.start_time.startsWith(day)));
+    await staffPage.getByRole("status").filter({ hasText: new RegExp(forDay(day) + ".*保存しました") }).waitFor();
+    return response.json();
+  }
+  async function continueWithoutWriting() {
+    const count = writes.length;
+    await continueToSessions.click();
+    await staffPage.waitForURL(url + firstDayPath);
+    assert.equal(writes.length, count);
+  }
   function clockControls(label) {
     const hour = staffPage.getByRole("combobox", {
       name: label + "の時",
@@ -911,8 +937,9 @@ async function verifyShiftPreferences(
   assert.ok(await endTime.minute.isDisabled());
   const midnightDetails = staffPage.getByText("時間帯の明細（1件）", { exact: true });
   assert.equal(await midnightDetails.count(), 0);
-  assert.ok(await submitHours.isDisabled());
-  await applyTime.click();
+  const firstSaved = await saveDay(firstEventDay);
+  assert.equal(firstSaved.completion.availability, false);
+  await chooseActivityDay(firstEventDay);
   await midnightDetails.click();
   await staffPage
     .locator(".availability-list")
@@ -920,35 +947,37 @@ async function verifyShiftPreferences(
     .waitFor();
   await startTime.select("09:00");
   await endTime.select("11:00");
-  await staffPage.getByRole("button", { name: /13:00 〜 24:00の活動可能を削除/ }).click();
+  const removed = await saveDay(firstEventDay, {
+    button: staffPage.getByRole("button", { name: /13:00 〜 24:00の活動可能を削除/ }),
+  });
+  assert.deepEqual(removed.availabilities, []);
   await midnightDetails.waitFor({ state: "detached" });
   assert.equal(await startTime.value(), "09:00");
   assert.equal(await endTime.value(), "11:00");
-  assert.ok(await submitHours.isDisabled());
   await startTime.select("13:00");
   await endTime.hour.selectOption("13");
   assert.equal(await endTime.minute.locator('option[value="00"]').count(), 0);
   assert.equal(await endTime.minute.locator('option[value="10"]').count(), 1);
   assert.equal(await endTime.minute.inputValue(), "");
   assert.ok(await applyTime.isDisabled());
-  assert.ok(await submitHours.isDisabled());
   assert.match(
     await dayRow(secondEventDay).getAttribute("aria-label"),
     /未入力/,
   );
   await endTime.select("14:00");
   assert.ok(await applyTime.isEnabled());
-  assert.ok(await submitHours.isDisabled());
   await startTime.select("09:00");
   await endTime.select("10:40");
-  await applyTime.click();
+  await saveDay(firstEventDay);
+  await chooseActivityDay(firstEventDay);
   await startTime.select("10:30");
   await endTime.select("11:20");
   await detailBar.getByText("09:00–10:40", { exact: true }).waitFor();
   await discardTime.click();
   await startTime.select("10:30");
   await endTime.select("11:00");
-  await applyTime.click();
+  await saveDay(firstEventDay);
+  await chooseActivityDay(firstEventDay);
   await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
   assert.match(
     await dayRow(firstEventDay).getAttribute("aria-label"),
@@ -993,18 +1022,24 @@ async function verifyShiftPreferences(
   await allDay.check();
   assert.equal(await startTime.hour.count(), 0);
   assert.equal(await endTime.hour.count(), 0);
+  assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /未入力/);
+  const withOtherDraft = await saveDay(secondEventDay);
+  const savedFirst = withOtherDraft.availabilities.filter((range) => range.start_time.startsWith(firstEventDay));
+  assert.equal(savedFirst.length, 1);
+  assert.equal(savedFirst[0].end_time.slice(11, 16), "11:00");
+  const pendingHeading = staffPage.getByRole("heading", {
+    name: new RegExp(forDay(firstEventDay)),
+  });
+  await pendingHeading.waitFor();
+  assert.ok(await pendingHeading.evaluate((heading) => heading === document.activeElement));
   assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /参加なし/);
-  await detailBar.getByText("参加なし", { exact: true }).waitFor();
-  assert.ok(
-    await staffPage.getByRole("button", { name: submitTimes }).isDisabled(),
-  );
-  await chooseActivityDay(firstEventDay);
   assert.ok(await removeTime.isChecked());
   assert.equal(await startTime.value(), "10:00");
   await endTime.select("10:30");
   await detailBar.getByText("09:00–11:00", { exact: true }).waitFor();
-  assert.ok(await submitHours.isDisabled());
-  await applyTime.click();
+  await saveDay(firstEventDay);
+  await staffPage.waitForFunction(() => document.activeElement?.textContent?.trim().startsWith("セッション希望の登録へ"));
+  await chooseActivityDay(firstEventDay);
   await detailBar
     .getByText("09:00–10:00、10:30–11:00", { exact: true })
     .waitFor();
@@ -1024,14 +1059,12 @@ async function verifyShiftPreferences(
       .waitFor();
   }
   await checkBars();
-  const beforeRegistration = await staffPage.request.get(
-    url + "/api/shift-preferences?view=live",
-  );
-  assert.ok(beforeRegistration.ok());
-  const pending = await beforeRegistration.json();
-  assert.equal(pending.completion.availability, false);
-  assert.deepEqual(pending.availabilities, []);
-  await submitPreferenceTask(staffPage, submitTimes, firstDayPath);
+  const beforeNavigation = await staffPage.request.get(url + "/api/shift-preferences?view=live");
+  assert.ok(beforeNavigation.ok());
+  const saved = await beforeNavigation.json();
+  assert.equal(saved.completion.availability, true);
+  assert.equal(saved.availabilities.length, 3);
+  await continueWithoutWriting();
   await currentStep.getByText("ステップ2", { exact: true }).waitFor();
   const currentSessionDay = staffPage
     .getByRole("navigation", { name: "セッション希望の日程" })
@@ -1063,8 +1096,11 @@ async function verifyShiftPreferences(
   await fullDay.check();
   assert.equal(await startTime.value(), "07:15");
   assert.equal(await endTime.value(), "19:15");
-  await detailBar.getByText("07:15–19:15", { exact: true }).waitFor();
-  await submitPreferenceTask(staffPage, "希望時間帯を更新", firstDayPath);
+  await detailBar.getByText("参加なし", { exact: true }).waitFor();
+  await saveDay(secondEventDay, { fullDay: true });
+  await staffPage.waitForFunction(() => document.activeElement?.textContent?.trim().startsWith("セッション希望の登録へ"));
+  assert.match(await dayRow(secondEventDay).getAttribute("aria-label"), /終日活動可能/);
+  await continueWithoutWriting();
   await staffPage.goto(url + availabilityPath);
   await chooseActivityDay(secondEventDay);
   assert.ok(await fullDay.isChecked());
@@ -1138,8 +1174,8 @@ async function verifyShiftPreferences(
   await chooseActivityDay(secondEventDay);
   assert.ok(await fullDay.isChecked());
   await allDay.check();
-  await detailBar.getByText("参加なし", { exact: true }).waitFor();
-  await submitPreferenceTask(staffPage, "希望時間帯を更新", firstDayPath);
+  await saveDay(secondEventDay);
+  await continueWithoutWriting();
   await staffPage.goto(url + "/");
 
   await secondDayTask.click();

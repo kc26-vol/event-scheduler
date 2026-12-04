@@ -1,7 +1,6 @@
 .figure {
   --window: #c6ced7;
   min-width: 0;
-  container: day-bar / inline-size;
   margin: 0;
   padding: 12px 14px 9px;
   border: 1px solid var(--outline);
@@ -174,7 +173,8 @@
 .program li span {
   color: var(--muted);
 }
-@container day-bar (max-width: 15rem) {
+/* The preference card or staff dialog supplies the width of the editor. */
+@container (max-width: 19rem) {
   .boundaries,
   .boundaries[data-short="true"] {
     display: flex;

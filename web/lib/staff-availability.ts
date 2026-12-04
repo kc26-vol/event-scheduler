@@ -118,15 +118,16 @@ export function replaceStaffAvailability(
   db: D1Database,
   staffId: number,
   ranges: AvailabilityRange[],
+  date: string | null = null,
 ) {
   const days = JSON.stringify(dayAnswers(ranges));
   return [
     db
       .prepare(
-        `DELETE FROM staff_availability_days AS d WHERE staff_id=? AND NOT EXISTS (
+        `DELETE FROM staff_availability_days AS d WHERE staff_id=? AND (? IS NULL OR d.event_date=?) AND NOT EXISTS (
       SELECT 1 FROM json_each(?) j WHERE j.value->>'date'=d.event_date AND j.value->>'answer'=d.answer)`,
       )
-      .bind(staffId, days),
+      .bind(staffId, date, date, days),
     db
       .prepare(
         `INSERT INTO staff_availability_days(staff_id,event_date,answer)
@@ -137,11 +138,11 @@ export function replaceStaffAvailability(
     db
       .prepare(
         `DELETE FROM staff_availability_windows AS w WHERE day_id IN (
-        SELECT id FROM staff_availability_days WHERE staff_id=?)
+        SELECT id FROM staff_availability_days WHERE staff_id=? AND (? IS NULL OR event_date=?))
       AND NOT EXISTS (SELECT 1 FROM staff_availability_days d JOIN json_each(?) j ON j.value->>'date'=d.event_date
         JOIN json_each(j.value,'$.windows') i WHERE d.id=w.day_id AND i.value->>0=w.start_ms AND i.value->>1=w.end_ms)`,
       )
-      .bind(staffId, days),
+      .bind(staffId, date, date, days),
     db
       .prepare(
         `INSERT INTO staff_availability_windows(day_id,start_ms,end_ms)

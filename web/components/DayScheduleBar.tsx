@@ -23,6 +23,7 @@ export function DayScheduleBar({
 }) {
   const caption = useId();
   const answers = rangesOnDay(day.date, ranges);
+  const answer = dayAnswer(day, answers);
   const items = day.scheduleItems ?? [];
   const hours = day.volunteerHours;
   const start = hours ? clockPosition(hours.start) : 0;
@@ -109,7 +110,8 @@ export function DayScheduleBar({
           {answers.available.length > 0 && (
             <b>{answers.available.map(intervalLabel).join("、")}</b>
           )}
-          {dayAnswer(day, answers) === "none" && <b>参加なし</b>}
+          {answer === "none" && <b>参加なし</b>}
+          {!answer && <b>未入力</b>}
         </span>
       </div>
       {items.length > 0 && (

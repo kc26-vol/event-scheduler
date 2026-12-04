@@ -4,8 +4,16 @@ import {
   replaceStaffAvailability,
 } from "./staff-availability";
 import { cookie, digest, type Account } from "./accounts";
-import { normalizeAvailabilityRanges } from "./activity-timeline";
-import { completedShiftDaySql, requestableSessionSql } from "./preference-days";
+import { eventDateTime } from "./event-time";
+import {
+  nextActivityDate,
+  normalizeAvailabilityRanges,
+} from "./activity-timeline";
+import {
+  completedAvailabilitySql,
+  completedShiftDaySql,
+  requestableSessionSql,
+} from "./preference-days";
 import { check, HttpError, putSetting, type Bindings } from "./db";
 import type { AvailabilityRange, StaffPreferredSession } from "./types";
 
@@ -97,14 +105,18 @@ export function preferenceWindowGuard(db: D1Database, admin = false) {
 const liveLogin = `FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
   WHERE s.token_hash=? AND s.expires_at>unixepoch()
   AND a.active=1 AND a.id=?`;
+const liveStaff = `${liveLogin} AND s.shift_preview IS NULL`;
 const choices = `SELECT json_group_array(json_array(p.id,p.session_id,p.priority,s.event_date,(${requestableSessionSql})) ORDER BY p.id)
   FROM staff_preferred_sessions p JOIN sessions s ON s.id=p.session_id WHERE p.staff_id=?`;
 const completedTasks = `SELECT json_object(
-    'availability', EXISTS(SELECT 1 FROM staff_availability_submissions WHERE staff_id=c.staff_id),
+    'availability', ${completedAvailabilitySql("c.staff_id")},
+    'submissionMethod', (SELECT submission_method FROM staff_availability_submissions WHERE staff_id=c.staff_id),
     'sessionDays',json((SELECT json_group_array(d.date ORDER BY d.date) FROM event_days d
       WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.event_date=d.date AND ${requestableSessionSql})
         AND ${completedShiftDaySql("c.staff_id", "d.date")})))
   FROM (SELECT ? AS staff_id) c`;
+export const eventDatesSql =
+  "SELECT json_group_array(date ORDER BY date) FROM event_days";
 const candidates = `SELECT json_group_array(json_array(s.id,s.event_date) ORDER BY s.id) FROM sessions s WHERE ${requestableSessionSql}`;
 const timeRanges = `SELECT json_group_array(json_array(d.id,d.event_date,d.answer,w.id,w.start_ms,w.end_ms)
     ORDER BY d.event_date,w.start_ms)
@@ -251,7 +263,11 @@ function validLocalTime(value: string) {
   );
 }
 
-export function readRanges(input: unknown, existing: AvailabilityRange[]) {
+export function readRanges(
+  input: unknown,
+  existing: AvailabilityRange[],
+  day?: string,
+) {
   // Administrators can set precise boundaries. Let members retain those
   // boundaries when editing another part of a day in the minute-based editor.
   const starts = new Set(existing.map((r) => r.kind + "/" + r.start_time));
@@ -259,7 +275,11 @@ export function readRanges(input: unknown, existing: AvailabilityRange[]) {
   check(Array.isArray(input), "活動時間の入力を確認してください");
   const ranges = input.map((item): AvailabilityRange => {
     check(isRecord(item), "活動時間の入力を確認してください");
-    const { start_time, end_time, kind } = item;
+    const { start_time, kind } = item;
+    const end_time =
+      day !== undefined && item.end_time === day + "T24:00"
+        ? nextActivityDate(day) + "T00:00"
+        : item.end_time;
     check(
       typeof start_time === "string" &&
         typeof end_time === "string" &&
@@ -271,13 +291,88 @@ export function readRanges(input: unknown, existing: AvailabilityRange[]) {
         (validLocalTime(end_time) || ends.has(kind + "/" + end_time)),
       "終了は同じ日の開始時刻より後に設定してください（24:00まで）",
     );
+    if (day !== undefined)
+      check(
+        eventDateTime(start_time).slice(0, 10) === day,
+        "選択した日の活動時間を入力してください",
+      );
     return { start_time, end_time, kind };
   });
   return normalizeDayAnswers(ranges);
 }
 
+type FullDay = { date: string; start: string; end: string };
+
+export function fullDayAnswer(
+  input: Record<string, unknown>,
+  date?: string,
+): FullDay | undefined {
+  if (input.fullDay !== true) return undefined;
+  const ranges = input.availabilities;
+  check(
+    date &&
+      Array.isArray(ranges) &&
+      ranges.length === 1 &&
+      isRecord(ranges[0]) &&
+      ranges[0].kind === "available" &&
+      typeof ranges[0].start_time === "string" &&
+      typeof ranges[0].end_time === "string",
+    "終日を適用するには、集合から解散までの時間帯を1件選択してください",
+  );
+  return { date, start: ranges[0].start_time, end: ranges[0].end_time };
+}
+
+async function checkFullDayHours(
+  db: D1Database,
+  requested: FullDay,
+  changedDuringSave = false,
+) {
+  const times = await db
+    .prepare("SELECT activity_start,activity_end FROM event_days WHERE date=?")
+    .bind(requested.date)
+    .first<{ activity_start: string; activity_end: string }>();
+  if (
+    !changedDuringSave &&
+    times?.activity_start &&
+    times.activity_end &&
+    requested.start === requested.date + "T" + times.activity_start &&
+    requested.end === requested.date + "T" + times.activity_end
+  )
+    return;
+  const latest =
+    times?.activity_start && times.activity_end
+      ? `現在の活動時間は${times.activity_start}〜${times.activity_end}です。`
+      : "現在、集合・解散時刻は設定されていません。";
+  throw new HttpError(
+    422,
+    `活動時間が変更されました。${latest}ページを再読み込みしてから選び直してください。`,
+  );
+}
+
+export async function checkPreferenceVersion(
+  db: D1Database,
+  matches: boolean,
+  message: string,
+  fullDay?: FullDay,
+) {
+  if (matches) return;
+  // A stale full-day schedule needs a fresh choice even when another tab already saved the old hours.
+  if (fullDay) await checkFullDayHours(db, fullDay);
+  throw new HttpError(409, message);
+}
+
 export function submissionSection(input: Record<string, unknown>) {
-  const { complete } = input;
+  const { complete, availabilityDay } = input;
+  check(
+    input.fullDay === undefined || input.fullDay === true,
+    "終日の指定を確認してください",
+  );
+  check(
+    availabilityDay === undefined ||
+      (typeof availabilityDay === "string" &&
+        validLocalTime(availabilityDay + "T00:00")),
+    "登録する開催日を確認してください",
+  );
   check(
     complete === undefined ||
       complete === "availability" ||
@@ -285,13 +380,15 @@ export function submissionSection(input: Record<string, unknown>) {
     "登録する項目を確認してください",
   );
   const allowedFields =
-    complete === undefined
-      ? ["version", "sessionIds", "preferences", "availabilities"]
-      : [
-          "version",
-          "complete",
-          complete === "availability" ? "availabilities" : "preferences",
-        ];
+    availabilityDay !== undefined
+      ? ["version", "availabilityDay", "availabilities", "fullDay"]
+      : complete === undefined
+        ? ["version", "sessionIds", "preferences", "availabilities"]
+        : [
+            "version",
+            "complete",
+            complete === "availability" ? "availabilities" : "preferences",
+          ];
   check(
     Object.keys(input).every((key) => allowedFields.includes(key)),
     "入力項目を確認してください",
@@ -300,42 +397,30 @@ export function submissionSection(input: Record<string, unknown>) {
     typeof input.version === "string",
     "再読み込みしてから保存してください",
   );
-  return complete;
+  return { complete, availabilityDay };
 }
 
-export async function preferenceRoute(
-  req: Request,
-  env: Bindings,
-  account: Account,
-  area: "shift-preferences" | "preference-window",
-) {
-  const db = env.DB;
-  const hash = digest(cookie(req, "es_session"));
-  if (area === "preference-window")
-    return settingsRoute(req, db, account, hash);
+type PreferenceState = WindowRow & {
+  selections: string;
+  ranges: string;
+  tasks: string;
+  candidates: string;
+  dates: string;
+};
 
-  check(
-    req.method === "GET" || req.method === "PUT",
-    "Method not allowed",
-    405,
-  );
-  const { staff_id: staffId } = account;
-  const state = await db
-    .prepare(
-      `SELECT w.*, (${choices}) AS selections, (${timeRanges}) AS ranges, (${completedTasks}) AS tasks, (${candidates}) AS candidates
-      FROM (${windowQuery}) w WHERE EXISTS (SELECT 1 ${liveLogin} AND a.staff_id IS ?)`,
-    )
-    .bind(staffId, staffId, staffId, hash, account.id, staffId)
-    .first<
-      WindowRow & {
-        selections: string;
-        ranges: string;
-        tasks: string;
-        candidates: string;
-      }
-    >();
-  check(state, "アカウントの状態が変わりました。再読み込みしてください", 409);
-  const { selections, ranges, tasks, candidates: eligible, ...row } = state;
+function preferenceView(
+  state: PreferenceState,
+  accountId: number,
+  staffId: number | null,
+): ShiftPreferences {
+  const {
+    selections,
+    ranges,
+    tasks,
+    candidates: eligible,
+    dates,
+    ...row
+  } = state;
   const window = windowView(row);
   const saved = new Map<number, number>();
   for (const [, sessionId, priority, , requestable] of JSON.parse(
@@ -367,44 +452,94 @@ export async function preferenceRoute(
     sessionDays: submitted.sessionDays,
   };
   const version = digest(
-    JSON.stringify([account.id, staffId, selections, ranges, tasks, eligible]),
+    JSON.stringify([
+      accountId,
+      staffId,
+      selections,
+      ranges,
+      tasks,
+      eligible,
+      dates,
+    ]),
   );
 
-  if (req.method === "GET") {
-    return Response.json(
-      {
-        ...window,
-        opensAt: window.showPeriod ? window.opensAt : null,
-        closesAt: window.showPeriod ? window.closesAt : null,
-        staffId,
-        version,
-        completion,
-        sessionIds: [...saved.keys()],
-        preferences: [...saved].map(([session_id, priority]) => ({
-          session_id,
-          priority,
-        })),
-        availabilities: normalizeAvailabilityRanges(availabilities),
-      } satisfies ShiftPreferences,
-      { headers: { "Cache-Control": "private, no-store" } },
-    );
-  }
+  return {
+    ...window,
+    opensAt: window.showPeriod ? window.opensAt : null,
+    closesAt: window.showPeriod ? window.closesAt : null,
+    staffId,
+    version,
+    completion,
+    sessionIds: [...saved.keys()],
+    preferences: [...saved].map(([session_id, priority]) => ({
+      session_id,
+      priority,
+    })),
+    availabilities: normalizeAvailabilityRanges(availabilities),
+  };
+}
+
+function stateResponse(view: ShiftPreferences) {
+  return Response.json(view, {
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
+export async function preferenceRoute(
+  req: Request,
+  env: Bindings,
+  account: Account,
+  area: "shift-preferences" | "preference-window",
+) {
+  const db = env.DB;
+  const hash = digest(cookie(req, "es_session"));
+  if (area === "preference-window")
+    return settingsRoute(req, db, account, hash);
+
+  check(
+    req.method === "GET" || req.method === "PUT",
+    "Method not allowed",
+    405,
+  );
+  const { staff_id: staffId } = account;
+  const readState = db
+    .prepare(
+      `SELECT w.*, (${choices}) AS selections, (${timeRanges}) AS ranges, (${completedTasks}) AS tasks,
+      (${candidates}) AS candidates, (${eventDatesSql}) AS dates FROM (${windowQuery}) w
+      WHERE EXISTS (SELECT 1 ${liveStaff} AND a.staff_id IS ?)`,
+    )
+    .bind(staffId, staffId, staffId, hash, account.id, staffId);
+  const state = await readState.first<PreferenceState>();
+  check(state, "アカウントの状態が変わりました。再読み込みしてください", 409);
+  const current = preferenceView(state, account.id, staffId);
+  if (req.method === "GET") return stateResponse(current);
 
   check(
     staffId !== null,
     "管理者にスタッフ情報との紐付けを依頼してください",
     403,
   );
-  check(window.accepting, "セッション希望の受付を停止しています", 409);
+  check(current.accepting, "セッション希望の受付を停止しています", 409);
   const input = await jsonObject(req);
-  const complete = submissionSection(input);
-  check(input.version === version, conflict, 409);
+  const { complete, availabilityDay } = submissionSection(input);
+  const fullDay = fullDayAnswer(input, availabilityDay);
+  await checkPreferenceVersion(
+    db,
+    input.version === current.version,
+    conflict,
+    fullDay,
+  );
+  if (availabilityDay !== undefined)
+    check(
+      JSON.parse(state.dates).includes(availabilityDay),
+      "登録されている開催日を確認してください",
+    );
   const changes = [
     db
       .prepare(
         `UPDATE scheduler_revision SET version=CASE WHEN
-        EXISTS (SELECT 1 ${liveLogin} AND a.staff_id=?) AND (${choices})=? AND (${timeRanges})=?
-        AND (${completedTasks})=? AND (${candidates})=? AND EXISTS (SELECT 1 FROM (${windowQuery}) WHERE ${staffOpen})
+        EXISTS (SELECT 1 ${liveStaff} AND a.staff_id=?) AND (${choices})=? AND (${timeRanges})=?
+        AND (${completedTasks})=? AND (${candidates})=? AND (${eventDatesSql})=? AND EXISTS (SELECT 1 FROM (${windowQuery}) WHERE ${staffOpen})
         THEN version+1 ELSE -1 END WHERE id=1`,
       )
       .bind(
@@ -412,31 +547,62 @@ export async function preferenceRoute(
         account.id,
         staffId,
         staffId,
-        selections,
+        state.selections,
         staffId,
-        ranges,
+        state.ranges,
         staffId,
-        tasks,
-        eligible,
+        state.tasks,
+        state.candidates,
+        state.dates,
       ),
   ];
-  if (complete !== "availability")
+  if (availabilityDay === undefined && complete !== "availability") {
+    const saved = new Map(
+      current.preferences.map((p) => [p.session_id, p.priority]),
+    );
     changes.push(
       ...(await sessionChanges(db, staffId, input, saved, complete ?? null)),
     );
-  if (complete === "availability" || input.availabilities !== undefined)
+  }
+  if (
+    availabilityDay !== undefined ||
+    complete === "availability" ||
+    input.availabilities !== undefined
+  )
     changes.push(
       ...replaceStaffAvailability(
         db,
         staffId,
-        readRanges(input.availabilities, availabilities),
+        readRanges(
+          input.availabilities,
+          current.availabilities,
+          availabilityDay,
+        ),
+        availabilityDay,
       ),
     );
+  if (availabilityDay !== undefined) {
+    changes.push(
+      db
+        .prepare(
+          `INSERT INTO staff_availability_submissions(staff_id,submission_method) VALUES (?,'daily')
+        ON CONFLICT(staff_id) DO UPDATE SET submission_method=excluded.submission_method`,
+        )
+        .bind(staffId),
+      preferenceWindowGuard(db),
+      readState,
+    );
+    const results = await guardedBatch<PreferenceState>(db, changes, fullDay);
+    const updated = results.at(-1)?.results[0];
+    check(updated, conflict, 409);
+    return stateResponse(preferenceView(updated, account.id, staffId));
+  }
   if (complete === "availability") {
     changes.push(
       db
         .prepare(
-          "INSERT INTO staff_availability_submissions(staff_id) VALUES (?) ON CONFLICT DO NOTHING",
+          `INSERT INTO staff_availability_submissions(staff_id,submission_method) VALUES (?,'legacy')
+          ON CONFLICT(staff_id) DO UPDATE SET submission_method=excluded.submission_method`,
         )
         .bind(staffId),
     );
@@ -540,19 +706,36 @@ async function sessionChanges(
   return changes;
 }
 
-async function guardedBatch(db: D1Database, statements: D1PreparedStatement[]) {
+export async function guardedBatch<T = unknown>(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+  fullDay?: FullDay,
+) {
   try {
-    await db.batch(statements);
-  } catch (error) {
-    if (
-      (String(error) + String((error as Error).cause)).includes("version >= 0")
-    )
-      throw new HttpError(409, conflict);
-    if (
-      (String(error) + String((error as Error).cause)).includes(
-        "FOREIGN KEY constraint",
+    if (!fullDay) return await db.batch<T>(statements);
+    // The NOT NULL failure distinguishes a changed meeting/dismissal time from
+    // an ordinary version conflict. D1 rolls back the complete batch in either case.
+    const guard = db
+      .prepare(
+        `UPDATE scheduler_revision SET version=NULL WHERE id=1 AND NOT EXISTS (
+      SELECT 1 FROM event_days WHERE date=? AND activity_start<>'' AND activity_end<>''
+        AND date||'T'||activity_start=? AND date||'T'||activity_end=?)`,
       )
-    )
+      .bind(fullDay.date, fullDay.start, fullDay.end);
+    return (await db.batch<T>([...statements, guard])).slice(0, -1);
+  } catch (error) {
+    const cause = String(error) + String((error as Error).cause);
+    if (
+      fullDay &&
+      cause.includes("NOT NULL constraint failed: scheduler_revision.version")
+    ) {
+      await checkFullDayHours(db, fullDay, true);
+    }
+    if (cause.includes("version >= 0")) {
+      if (fullDay) await checkFullDayHours(db, fullDay);
+      throw new HttpError(409, conflict);
+    }
+    if (cause.includes("FOREIGN KEY constraint"))
       throw new HttpError(
         400,
         "登録されている開催日とセッションを確認してください",

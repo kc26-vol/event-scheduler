@@ -280,3 +280,119 @@ test("an existing development staff-view session can start or resume the recepti
   assert.equal(data.accepting, false);
   assert.equal(data.completion.availability, true);
 });
+
+test("an administrator's daily applies persist across preview reads without editing the linked staff member", async (t) => {
+  const env = await scheduler(t);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO staffs(id,name) VALUES(1,'Reviewer')"),
+    env.DB.prepare(
+      "INSERT INTO login_accounts(email,role,staff_id) VALUES('reviewer@example.test','admin',1)",
+    ),
+    env.DB.prepare(
+      "INSERT INTO event_days(date) VALUES('2030-03-01'),('2030-03-02')",
+    ),
+  ]);
+  const login = await loginFixture(env.DB, "reviewer@example.test");
+  const toggle = await request(
+    env,
+    "/auth/shift-preview",
+    "POST",
+    { role: "staff" },
+    login,
+  );
+  assert.equal(toggle.status, 204);
+  const preview = login + "; " + toggle.headers.getSetCookie()[0].split(";")[0];
+  const path = "/api/shift-preferences?view=shift";
+  async function read() {
+    const result = await request(env, path, "GET", undefined, preview);
+    assert.equal(result.status, 200);
+    return result.json<ShiftPreferences>();
+  }
+  const start = await read();
+  const range = {
+    kind: "available",
+    start_time: "2030-03-01T08:00",
+    end_time: "2030-03-02T00:00",
+  };
+  const lastDay = {
+    kind: "unavailable",
+    start_time: "2030-03-02T00:00",
+    end_time: "2030-03-03T00:00",
+  };
+  const put = (input: object) => request(env, path, "PUT", input, preview);
+  const first = {
+    version: start.version,
+    availabilityDay: "2030-03-01",
+    availabilities: [range],
+  };
+  assert.equal(
+    (await put({ ...first, availabilityDay: "2030-03-03", availabilities: [] }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await put({ ...first, availabilities: [range, lastDay] })).status,
+    400,
+  );
+  async function apply(body: object) {
+    const response = await put(body);
+    assert.equal(response.status, 200, await response.clone().text());
+    const saved = await response.json<ShiftPreferences>();
+    assert.deepEqual(saved, await read());
+    return saved;
+  }
+  const partial = await apply(first);
+  assert.equal(partial.completion.availability, false);
+  assert.deepEqual(partial.availabilities, [range]);
+  const second = {
+    version: partial.version,
+    availabilityDay: "2030-03-02",
+    availabilities: [lastDay],
+  };
+  assert.equal((await put({ ...second, version: start.version })).status, 409);
+  const complete = await apply(second);
+  assert.equal(complete.completion.availability, true);
+  assert.deepEqual(complete.availabilities, [range, lastDay]);
+  await env.DB.prepare(
+    "INSERT INTO event_days(date) VALUES('2030-03-03')",
+  ).run();
+  assert.equal((await read()).completion.availability, false);
+  assert.equal(
+    (await put({ ...second, version: complete.version })).status,
+    409,
+  );
+  await env.DB.prepare("DELETE FROM event_days WHERE date='2030-03-03'").run();
+  assert.equal((await read()).completion.availability, true);
+  const cleared = await apply({
+    ...first,
+    version: complete.version,
+    availabilities: [],
+  });
+  assert.equal(cleared.completion.availability, false);
+  assert.deepEqual(cleared.availabilities, [lastDay]);
+  assert.equal(
+    (
+      await request(
+        env,
+        "/auth/shift-preview",
+        "POST",
+        { role: "admin" },
+        preview,
+      )
+    ).status,
+    204,
+  );
+  assert.equal((await put({ ...first, version: cleared.version })).status, 409);
+  const real = await request(
+    env,
+    "/api/shift-preferences?view=live",
+    "GET",
+    undefined,
+    login,
+  );
+  assert.equal(real.status, 200);
+  const state = await real.json<ShiftPreferences>();
+  assert.equal(state.staffId, 1);
+  assert.deepEqual(state.availabilities, []);
+  assert.equal(state.completion.availability, false);
+});

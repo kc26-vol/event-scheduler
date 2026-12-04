@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { compareScreenshot, expect, test } from "./fixture";
+import { availabilityEditor, compareScreenshot, expect, test } from "./fixture";
 
 async function revealAvailabilityChart(chart: Locator) {
   const visible = await chart.evaluate(async (element) => {
@@ -74,7 +74,7 @@ test(
   },
 );
 
-test(
+availabilityEditor(
   "availability bars show answered days and the selected day's schedule",
   { tag: "@mobile" },
   async ({ page }) => {
@@ -85,12 +85,18 @@ test(
     });
     const days = editor.getByRole("region", { name: "日付別の希望時間帯" });
     await expect(days.getByRole("button")).toHaveCount(6);
-    await days.getByRole("button", { name: /12月6日/ }).tap();
+    const sixth = days.getByRole("button", { name: /12月6日/ });
+    await expect(sixth).toHaveAttribute("aria-expanded", "true");
+    const apply = editor.getByRole("button", { name: "適用", exact: true });
     await editor.getByRole("radio", { name: "この日は参加しない" }).check();
+    await expect(sixth).toHaveAccessibleName(/未入力/);
+    await apply.tap();
+    await expect(
+      editor.getByRole("heading", { name: /12月7日/ }),
+    ).toBeFocused();
     await expect(
       days.getByRole("button", { name: /12月6日.*参加なし/ }),
     ).toBeVisible();
-    await days.getByRole("button", { name: /12月7日/ }).tap();
     await editor.getByRole("radio", { name: "時間帯を指定" }).check();
     await editor.getByRole("combobox", { name: "開始の時" }).selectOption("09");
     await editor.getByRole("combobox", { name: "開始の分" }).selectOption("00");
@@ -99,7 +105,11 @@ test(
     await expect(
       days.getByRole("button", { name: /12月7日.*未入力/ }),
     ).toBeVisible();
-    await editor.getByRole("button", { name: "適用", exact: true }).tap();
+    await apply.tap();
+    await expect(
+      editor.getByRole("heading", { name: /12月8日/ }),
+    ).toBeFocused();
+    await days.getByRole("button", { name: /12月7日/ }).tap();
     await expect(
       days.getByRole("button", { name: /12月6日.*参加なし/ }),
     ).toBeVisible();
@@ -109,8 +119,34 @@ test(
     const schedule = editor.getByRole("figure", {
       name: /当日のスケジュール.*12月7日/,
     });
-    for (const label of ["08:00", "18:00", "09:00–10:00"])
-      await expect(schedule.getByText(label, { exact: true })).toBeVisible();
+    for (const label of ["08:00", "18:00", "09:00–10:00"]) {
+      const time = schedule.getByText(label, { exact: true });
+      try {
+        await expect(time).toBeVisible();
+      } catch (error) {
+        const geometry = await time.evaluateAll((matches) =>
+          matches.map((element) => {
+            const ancestors = [];
+            for (let node: Element | null = element; node; node = node.parentElement) {
+              const { display, visibility, contentVisibility, fontSize } = getComputedStyle(node);
+              const { x, y, width, height } = node.getBoundingClientRect();
+              ancestors.push({
+                tag: node.tagName, display, visibility, contentVisibility, fontSize,
+                x, y, width, height, hidden: node.hasAttribute("hidden"),
+              });
+              if (node.tagName === "FIELDSET") break;
+            }
+            return {
+              ancestors,
+              expandedDays: element.closest("fieldset")?.querySelectorAll('button[aria-expanded="true"]').length,
+              viewport: [innerWidth, innerHeight],
+            };
+          }),
+        );
+        console.error("Schedule time label layout", label, JSON.stringify(geometry));
+        throw error;
+      }
+    }
     await revealAvailabilityChart(days);
     await compareScreenshot(days, "availability-days.png");
     await revealAvailabilityChart(schedule);
@@ -118,6 +154,11 @@ test(
     // Missing or changed baselines have already failed the comparison above.
     if (test.info().errors.length === 0) {
       await editor.getByRole("radio", { name: "終日活動可能" }).check();
+      await expect(
+        schedule.getByText("09:00–10:00", { exact: true }),
+      ).toBeVisible();
+      await apply.tap();
+      await days.getByRole("button", { name: /12月7日/ }).tap();
       await expect(
         days.getByRole("button", { name: /12月7日.*終日活動可能/ }),
       ).toBeVisible();
