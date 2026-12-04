@@ -2,9 +2,10 @@
 
 import { VenueLabel } from "./VenueLabel";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { ActivityDay } from "@/lib/activity-days";
-import { dayAnswer, rangesOnDay } from "@/lib/activity-timeline";
+import { dayAnswer, intervalLabel, rangesOnDay } from "@/lib/activity-timeline";
+import { isSessionWithinAvailability } from "@/lib/requestable-hours";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   canRequestSession,
@@ -48,17 +49,22 @@ function ShiftDetailsButton({
 
 function DailyChoices({
   sessions,
+  selectableIds,
+  unavailableReason,
   choices,
   disabled,
   onChange,
   onSessionDetails,
 }: {
   sessions: Session[];
+  selectableIds: ReadonlySet<number>;
+  unavailableReason: string;
   choices: SessionPreference[];
   disabled: boolean;
   onChange: (choices: SessionPreference[]) => void;
   onSessionDetails: (session: Session) => void;
 }) {
+  const listId = useId();
   const [query, setQuery] = useState("");
   const [pickedOnly, setPickedOnly] = useState(false);
   const selected = new Map(choices.map((p) => [p.session_id, p.priority]));
@@ -103,17 +109,22 @@ function DailyChoices({
       {visible.length > 0 ? (
         <ul className={styles.choices} aria-label="希望できるセッション">
           {visible.map((s) => {
+            const available = selectableIds.has(s.id);
+            const labelId = listId + "-label-" + s.id;
+            const reasonId = listId + "-reason-" + s.id;
             const priority = selected.get(s.id);
             const tied = choices.some(
               (p) => p.session_id !== s.id && p.priority === priority,
             );
             return (
-              <li key={s.id} data-selected={priority !== undefined}>
+              <li key={s.id} data-selected={priority !== undefined} data-unavailable={!available || undefined}>
                 <label>
                   <input
                     type="checkbox"
                     checked={priority !== undefined}
-                    disabled={disabled}
+                    disabled={disabled || !available}
+                    aria-labelledby={labelId}
+                    aria-describedby={!available ? reasonId : undefined}
                     onChange={(e) =>
                       onChange(
                         e.target.checked
@@ -126,11 +137,14 @@ function DailyChoices({
                     }
                   />
                   <span>
-                    <strong>{s.title}</strong>
-                    <small>
-                      {shortTime(s.start_time)}–{shortTime(s.end_time)}　
-                      {s.room && <VenueLabel room={s.room} />}
-                    </small>
+                    <span id={labelId}>
+                      <strong>{s.title}</strong>
+                      <small>
+                        {shortTime(s.start_time)}–{shortTime(s.end_time)}　
+                        {s.room && <VenueLabel room={s.room} />}
+                      </small>
+                    </span>
+                    {!available && <small id={reasonId}>{unavailableReason}</small>}
                   </span>
                 </label>
                 <div className={styles.choiceActions}>
@@ -229,6 +243,7 @@ function EntryForm({
   onSessionDetails: (session: Session) => void;
 }) {
   const router = useRouter();
+  const params = useSearchParams();
   const availability = step === "availability";
   const dayLabel = availability ? "" : eventDayLabel(step);
   const dayIds = new Set(sessions.map((s) => s.id));
@@ -293,7 +308,18 @@ function EntryForm({
     .map((day) => day.date) : [];
   const missingKey = missingDates.join(",");
   const partialAvailability = missingDates.length > 0 && missingDates.length < eventDates.length;
-  const choices = saved.accepting ? current.choices : baseline.choices;
+  const selectableIds = useMemo(() => new Set(sessions
+    .filter((session) => isSessionWithinAvailability(session, saved.availabilities))
+    .map((session) => session.id)), [sessions, saved.availabilities]);
+  const submittedChoices = saved.accepting ? current.choices : baseline.choices;
+  const choices = submittedChoices.filter((choice) => selectableIds.has(choice.session_id));
+  const hasWithdrawnChoice = choices.length !== submittedChoices.length;
+  const savedHours = availability ? null : rangesOnDay(step, saved.availabilities);
+  const activityDay = eventDates.find((day) => day.date === step);
+  const dayMode = activityDay && savedHours ? dayAnswer(activityDay, savedHours) : null;
+  const noDayAnswer = !savedHours?.available.length && !savedHours?.unavailable.length;
+  const unavailableReason = noDayAnswer ? "希望時間帯が未入力" :
+    dayMode === "none" ? "この日は参加しない" : "希望時間帯外";
   const disabled = !online || busy || stale;
   useLayoutEffect(() => {
     if (!focusFinalAction || pendingDays) return;
@@ -408,7 +434,7 @@ function EntryForm({
     if (
       !saved.accepting ||
       disabled ||
-      (done && !draft)
+      (done && !draft && !hasWithdrawnChoice)
     )
       return;
     setBusy(true);
@@ -484,6 +510,7 @@ function EntryForm({
               </p>
               <AvailabilityInput
                 days={eventDates}
+                initialDate={params.get("date")}
                 missingDayWarning={missingDayWarning}
                 showRangeDetails
                 ranges={ranges}
@@ -509,11 +536,21 @@ function EntryForm({
         </>
       ) : saved.accepting ? (
         <>
+          <div className={styles.dayAvailability}>
+            <span>希望時間帯 <strong>{savedHours?.available.map(intervalLabel).join("、") ||
+              (noDayAnswer ? "未入力" : dayMode === "none" ? "この日は参加しない" : "活動可能時間の指定なし")}</strong></span>
+            <a href={preferenceHref("availability") + "&date=" + encodeURIComponent(step)}>
+              {noDayAnswer ? "この日の希望時間帯を入力" : "この日の希望時間帯を変更"}
+            </a>
+          </div>
           <p className={styles.hint}>
-            担当したいセッションを選んで、第1希望から順位を付けてください。選択した順位が重なると、2件の順位が入れ替わります。
+            希望時間帯に収まるセッションを選び、第1希望から順位を付けてください。選択した順位が重なると、2件の順位が入れ替わります。
           </p>
+          {hasWithdrawnChoice && <p role="status">希望時間帯外になった選択を外しました。残りの希望を確認して登録してください。</p>}
           <DailyChoices
             sessions={sessions}
+            selectableIds={selectableIds}
+            unavailableReason={unavailableReason}
             choices={choices}
             onChange={updateChoices}
             onSessionDetails={onSessionDetails}
@@ -568,7 +605,7 @@ function EntryForm({
                 {confirmedMissing === missingKey && missingDates.length > 0 ? "未入力のまま進む" : nextLabel}
                 <span aria-hidden="true"> →</span>
               </a>
-            ) : done && !draft ? (
+            ) : done && !draft && !hasWithdrawnChoice ? (
               <a className={styles.primary} href={nextHref}>
                 {nextLabel}
                 <span aria-hidden="true"> →</span>
@@ -669,7 +706,10 @@ export function PreferenceEntry({
       : saved.completion.sessionDays.includes(item);
   let next = days.find((day) => day !== step && !isDone(day));
   if (!saved.accepting) next = steps[steps.indexOf(step) + 1];
-  else if (step === "availability") next ??= days[0];
+  else if (step === "availability") {
+    const returnDate = params.get("date");
+    next = returnDate && days.includes(returnDate) ? returnDate : next ?? days[0];
+  }
   else if (!saved.completion.availability) next ??= "availability";
   const eligible = sessions.filter(
     (s) =>

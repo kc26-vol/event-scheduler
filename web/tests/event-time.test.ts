@@ -193,6 +193,34 @@ test("a canonical ZIP, the private workspace, manual assignments and both prefer
       cookie,
     );
   for (const cookie of [crew, preview]) {
+    const night = {
+      kind: "available",
+      start_time: "2026-12-06T23:50",
+      end_time: "2026-12-07T00:00",
+    };
+    const morning = {
+      kind: "available",
+      start_time: "2026-12-07T00:00",
+      end_time: "2026-12-07T10:00",
+    };
+    const setHours = async (availabilities: (typeof night)[]) =>
+      request(
+        env,
+        "/api/shift-preferences",
+        "PUT",
+        {
+          version: (await read(cookie)).version,
+          complete: "availability",
+          availabilities,
+        },
+        cookie,
+      );
+    assert.equal((await setHours([night])).status, 204);
+    assert.equal(
+      (await save(cookie, "2026-12-06", [{ session_id: 2, priority: 1 }])).status,
+      400,
+    );
+    assert.equal((await setHours([night, morning])).status, 204);
     const selected = [{ session_id: 1, priority: 2 }];
     assert.equal((await save(cookie, "2026-12-06", selected)).status, 400);
     assert.equal(

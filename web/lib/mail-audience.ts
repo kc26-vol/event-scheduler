@@ -3,12 +3,13 @@ import { mailAllowedSql } from "./staging-mail";
 import {
   completedAvailabilitySql,
   completedShiftDaySql,
+  preferenceHoursCtes,
   requestableSessionSql,
 } from "./preference-days";
 
 // A date submitted with zero shift selections counts as complete, as it does on My Page.
 // If a choice is withdrawn, the original day is open for review while talks remain.
-export const mailReminderCompleteSql = `(
+const reminderComplete = `(
   ${completedAvailabilitySql("st.id")}
   AND NOT EXISTS (
     SELECT 1 FROM sessions s
@@ -17,9 +18,11 @@ export const mailReminderCompleteSql = `(
   )
 )`;
 
+export const mailReminderCompleteSql = `(WITH ${preferenceHoursCtes} SELECT ${reminderComplete})`;
+
 // Bind scope, a JSON array of normalized manual addresses, and template kind.
 export function mailAudienceSql(env: Bindings) {
-  return `WITH args AS (SELECT ? AS scope, ? AS manual, ? AS kind),
+  return `WITH ${preferenceHoursCtes}, args AS (SELECT ? AS scope, ? AS manual, ? AS kind),
   audience(email) AS (
     SELECT lower(e.email) FROM login_account_emails e JOIN login_accounts a ON a.id=e.account_id, args
       WHERE args.scope IN ('roster','combined') AND a.active=1 AND a.staff_id IS NOT NULL
@@ -32,7 +35,7 @@ export function mailAudienceSql(env: Bindings) {
       WHEN p.owner_stopped=1 THEN 'opted_out'
       WHEN a.active=0 THEN 'inactive'
       WHEN a.id IS NULL AND removed.email IS NOT NULL THEN 'removed'
-      WHEN args.kind='reminder' AND st.id IS NOT NULL AND ${mailReminderCompleteSql} THEN 'completed'
+      WHEN args.kind='reminder' AND st.id IS NOT NULL AND ${reminderComplete} THEN 'completed'
       ELSE NULL END AS reason
   FROM audience t CROSS JOIN args
   LEFT JOIN login_account_emails e ON e.email=t.email

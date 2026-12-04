@@ -314,9 +314,18 @@ async function verifyShiftPreview(page) {
     .waitFor();
   assert.equal(await profile.getByText("登録済み", { exact: true }).count(), 0);
   await taskLink(page, firstDayPath).click();
-  await page.getByRole("checkbox", { name: /Opening/ }).waitFor();
+  const opening = page.getByRole("checkbox", { name: /Opening/ });
+  await opening.waitFor();
+  assert.ok(await opening.isDisabled());
   await assertSimpleEntry(page);
-  await page.getByRole("checkbox", { name: /Opening/ }).check();
+  await page.getByRole("link", { name: "この日の希望時間帯を入力" }).click();
+  await page.getByRole("radio", { name: "時間帯を指定" }).check();
+  for (const [label, value] of [["開始の時", "10"], ["開始の分", "00"], ["終了の時", "11"], ["終了の分", "00"]])
+    await page.getByRole("combobox", { name: label, exact: true }).selectOption(value);
+  await page.getByRole("button", { name: "適用", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: /希望時間帯を保存しました/ }).waitFor();
+  await page.goto(url + firstDayPath);
+  await opening.check();
   await submitPreferenceTask(page, /希望を登録/, secondDayPath);
   await submitPreferenceTask(page, "この日は希望なしで登録", availabilityPath);
   await page.getByRole("region", { name: "日付別の希望時間帯" }).waitFor();
@@ -329,7 +338,7 @@ async function verifyShiftPreview(page) {
   await taskLink(page, firstDayPath)
     .getByText("第1希望 Opening", { exact: true })
     .waitFor();
-  await taskLink(page, availabilityPath).getByText("未登録").waitFor();
+  await taskLink(page, availabilityPath).getByText("活動可能 1件").waitFor();
   await page.getByRole("button", { name: "管理者表示に切り替える" }).click();
   await page.getByRole("button", { name: "スタッフ表示に切り替える" }).waitFor();
   assert.equal(
@@ -1070,7 +1079,11 @@ async function verifyShiftPreferences(
     .getByRole("navigation", { name: "セッション希望の日程" })
     .locator('a[aria-current="page"]');
   assert.equal(await currentSessionDay.getAttribute("href"), firstDayPath);
-  await staffPage.getByRole("checkbox", { name: /Opening/ }).waitFor();
+  const opening = staffPage.getByRole("checkbox", { name: /Opening/ });
+  const workshop = staffPage.getByRole("checkbox", { name: /Technical Talk/ });
+  await opening.waitFor();
+  assert.ok(await opening.isDisabled(), "Opening crosses the gap in the two saved windows");
+  assert.ok(await workshop.isDisabled(), "The afternoon talk is outside both saved windows");
   await staffPage.goto(url + availabilityPath);
   await checkBars();
   assert.equal(await detailBar.count(), 0);
@@ -1122,12 +1135,17 @@ async function verifyShiftPreferences(
       },
     ],
   );
+  // Widen the saved hours before ranking the morning and afternoon talks.
+  await chooseActivityDay(firstEventDay);
+  await staffPage.getByRole("radio", { name: "時間帯を指定" }).check();
+  await staffPage.getByRole("radio", { name: "時間を追加", exact: true }).check();
+  await startTime.select("10:00");
+  await endTime.select("14:00");
+  await saveDay(firstEventDay);
   await staffPage.goto(url + "/");
   await firstDayTask.getByText("未登録").waitFor();
   await firstDayTask.click();
   await staffPage.waitForURL(url + firstDayPath);
-  const opening = staffPage.getByRole("checkbox", { name: /Opening/ });
-  const workshop = staffPage.getByRole("checkbox", { name: /Technical Talk/ });
   await opening.check();
   await workshop.check();
   await staffPage.getByLabel("Technical Talkの優先順位").selectOption("1");
@@ -1179,7 +1197,15 @@ async function verifyShiftPreferences(
   await staffPage.goto(url + "/");
 
   await secondDayTask.click();
-  await staffPage.getByRole("checkbox", { name: /Closing/ }).check();
+  const closing = staffPage.getByRole("checkbox", { name: /Closing/ });
+  await closing.waitFor();
+  assert.ok(await closing.isDisabled(), "A non-participating day cannot be requested");
+  await staffPage.goto(url + availabilityPath);
+  await chooseActivityDay(secondEventDay);
+  await fullDay.check();
+  await saveDay(secondEventDay, { fullDay: true });
+  await staffPage.goto(url + secondDayPath);
+  await closing.check();
   assert.equal(
     await staffPage.getByLabel("Closingの優先順位").inputValue(),
     "1",
