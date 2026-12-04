@@ -21,13 +21,18 @@ import {eventDayLabel} from "./Availability";
 import {PreferenceEntry} from "./PreferenceEntry";
 import {ShiftPreviewButton} from "./DevelopmentViewSwitch";
 import { HomeTaskList } from "./HomeTodos";
+import WorkspaceIcon from "./WorkspaceIcon";
 import homeStyles from "./DashboardHome.module.css";
 
 const windowEndpoint = "/api/preference-window";
-const japanTime = new Intl.DateTimeFormat("ja-JP", {
+const periodDate = new Intl.DateTimeFormat("ja-JP", {
   timeZone: "Asia/Tokyo",
   dateStyle: "medium",
+});
+const periodClock = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
   timeStyle: "short",
+  hourCycle: "h23",
 });
 
 function useWindowStatus(reload: () => Promise<boolean>, online = true) {
@@ -164,18 +169,42 @@ function LoadError({message, retry}: { message: string; retry: () => void }) {
   );
 }
 
-function ReceptionStatus({saved}: { saved: PreferenceWindow }) {
+function ReceptionBadge({ accepting }: { accepting: boolean }) {
   return (
-    <div className="shift-reception">
-      <span className="reception-badge" data-accepting={saved.accepting}>
-        {saved.accepting ? "受付中" : "受付停止中"}
-      </span>
-      {saved.showPeriod && saved.opensAt && saved.closesAt && (
-        <span className="shift-muted">
-          受付期間（日本時間） {japanTime.format(new Date(saved.opensAt))} 〜{" "}
-          {japanTime.format(new Date(saved.closesAt))}
-        </span>
-      )}
+    <span className="reception-badge" data-accepting={accepting}>
+      {accepting ? "受付中" : "受付停止中"}
+    </span>
+  );
+}
+
+function ReceptionPeriod({ saved }: { saved: PreferenceWindow }) {
+  if (!saved.showPeriod || !saved.opensAt || !saved.closesAt) return null;
+  const bounds = [
+    { label: "開始", value: saved.opensAt },
+    { label: "締切", value: saved.closesAt },
+  ];
+  return (
+    <div className={homeStyles.period} role="group" aria-label="受付期間（日本時間）">
+      <div className={homeStyles.periodHeading}>
+        <WorkspaceIcon name="schedule" />
+        <span>受付期間 <small>日本時間</small></span>
+      </div>
+      <dl className={homeStyles.periodBounds}>
+        {bounds.map(({ label, value }) => {
+          const date = new Date(value);
+          return (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>
+                <time dateTime={value}>
+                  <span>{periodDate.format(date)}</span>{" "}
+                  <span>{periodClock.format(date)}</span>
+                </time>
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
     </div>
   );
 }
@@ -245,23 +274,13 @@ function ShiftPreferenceTasks({
     }),
   ];
   const completed = tasks.filter((item) => item.done).length;
-  const next = tasks.find((item) => !item.done);
   return (
     <>
-      <div className="shift-task-intro">
-        <p>
-          {next
-            ? "活動できる時間と、各日に担当したいシフトを希望順に登録してください。"
-            : "すべてのシフト希望を登録しました。受付中は各項目の回答を変更できます。"}
-        </p>
-        <a className="button" href={(next ?? tasks[0]).href}>
-          {!next
-            ? "登録内容を確認する"
-            : completed
-              ? "続きから登録する"
-              : "シフト希望を登録する"}
-        </a>
-      </div>
+      <p className={homeStyles.taskIntro}>
+        {completed === tasks.length
+          ? "受付中は各項目から回答を変更できます。"
+          : "活動できる時間と、各日に担当したいシフトを希望順に登録してください。"}
+      </p>
       <div className="shift-task-progress">
         <span>
           {completed === tasks.length ? "すべて登録済み" : "登録状況"}
@@ -306,8 +325,9 @@ export function ShiftPreferenceSummary({
     >
       <div className={homeStyles.groupHeading}>
         <h3 id="shift-preference-summary">シフト希望</h3>
-        {value && <ReceptionStatus saved={value}/>}
+        {value && <ReceptionBadge accepting={value.accepting} />}
       </div>
+      {value && <ReceptionPeriod saved={value} />}
       <LoadError message={error} retry={reload}/>
       {!value && !error && <p className="shift-muted">登録状況を読み込み中…</p>}
       {value &&
@@ -372,7 +392,8 @@ export function MyShiftPreferences({
       {saved && (
         <>
           <section className="shift-reception-panel" aria-label="受付状況">
-            <ReceptionStatus saved={saved}/>
+            <ReceptionBadge accepting={saved.accepting} />
+            <ReceptionPeriod saved={saved} />
             {!saved.accepting && (
               <p className="shift-muted">
                 保存した希望時間帯と日程ごとのシフト希望を確認できます。
