@@ -4,6 +4,7 @@ import { expect, test } from "./fixture";
 
 const shiftTitle = "次の活動につなげる";
 const volunteer = "検証 花子";
+const volunteerId = 1;
 const assignments = "/api/assignments";
 const cleanupTag = "cleanup-fixture-shift";
 
@@ -13,7 +14,7 @@ async function fixtureAssignments(request: APIRequestContext) {
   const response = await request.get(assignments);
   await expect(response).toBeOK();
   return ((await response.json()) as Assignment[]).filter(
-    (a) => a.session_id === 5 && a.staff_id === 1,
+    (a) => a.session_id === 5 && a.staff_id === volunteerId,
   );
 }
 
@@ -56,7 +57,7 @@ test(
     await session.selectOption({ label: "14:00 " + shiftTitle });
     await page
       .getByRole("combobox", { name: "スタッフ" })
-      .selectOption({ label: volunteer });
+      .selectOption(String(volunteerId));
 
     const staff = await browser.newContext({
       baseURL,

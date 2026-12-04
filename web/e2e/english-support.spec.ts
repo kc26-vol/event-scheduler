@@ -114,13 +114,20 @@ test.describe("the administrator's private shift preview", () => {
           ],
         );
       }
-      const staffAnswers = await rosterAnswers();
-      try {
-        await page.goto("/profile");
+      async function enterShiftPreview() {
         await page
           .getByRole("button", { name: "シフト希望をプレビュー" })
           .click();
+        // Switching again from the home page reloads the same URL.
+        await expect(
+          page.getByText("シフト希望受付中のプレビュー", { exact: true }),
+        ).toBeVisible();
         await expect(page).toHaveURL(/\/$/);
+      }
+      const staffAnswers = await rosterAnswers();
+      try {
+        await page.goto("/profile");
+        await enterShiftPreview();
         await page.goto(shift);
         await expect(
           page.getByRole("radio", { name: "対応可", exact: true }),
@@ -151,14 +158,12 @@ test.describe("the administrator's private shift preview", () => {
           before.member,
         );
         expect(await rosterAnswers()).toEqual(staffAnswers);
-        await page
-          .getByRole("button", { name: "シフト希望をプレビュー" })
-          .click();
-        await expect(page).toHaveURL(/\/$/);
-        const fresh = await (
-          await page.request.get("/api/shift-preferences?view=shift")
-        ).json();
-        expect(fresh.englishLevel).toBeNull();
+        await enterShiftPreview();
+        const fresh = await page.request.get(
+          "/api/shift-preferences?view=shift",
+        );
+        await expect(fresh).toBeOK();
+        expect((await fresh.json()).englishLevel).toBeNull();
       } finally {
         await page.request.post("/auth/development-view", {
           data: { role: "admin" },
