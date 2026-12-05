@@ -1,3 +1,4 @@
+import { adminSession, readForAdmin } from "./admin-session";
 import { cookie, digest, emailAddress, type Account } from "./accounts";
 import { appOrigin } from "./app-origin";
 import { check, HttpError, type Bindings } from "./db";
@@ -92,8 +93,6 @@ const statuses: MailDeliveryStatus[] = [
   "skipped",
   "unknown",
 ];
-const adminSession = `EXISTS(SELECT 1 FROM login_sessions s JOIN login_accounts actor ON actor.id=s.account_id
-  WHERE s.token_hash=? AND s.expires_at>unixepoch() AND s.shift_preview IS NULL AND actor.id=? AND actor.active=1 AND actor.role='admin')`;
 const audienceJson = (
   env: Bindings,
 ) => `WITH candidates AS (${mailAudienceSql(env)}), excluded AS (SELECT value AS email FROM json_each(?))
@@ -103,20 +102,6 @@ const audienceJson = (
 const templateSql =
   "SELECT kind,subject,text,version FROM notice_templates WHERE kind=?";
 
-// The same login session can enter preview in another tab after currentAccount was read.
-async function readForAdmin(
-  db: D1Database,
-  actorId: number,
-  session: string,
-  statements: D1PreparedStatement[],
-) {
-  const [authorization, ...results] = await db.batch<Record<string, unknown>>([
-    db.prepare(`SELECT 1 WHERE ${adminSession}`).bind(session, actorId),
-    ...statements,
-  ]);
-  check(authorization.results.length, "管理者権限が必要です", 403);
-  return results;
-}
 function kindOf(value: unknown): MailKind {
   check(
     value === "announcement" || value === "reminder",

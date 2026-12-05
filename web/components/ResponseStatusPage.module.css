@@ -1,0 +1,149 @@
+.report {
+  max-width: 84rem;
+  min-width: 0;
+}
+.summary {
+  display: inline-grid;
+  gap: 0.4rem;
+  min-width: 14rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--outline);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 0.88rem;
+}
+.summary div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1.25rem;
+}
+.summary strong {
+  color: var(--primary-ink);
+  font-size: 1.15rem;
+}
+.summary strong span {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.summary progress {
+  width: 100%;
+  height: 0.4rem;
+  accent-color: var(--primary);
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.55rem 0.75rem;
+  margin-top: 1rem;
+}
+.filters label {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.filters input,
+.filters select {
+  display: block;
+  margin-top: 0.16rem;
+  min-height: 2.4rem;
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+.count {
+  margin: 0.75rem 0 0.3rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.scroll {
+  overflow-x: auto;
+  border: 1px solid var(--outline);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.table :is(th, td) {
+  padding: 0.25rem 0.55rem;
+  text-align: start;
+  white-space: nowrap;
+}
+.table thead th {
+  background: var(--surface-tint);
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+.table tbody tr:first-child > * {
+  border-top: 1px solid var(--outline);
+}
+.table .person,
+.table thead th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.table .person {
+  max-width: 14rem;
+  min-width: 5.6rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+}
+.table .item,
+.pending {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+.pending {
+  display: block;
+}
+.status {
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-weight: 550;
+}
+.status:is([data-status="submitted"], [data-status="available"]) {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.status[data-status="unanswered"] {
+  color: #79470a;
+  background: #fff1d8;
+}
+.status[data-status="review"] {
+  color: var(--error);
+  background: var(--error-soft);
+}
+.status[data-status="not_applicable"] {
+  background: transparent;
+  font-weight: 400;
+}
+@media (max-width: 760px) {
+  .filters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+  .filters label:first-child {
+    grid-column: 1 / -1;
+  }
+  .filters :is(input, select) {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+  .table :is(td, th) {
+    padding: 0.4rem 0.35rem;
+  }
+  .table .person {
+    max-width: 7.5rem;
+  }
+}

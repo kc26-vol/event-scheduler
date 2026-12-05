@@ -46,6 +46,9 @@ export default function StaffDirectoryAdmin({
           />
         </label>
         <div className={styles.commands}>
+          <a className="button light" href="/response-status">
+            シフト回答状況
+          </a>
           <button type="button" onClick={onAdd}>
             スタッフを追加
           </button>

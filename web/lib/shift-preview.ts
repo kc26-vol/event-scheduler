@@ -8,7 +8,7 @@ import {
   checkPreferenceVersion,
   eventDatesSql,
   getPreferenceWindow,
-  fullDayAnswer,
+  expectedDayHours,
   guardedBatch,
   jsonObject,
   readPreferences,
@@ -151,7 +151,7 @@ export async function previewPreferences(
     availabilityDay !== undefined || section !== undefined,
     "登録する項目を確認してください",
   );
-  const fullDay = fullDayAnswer(input, availabilityDay);
+  const fullDay = expectedDayHours(input, availabilityDay);
   await checkPreferenceVersion(
     db,
     input.version === current.version,

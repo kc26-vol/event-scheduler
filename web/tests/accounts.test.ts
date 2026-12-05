@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { seedLocalAdmin } from "../scripts/seed-admin.mjs";
 import { scheduler, request, loginFixture } from "./scheduler-fixture";
 import type { SchedulerMail } from "../lib/db";
+import { BUILTIN_CATEGORIES } from "../lib/builtin-categories";
 import {
   completeIdentity,
   currentAccount,
@@ -226,6 +227,15 @@ test("invited users can sign in by email before and after linking LINE", async (
       "SELECT value FROM app_settings WHERE key='setup_completed'",
     ).first("value"),
     "1",
+  );
+  // Migrated built-in categories must not make the new event look already set up.
+  assert.deepEqual(
+    (
+      await env.DB.prepare(
+        'SELECT key FROM categories ORDER BY "order",id',
+      ).all()
+    ).results.map((r) => r.key),
+    [...BUILTIN_CATEGORIES.map((c) => c.key), "reception", "social"],
   );
 
   let lineSubject = "first-line-user";
