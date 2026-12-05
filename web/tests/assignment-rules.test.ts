@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { plan } from "../lib/assign";
+import { permittedRoles, plan } from "../lib/assign";
 import { tables, view, type Row, type Rows } from "../lib/db";
 
 const date = "2030-05-10";
@@ -638,4 +638,62 @@ test("64 generated events satisfy assignment constraints in both fill and rebuil
       }
     }
   }
+});
+
+test("registered built-in categories keep the session role and its role links wherever they applied before", () => {
+  const shift = { kind: "volunteer", program_format: "other" };
+  const data = schedule(
+    [
+      session(1, "09:00", "10:00", { category: "general" }),
+      session(2, "10:00", "11:00", { category: "tech", ...shift }),
+      session(3, "11:00", "12:00", { category: "general", ...shift }),
+      session(4, "12:00", "13:00", { category: "desk" }),
+      session(5, "13:00", "14:00", { category: "workshop", group_id: 10 }),
+    ],
+    [
+      staff(1),
+      staff(2, { role: "speaker-support" }),
+      staff(3, { role: "facilitator" }),
+    ],
+    {
+      categories: [
+        { id: 1, key: "general" },
+        { id: 2, key: "tech" },
+        { id: 3, key: "desk" },
+        { id: 4, key: "workshop" },
+      ],
+    },
+  );
+  const config = {
+    builtin_session_role_categories: JSON.stringify(["general", "tech"]),
+    group_role_links: JSON.stringify({ "10": ["host"] }),
+    category_role_links: JSON.stringify({
+      session: ["speaker-support"],
+      tech: ["engineer"],
+      workshop: ["facilitator"],
+    }),
+  };
+  const roles = (id: number) =>
+    permittedRoles(
+      data,
+      data.sessions.find((s) => s.id === id)!,
+      config,
+    );
+  assert.deepEqual(roles(1), ["general", "session", "speaker-support"]);
+  assert.deepEqual(roles(2), [
+    "tech",
+    "session",
+    "speaker-support",
+    "engineer",
+  ]);
+  // Shift frames in general required the general role before, and custom
+  // categories never fell back to session.
+  assert.deepEqual(roles(3), ["general"]);
+  assert.deepEqual(roles(4), ["desk"]);
+  // A category that was already registered retains its own and group links.
+  assert.deepEqual(roles(5), ["workshop", "facilitator", "host"]);
+  assert.deepEqual(permittedRoles(data, data.sessions[1], {}), ["tech"]);
+  assert.deepEqual(plan(data, config, { session_ids: [5] }).added, [
+    { session_id: 5, staff_id: 3, role: "workshop" },
+  ]);
 });

@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import { strFromU8, unzipSync } from "fflate";
 import { backup } from "../lib/backup";
 import { plan } from "../lib/assign";
-import { snapshot, view } from "../lib/db";
+import { settings, snapshot, view } from "../lib/db";
 import { replaceStaffAvailability } from "../lib/staff-availability";
 import type { Staff, StaffPreferredSession } from "../lib/types";
 import type {
@@ -1150,7 +1150,7 @@ test("the assignment planner uses each saved day answer and allows an unrestrict
   ]);
   async function assigned() {
     const { rows } = await snapshot(db);
-    return plan(view(rows), {}, { session_ids: [1] }).added.map(
+    return plan(view(rows), settings(rows.app_settings), { session_ids: [1] }).added.map(
       (item) => item.staff_id,
     );
   }
