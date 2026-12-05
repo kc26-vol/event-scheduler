@@ -378,6 +378,23 @@ export async function checkPreferenceVersion(
 export function submissionSection(input: Record<string, unknown>) {
   const { complete, availabilityDay } = input;
   check(
+    typeof input.version === "string",
+    "再読み込みしてから保存してください",
+  );
+  if (input.confirmAvailability === true) {
+    check(
+      Object.keys(input).every((key) =>
+        ["version", "confirmAvailability", "unansweredDates"].includes(key),
+      ),
+      "入力項目を確認してください",
+    );
+    return {
+      confirmAvailability: true,
+      complete: undefined,
+      availabilityDay: undefined,
+    };
+  }
+  check(
     input.fullDay === undefined || input.fullDay === true,
     "終日の指定を確認してください",
   );
@@ -407,11 +424,37 @@ export function submissionSection(input: Record<string, unknown>) {
     Object.keys(input).every((key) => allowedFields.includes(key)),
     "入力項目を確認してください",
   );
+  return { confirmAvailability: false, complete, availabilityDay };
+}
+
+export function unansweredDatesForConfirmation(
+  dates: string[],
+  ranges: AvailabilityRange[],
+  displayedDates: unknown,
+) {
   check(
-    typeof input.version === "string",
-    "再読み込みしてから保存してください",
+    Array.isArray(displayedDates) && displayedDates.every(
+      (date) => typeof date === "string" && validLocalTime(date + "T00:00"),
+    ),
+    "未入力の日程を確認してください",
   );
-  return { complete, availabilityDay };
+  const displayed = new Set(displayedDates);
+  check(displayed.size === displayedDates.length, "未入力の日程が重複しています");
+  const answered = new Set(
+    ranges.map((range) => eventDateTime(range.start_time).slice(0, 10)),
+  );
+  const missing = dates.filter((date) => !answered.has(date));
+  check(
+    missing.length === displayed.size &&
+      missing.every((date) => displayed.has(date)),
+    "未入力の日程が変わりました。最新の日程を確認してから、もう一度操作してください。",
+    409,
+  );
+  check(
+    missing.length < dates.length,
+    "少なくとも1日分の活動希望を入力してください",
+  );
+  return missing;
 }
 
 type PreferenceState = WindowRow & {
@@ -553,7 +596,8 @@ export async function preferenceRoute(
   );
   check(current.accepting, "セッション希望の受付を停止しています", 409);
   const input = await jsonObject(req);
-  const { complete, availabilityDay } = submissionSection(input);
+  const { complete, availabilityDay, confirmAvailability } =
+    submissionSection(input);
   const fullDay = expectedDayHours(input, availabilityDay);
   await checkPreferenceVersion(
     db,
@@ -599,7 +643,21 @@ export async function preferenceRoute(
           availabilityDay,
         )
       : undefined;
-  if (availabilityDay === undefined && complete !== "availability") {
+  if (confirmAvailability) {
+    const missing = unansweredDatesForConfirmation(
+      JSON.parse(state.dates),
+      current.availabilities,
+      input.unansweredDates,
+    );
+    changes.push(
+      db
+        .prepare(
+          `INSERT INTO staff_availability_days(staff_id,event_date,answer)
+          SELECT ?,value,'nonparticipating' FROM json_each(?)`,
+        )
+        .bind(staffId, JSON.stringify(missing)),
+    );
+  } else if (availabilityDay === undefined && complete !== "availability") {
     const saved = new Map(
       current.preferences.map((p) => [p.session_id, p.priority]),
     );
@@ -636,7 +694,7 @@ export async function preferenceRoute(
     changes.push(
       ...replaceStaffAvailability(db, staffId, nextRanges, availabilityDay),
     );
-  if (availabilityDay !== undefined) {
+  if (availabilityDay !== undefined || confirmAvailability) {
     changes.push(
       db
         .prepare(

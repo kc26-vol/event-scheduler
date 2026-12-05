@@ -17,10 +17,7 @@ import {
 import { eventDateTime } from "@/lib/event-time";
 import styles from "./Availability.module.css";
 import { AvailabilityClock } from "./AvailabilityClock";
-import {
-  AvailabilityTimeline,
-  type MissingDayWarning,
-} from "./AvailabilityTimeline";
+import { AvailabilityTimeline } from "./AvailabilityTimeline";
 import { DayScheduleBar } from "./DayScheduleBar";
 import type { AvailabilityRange } from "@/lib/types";
 
@@ -235,7 +232,6 @@ export function AvailabilityInput({
   reloadDays,
   onPendingDaysChange,
   onAllDaysApplied,
-  missingDayWarning,
   saveFeedback,
   disabled,
   showRangeDetails = false,
@@ -248,7 +244,6 @@ export function AvailabilityInput({
   reloadDays?: () => Promise<ActivityDay[]>;
   onPendingDaysChange?: (dates: string[] | null) => void;
   onAllDaysApplied?: () => void;
-  missingDayWarning?: MissingDayWarning | null;
   saveFeedback?: ReactNode;
   disabled?: boolean;
   showRangeDetails?: boolean;
@@ -480,8 +475,6 @@ export function AvailabilityInput({
         selectedDate={date}
         onSelect={openDay}
         pendingDays={guided ? pendingDays : null}
-        disabled={disabled}
-        missingDayWarning={missingDayWarning}
       />
       {!day && saveFeedback}
       {day && (

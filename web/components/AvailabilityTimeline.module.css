@@ -88,7 +88,6 @@ button.row:hover {
   font-size: 0.72rem;
 }
 .date strong {
-  position: relative;
   justify-self: start;
   font-size: 0.92rem;
   font-weight: 650;
@@ -159,21 +158,6 @@ button.row:hover {
 }
 .note[data-unanswered] {
   min-inline-size: min(4em, 100%);
-}
-.row[data-missing] {
-  scroll-margin-block: 4rem;
-}
-.row[data-missing] .date strong,
-.row[data-missing] .note {
-  color: var(--error);
-}
-.row[data-missing] .date strong::after {
-  position: absolute;
-  inset: -1px -0.24em;
-  border: 2px solid var(--error);
-  border-radius: 999px;
-  pointer-events: none;
-  content: "";
 }
 .note i {
   display: inline-block;

@@ -18,7 +18,7 @@ const kinds: Record<MailKind, string> = {
 const criteria: Record<MailKind, string> = {
   announcement: "有効なスタッフの登録アドレスが対象です。",
   reminder:
-    "希望時間帯の登録、またはいずれかの日のセッション希望の提出が済んでいないスタッフが対象です。",
+    "希望時間帯が未登録、または参加日のセッション希望が未提出のスタッフが対象です。",
 };
 type Audience = {
   scope: "roster" | "manual" | "combined";

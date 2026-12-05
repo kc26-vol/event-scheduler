@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import { strFromU8, unzipSync } from "fflate";
 import { backup } from "../lib/backup";
 import { plan } from "../lib/assign";
+import { nextActivityDate } from "../lib/activity-timeline";
 import { settings, snapshot, view } from "../lib/db";
 import { replaceStaffAvailability } from "../lib/staff-availability";
 import type { Staff, StaffPreferredSession } from "../lib/types";
@@ -1396,6 +1397,125 @@ test("daily applies persist only that day's answer, complete the last date and r
   );
   const accepted = simultaneous.find((response) => response.status === 200)!;
   assert.deepEqual(await accepted.json(), await read(alice));
+});
+
+test("staff and preview confirm attendance from saved hours and fill only unanswered dates", async (t) => {
+  const { env, db, alice, admin, read, save, setWindow } = await fixture(t);
+  await setWindow(open);
+  const toggle = await request(
+    env,
+    "/auth/shift-preview",
+    "POST",
+    { role: "staff" },
+    admin,
+  );
+  assert.equal(toggle.status, 204);
+  const preview = admin + "; " + toggle.headers.getSetCookie()[0].split(";")[0];
+  const { results: dates } = await db
+    .prepare("SELECT date FROM event_days ORDER BY date")
+    .all<{ date: string }>();
+  const attended = "2030-04-01";
+  const hours = [
+    {
+      kind: "available",
+      start_time: attended + "T09:00",
+      end_time: attended + "T11:00",
+    },
+    {
+      kind: "available",
+      start_time: attended + "T13:00",
+      end_time: attended + "T17:00",
+    },
+  ];
+  const expected = dates.flatMap(({ date }) =>
+    date === attended
+      ? hours
+      : [
+          {
+            kind: "unavailable",
+            start_time: date + "T00:00",
+            end_time: nextActivityDate(date) + "T00:00",
+          },
+        ],
+  );
+  const eventDates = dates.map(({ date }) => date);
+  const unanswered = eventDates.filter((date) => date !== attended);
+  for (const cookie of [alice, preview]) {
+    const confirm = (version: string, unansweredDates: unknown) =>
+      save(cookie, { version, confirmAvailability: true, unansweredDates });
+    const initial = await read(cookie);
+    assert.equal((await confirm(initial.version, eventDates)).status, 400);
+    assert.deepEqual(await read(cookie), initial);
+
+    const applied = await save(cookie, {
+      version: initial.version,
+      availabilityDay: attended,
+      availabilities: hours,
+    });
+    assert.equal(applied.status, 200);
+    const draft = await applied.json<ShiftPreferences>();
+    assert.deepEqual(draft.availabilities, hours);
+    assert.equal(draft.completion.availability, false);
+    assert.equal((await confirm(initial.version, unanswered)).status, 409);
+    for (const invalid of [
+      undefined,
+      "all",
+      ["bad date"],
+      [...unanswered, unanswered[0]],
+    ])
+      assert.equal((await confirm(draft.version, invalid)).status, 400);
+    assert.equal((await confirm(draft.version, eventDates)).status, 409);
+    assert.deepEqual(await read(cookie), draft);
+
+    // The form can still be showing the original calendar after a preferences refresh.
+    await db.prepare("INSERT INTO event_days(date) VALUES('2030-04-10')").run();
+    const refreshed = await read(cookie);
+    assert.equal((await confirm(refreshed.version, unanswered)).status, 409);
+    assert.deepEqual(await read(cookie), refreshed);
+    await db.prepare("DELETE FROM event_days WHERE date='2030-04-10'").run();
+
+    const removed = await read(cookie);
+    assert.equal(
+      (await confirm(removed.version, [...unanswered, "2030-04-10"])).status,
+      409,
+    );
+    assert.deepEqual(await read(cookie), removed);
+    const result = await confirm(
+      removed.version,
+      [...unanswered].reverse(),
+    );
+    assert.equal(result.status, 200, await result.clone().text());
+    const confirmed = await result.json<ShiftPreferences>();
+    assert.deepEqual(confirmed.availabilities, expected);
+    assert.equal(confirmed.completion.availability, true);
+    assert.deepEqual(confirmed.completion.sessionDays, []);
+    assert.deepEqual(await read(cookie), confirmed);
+
+    // Older forms could submit a "no preferences" reply even on an absent date.
+    const additionalDate = "2030-04-02";
+    const emptyDay = await save(cookie, {
+      version: confirmed.version,
+      complete: additionalDate,
+      preferences: [],
+    });
+    assert.equal(emptyDay.status, 204);
+    const returning = await save(cookie, {
+      version: (await read(cookie)).version,
+      availabilityDay: additionalDate,
+      availabilities: [
+        {
+          kind: "available",
+          start_time: additionalDate + "T12:00",
+          end_time: additionalDate + "T17:00",
+        },
+      ],
+    });
+    assert.equal(returning.status, 200);
+    assert.deepEqual((await returning.json<ShiftPreferences>()).completion, {
+      availability: true,
+      sessionDays: [],
+    });
+  }
 });
 
 test("explicit full days use the current event hours at commit for staff and preview, while custom hours remain valid", async (t) => {

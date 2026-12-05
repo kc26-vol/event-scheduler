@@ -4,9 +4,23 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { backup, restore } from "../lib/backup";
 import { snapshot, type Schedule } from "../lib/db";
 import { eventDateTime } from "../lib/event-time";
-import { preferenceDays } from "../lib/preference-days";
+import { participatingPreferenceDays, preferenceDays } from "../lib/preference-days";
 import type { ShiftPreferences } from "../lib/shift-preferences";
 import { loginFixture, request, scheduler } from "./scheduler-fixture";
+
+test("session tasks only include talk dates with available hours on that Japan day", () => {
+  const talk = { kind: "program", program_format: "talk", required_staff: 1 } as const;
+  const sessions = ["07", "08", "09"].map((day) => ({
+    ...talk,
+    start_time: "2026-12-" + day + "T10:00",
+  }));
+  assert.deepEqual(participatingPreferenceDays(sessions, []), []);
+  assert.deepEqual(participatingPreferenceDays(sessions, [
+    { kind: "available", start_time: "2026-12-06T23:00Z", end_time: "2026-12-07T05:00Z" },
+    { kind: "unavailable", start_time: "2026-12-08T00:00", end_time: "2026-12-09T00:00" },
+    { kind: "available", start_time: "2026-12-10T09:00", end_time: "2026-12-10T18:00" },
+  ]), ["2026-12-07"]);
+});
 
 test("event wall time and the D1 preference day agree across UTC midnight and preserve precision", async (t) => {
   const env = await scheduler(t);

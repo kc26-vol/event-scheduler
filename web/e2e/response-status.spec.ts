@@ -64,8 +64,9 @@ const sample: ResponseStatus = {
   staff: [
     person(1, "回答テスト 青", "unanswered", "unanswered"),
     person(2, "回答テスト 黄", "available", "review"),
-    person(3, "回答テスト 赤", "absent", "none"),
+    person(3, "回答テスト 赤", "absent", "not_applicable"),
     person(4, "回答テスト 緑", "available", "submitted"),
+    person(5, "回答テスト 白", "available", "none"),
   ],
 };
 
@@ -101,11 +102,12 @@ test.describe("administrator", () => {
 
       await expect(day).toHaveValue(isMobile ? setupDay : "");
       await day.selectOption(programDay);
-      const [blue, yellow, red, green] = sample.staff.map(
+      const [blue, yellow, red, green, white] = sample.staff.map(
         (staff) => staff.name,
       );
       await expect(row(red)).toContainText("不参加");
-      await expect(row(red)).toContainText("希望なし");
+      await expect(row(red)).toContainText("対象外");
+      await expect(row(white)).toContainText("希望なし");
       await expect(row(green)).toContainText("参加可能");
       await expect(row(green)).toContainText("希望あり");
       await expect(row(yellow)).toContainText("要再確認");
@@ -131,8 +133,7 @@ test.describe("administrator", () => {
       await expect(row(red)).toContainText("対象外");
       await expect(row(red)).not.toContainText("希望なし");
       await day.selectOption("");
-      await expect(table.getByText("対象外", { exact: true })).toBeVisible();
-      await expect(table.getByText("希望なし", { exact: true })).toBeVisible();
+      await expect(table.getByText("対象外", { exact: true })).toHaveCount(2);
       const overflow = await page.evaluate(
         () =>
           document.documentElement.scrollWidth -

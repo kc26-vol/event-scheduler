@@ -3,7 +3,8 @@
   "version": "0.1.14",
   "private": true,
   "scripts": {
-    "dev": "next dev --webpack --port 3000",
+    "init:local": "node scripts/init-local.mjs",
+    "dev": "node scripts/init-local.mjs && next dev --webpack --port 3000",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "build": "next build",

@@ -6,24 +6,22 @@ help:
 	@echo "make install | dev | build | test | preview | deploy ENV=staging"
 
 install:
-	cd web && npm ci
+	cd web && pnpm install --frozen-lockfile
 
 init-local:
-	cd web && npx --no-install wrangler d1 migrations apply DB --local
-	cd web && node scripts/seed-admin.mjs --local
-	@if test -f local-data/members.csv; then cd web && node --import tsx scripts/import-local-members.ts --apply; fi
+	cd web && pnpm run init:local
 
-dev: init-local
-	cd web && npm run dev
+dev:
+	cd web && pnpm dev
 
 build:
-	cd web && npm run build:worker
+	cd web && pnpm run build:worker
 
 test:
-	cd web && npm run typecheck && npm test
+	cd web && pnpm run typecheck && pnpm test
 
 preview: build init-local
-	cd web && npm run preview
+	cd web && pnpm run preview
 
 deploy:
 	gh workflow run deploy.yml --ref main -f target="$(ENV)"

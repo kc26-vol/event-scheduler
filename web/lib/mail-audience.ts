@@ -12,8 +12,8 @@ import {
 const reminderComplete = `(
   ${completedAvailabilitySql("st.id")}
   AND NOT EXISTS (
-    SELECT 1 FROM sessions s
-    WHERE ${requestableSessionSql}
+    SELECT 1 FROM staff_availability_days a JOIN sessions s ON s.event_date=a.event_date
+    WHERE a.staff_id=st.id AND a.answer='windows' AND ${requestableSessionSql}
     AND NOT ${completedShiftDaySql("st.id", "s.event_date")}
   )
 )`;

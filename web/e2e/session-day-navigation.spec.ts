@@ -9,7 +9,7 @@ test.afterEach(async ({ request }) => {
 });
 
 test(
-  "browse an absent day, retry a failed save, and finish with the chosen ranks",
+  "an all-days volunteer can browse dates, retry a failed save, and finish with the chosen ranks",
   { tag: ["@desktop", "@mobile", "@webkit"] },
   async ({ page }) => {
     // Each preview has its own real Worker state. Leave the shared roster and VRT staff untouched.
@@ -25,16 +25,11 @@ test(
       return (await res.json()) as ShiftPreferences;
     }
     const { version } = await saved();
-    const times = ["06", "07", "08", "10", "11"].map((day) => ({
+    const times = ["06", "07", "08", "09", "10", "11"].map((day) => ({
       kind: "available",
       start_time: "2026-12-" + day + "T08:00",
       end_time: "2026-12-" + day + "T18:00",
     }));
-    times.push({
-      kind: "unavailable",
-      start_time: "2026-12-09T00:00",
-      end_time: "2026-12-10T00:00",
-    });
     await expect(
       await page.request.put(endpoint, {
         data: { version, complete: "availability", availabilities: times },
@@ -44,23 +39,13 @@ test(
 
     const nav = page.getByRole("navigation", { name: "セッション希望の日程" });
     const first = nav.getByRole("link", { name: /12月7日/ });
-    const absent = nav.getByRole("link", { name: /12月9日.*不参加/ });
-    await expect(absent.getByText("不参加", { exact: true })).toBeVisible();
-    await expect(absent).toHaveAttribute("data-absent", "true");
-    const activeBackground = await first.evaluate(
-      (link) => getComputedStyle(link).backgroundColor,
-    );
-    const absentBackground = await absent.evaluate(
-      (link) => getComputedStyle(link).backgroundColor,
-    );
-    expect(absentBackground).not.toBe(activeBackground);
-    await absent.click();
+    const second = nav.getByRole("link", { name: /12月9日/ });
+    await second.click();
     await expect(page).toHaveURL(/day=2026-12-09$/);
-    await expect(absent).toHaveCSS("background-color", absentBackground);
     const title = "次の活動につなげる";
     await expect(
       page.getByRole("checkbox", { name: new RegExp(title) }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await page.getByRole("button", { name: title + "の詳細" }).click();
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
@@ -115,9 +100,9 @@ test(
     // A date tab also saves the current day's edit before leaving it.
     await keynoteRank.selectOption("1");
     await expect(talkRank).toHaveValue("2");
-    await absent.click();
+    await second.click();
     await expect(page).toHaveURL(/day=2026-12-09$/);
-    await page.getByRole("button", { name: "完了してマイページへ" }).click();
+    await page.getByRole("button", { name: "提出する" }).click();
     await expect(page).toHaveURL((url) => url.pathname === "/");
     const answer = await saved();
     expect(answer.completion.sessionDays).toEqual(["2026-12-07", "2026-12-09"]);

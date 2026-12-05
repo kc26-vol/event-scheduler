@@ -113,7 +113,7 @@ test("the report distinguishes days, unanswered staff, empty submissions and cho
       availabilitySubmitted: true,
       days: [
         { date: setup, availability: "unanswered", sessions: "not_applicable" },
-        { date: day, availability: "absent", sessions: "none" },
+        { date: day, availability: "absent", sessions: "not_applicable" },
       ],
     },
     {
@@ -169,6 +169,11 @@ test("the report distinguishes days, unanswered staff, empty submissions and cho
     .run();
   assert.equal((await read()).staff[0].days[1].sessions, "review");
   await checkMatchesParticipantAndReminder(false);
+  // A talk day does not require a reply from someone who already said they are absent.
+  await db.prepare("UPDATE sessions SET program_format='talk' WHERE id=1").run();
+  assert.deepEqual((await read()).staff[0].days[0], {
+    date: setup, availability: "absent", sessions: "not_applicable",
+  });
   await db
     .prepare("UPDATE sessions SET program_format='other' WHERE id=2")
     .run();

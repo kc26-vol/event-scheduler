@@ -10,11 +10,11 @@ import type {
 } from "@/lib/shift-preferences";
 import type {ActivityDay} from "@/lib/activity-days";
 import {isNonparticipatingDay} from "@/lib/activity-timeline";
-import { activityTimestamp } from "@/lib/event-time";
+import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import type {Session, Staff} from "@/lib/types";
 import {
   canRequestSession,
-  preferenceDays,
+  participatingPreferenceDays,
   preferenceHref,
 } from "@/lib/preference-days";
 import {api, ApiError, shortTime, type Task} from "./client";
@@ -245,13 +245,15 @@ function ShiftPreferenceTasks({
     })
     .sort((a, b) => a.priority - b.priority);
   const absentDays = saved.availabilities.filter(isNonparticipatingDay).length;
-  const available = saved.availabilities.filter(
-    (range) => range.kind === "available",
-  ).length;
+  const attendingDays = new Set(
+    saved.availabilities
+      .filter((range) => range.kind === "available")
+      .map((range) => eventDateTime(range.start_time).slice(0, 10)),
+  ).size;
   const timeSummary = [
-    available > 0 && `活動可能 ${available}件`,
-    absentDays > 0 && `参加なし ${absentDays}日`,
-    !available && !absentDays && saved.availabilities.length > 0 && "活動可能時間を要確認",
+    attendingDays > 0 && `参加日 ${attendingDays}日`,
+    absentDays > 0 && `不参加 ${absentDays}日`,
+    !attendingDays && !absentDays && saved.availabilities.length > 0 && "活動可能時間を要確認",
   ]
     .filter(Boolean)
     .join("・");
@@ -263,10 +265,10 @@ function ShiftPreferenceTasks({
         timeSummary ||
         (saved.completion.availability
           ? "時間帯の指定なし"
-          : "活動できる時間を入力"),
+          : "参加する日の時間帯を入力"),
       done: saved.completion.availability,
     },
-    ...preferenceDays(sessions).map((day) => {
+    ...participatingPreferenceDays(sessions, saved.availabilities).map((day) => {
       const done = saved.completion.sessionDays.includes(day);
       const [first, ...others] = ranked.filter(
         (session) => session.day === day,
@@ -277,7 +279,9 @@ function ShiftPreferenceTasks({
         if (others.length) detail += `（ほか${others.length}件）`;
       }
       return {
-        href: preferenceHref(day),
+        href: saved.completion.availability
+          ? preferenceHref(day)
+          : preferenceHref("availability") + "&date=" + encodeURIComponent(day),
         title: `${eventDayLabel(day)}のセッション希望`,
         detail,
         done,
@@ -290,7 +294,7 @@ function ShiftPreferenceTasks({
       <p className={homeStyles.taskIntro}>
         {completed === tasks.length
           ? "受付中は各項目から回答を変更できます。"
-          : "活動できる時間と、各日に担当したいセッションを希望順に登録してください。"}
+          : "参加する日の希望時間帯を登録し、その日に担当したいセッションを選んでください。"}
       </p>
       <div className="shift-task-progress">
         <span>
