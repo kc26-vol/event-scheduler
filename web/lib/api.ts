@@ -1,5 +1,6 @@
 import { cookie, currentAccount, digest } from "./accounts";
 import { accountRoute, directoryRoute } from "./account-routes";
+import { responseStatus } from "./response-status";
 import { speakerPortrait } from "./speaker-portrait";
 import { notificationPreferences } from "./notification-preferences";
 import { memberProfileRoute } from "./member-profile";
@@ -172,6 +173,10 @@ async function dispatch(
         "管理者権限が必要です",
         403,
       );
+    if (!route && area === "response-status") {
+      check(req.method === "GET", "Method not allowed", 405);
+      return Response.json(await responseStatus(req, env.DB, account.id));
+    }
     if (area === "accounts")
       return await directoryRoute(req, env, account, parts);
     if (area === "public-api") return await publishing(req, env, parts);

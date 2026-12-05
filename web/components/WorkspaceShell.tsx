@@ -34,6 +34,7 @@ export const workspaceLinks = [
   ["/public-api", "公開 API", "code"],
   ["/settings", "設定", "settings"],
   ["/accounts", "アカウント管理", "profile"],
+  ["/response-status", "シフト回答状況", "shifts"],
   ["/help", "ヘルプ", "help"],
 ] as const satisfies readonly (readonly [string, string, WorkspaceSymbol])[];
 
