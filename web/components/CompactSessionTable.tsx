@@ -78,18 +78,17 @@ export default function CompactSessionTable({
       order: labels.get(key)?.order ?? Number.MAX_SAFE_INTEGER,
     }))
     .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, "ja"));
-  // A bulk change can empty the filtered category; then the filter no longer applies.
-  const activeCategory = categoryOptions.some((o) => o.value === category)
-    ? category
-    : "";
+  // Moving the last row out clears the selection even if the category reappears later.
+  if (category && !categoryOptions.some((option) => option.value === category))
+    setCategory("");
   const query = search.trim().toLocaleLowerCase("ja");
   const visible = rows.filter(
     (row) =>
       (!date || row.start_time.startsWith(date)) &&
       (!room || String(row.room_id) === room) &&
       (!categories ||
-        !activeCategory ||
-        categoryFilterValue(row.category) === activeCategory) &&
+        !category ||
+        categoryFilterValue(row.category) === category) &&
       (!query ||
         [row.title, row.speaker, row.room?.name].some((value) =>
           value?.toLocaleLowerCase("ja").includes(query),
@@ -153,7 +152,7 @@ export default function CompactSessionTable({
           <label>
             カテゴリ
             <select
-              value={activeCategory}
+              value={category}
               onChange={(event) =>
                 changeFilter(setCategory, event.target.value)
               }

@@ -1,5 +1,9 @@
--- Built-in categories were known only to the session editor, so they were missing
--- from the category list and role checks treated them as unregistered. Register them.
+-- Only previously unregistered categories fell back to the session role.
+INSERT OR IGNORE INTO app_settings(key, value)
+SELECT 'builtin_session_role_categories', json_group_array(b.column1)
+FROM (VALUES ('general'), ('tech'), ('workshop'), ('keynote'), ('lt'), ('panel')) AS b
+WHERE NOT EXISTS (SELECT 1 FROM categories c WHERE c.key=b.column1);
+
 -- "overall" stays out: it has its own screens and is exempt from role checks.
 -- Keep in step with BUILTIN_CATEGORIES in lib/builtin-categories.ts.
 INSERT INTO categories(key, label, color, "order")

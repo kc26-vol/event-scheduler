@@ -2,9 +2,64 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { backup, restore } from "../lib/backup";
+import { completeIdentity } from "../lib/accounts";
 import { snapshot } from "../lib/db";
 import { BUILTIN_CATEGORIES } from "../lib/builtin-categories";
-import { loginFixture, request, scheduler } from "./scheduler-fixture";
+import {
+  applyMigration,
+  loginFixture,
+  request,
+  scheduler,
+} from "./scheduler-fixture";
+
+const roleSetting = "builtin_session_role_categories";
+const registerCategories = "0007_builtin_categories.sql";
+
+async function inheritedRoles(db: D1Database): Promise<string[]> {
+  const value = await db
+    .prepare("SELECT value FROM app_settings WHERE key=?")
+    .bind(roleSetting)
+    .first<string>("value");
+  return JSON.parse(value!);
+}
+
+test("registration only preserves session roles for missing categories, including on migration retry", async (t) => {
+  const { DB: db } = await scheduler(t, ["0001_initial.sql"]);
+  // A category may already have exactly the same label, color and order as the
+  // built-in being introduced; those fields cannot establish its role policy.
+  await db
+    .prepare(
+      "INSERT INTO categories(key,label,color,\"order\") VALUES('tech','技術','#607d8b',0)",
+    )
+    .run();
+  await applyMigration(db, registerCategories);
+  await applyMigration(db, registerCategories);
+  assert.deepEqual(
+    await inheritedRoles(db),
+    BUILTIN_CATEGORIES.map((c) => c.key).filter((key) => key !== "tech"),
+  );
+  // An event containing only a pre-existing category is still an existing event.
+  await db.batch([
+    db.prepare(
+      "INSERT INTO login_accounts(id,email,role) VALUES(1,'manager@example.test','admin')",
+    ),
+    db.prepare(
+      "INSERT INTO login_identities(provider,subject,account_id) VALUES('github','test-manager',1)",
+    ),
+  ]);
+  await completeIdentity(db, "github", "test-manager", null);
+  assert.equal(
+    await db.prepare("SELECT COUNT(*) AS total FROM rooms").first("total"),
+    0,
+  );
+  // When the registration migration ran earlier, provenance is unavailable.
+  await db
+    .prepare("DELETE FROM app_settings WHERE key=?")
+    .bind(roleSetting)
+    .run();
+  await applyMigration(db, registerCategories);
+  assert.deepEqual(await inheritedRoles(db), []);
+});
 
 async function setup(t: TestContext) {
   const env = await scheduler(t);
@@ -87,13 +142,18 @@ test("built-in program sessions accept their own and the session role; general s
   assert.equal((await assign(2, 3)).status, 201);
 });
 
-test("restoring a backup taken before built-ins were registered brings them back", async (t) => {
-  const { env, registered } = await setup(t);
+test("legacy and current backups preserve restricted categories and the session-role fallback", async (t) => {
+  const { env, registered, admin } = await setup(t);
   const { rows, version } = await snapshot(env.DB);
   const data = JSON.parse(
     strFromU8(unzipSync(await backup(env, rows))["data.json"]),
   );
-  data.categories = [];
+  data.categories = data.categories.filter(
+    (c: { key: string }) => c.key === "workshop",
+  );
+  data.settings = data.settings.filter(
+    (s: { key: string }) => s.key !== roleSetting,
+  );
   const archive = new File(
     [
       new Uint8Array(zipSync({ "data.json": strToU8(JSON.stringify(data)) }))
@@ -102,5 +162,29 @@ test("restoring a backup taken before built-ins were registered brings them back
     "event.zip",
   );
   await restore(env, archive, version);
-  assert.deepEqual(await registered(), [...BUILTIN_CATEGORIES]);
+  assert.deepEqual(
+    (await registered()).map((c) => c.key).sort(),
+    BUILTIN_CATEGORIES.map((c) => c.key).sort(),
+  );
+  const expected = BUILTIN_CATEGORIES.map((c) => c.key).filter(
+    (k) => k !== "workshop",
+  );
+  assert.deepEqual(await inheritedRoles(env.DB), expected);
+  const current = await snapshot(env.DB);
+  const currentArchive = new File(
+    [new Uint8Array(await backup(env, current.rows)).buffer],
+    "current.zip",
+  );
+  await restore(env, currentArchive, current.version);
+  assert.deepEqual(await inheritedRoles(env.DB), expected);
+  assert.equal(
+    (await admin("/api/assignments", "POST", { staff_id: 2, session_id: 3 }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await admin("/api/assignments", "POST", { staff_id: 2, session_id: 1 }))
+      .status,
+    201,
+  );
 });

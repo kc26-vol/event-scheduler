@@ -1,5 +1,6 @@
 /** The default category for new sessions and shift frames. */
 export const GENERAL_CATEGORY = "general";
+export const builtinSessionRoleSetting = "builtin_session_role_categories";
 
 /** Matches migrations/0007_builtin_categories.sql; always registered. */
 export const BUILTIN_CATEGORIES = [

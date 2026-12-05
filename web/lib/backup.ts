@@ -24,7 +24,11 @@ import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
 import { eventDayRecord } from "./event-days";
 import { validSessionExternalId } from "./session-source";
 import { stagingMailboxKey } from "./staging-mail";
-import { ensureBuiltinCategories } from "./builtin-categories";
+import {
+  BUILTIN_CATEGORIES,
+  builtinSessionRoleSetting,
+  ensureBuiltinCategories,
+} from "./builtin-categories";
 
 const safeImage = /^uploads\/[\w.-]+\.(jpg|jpeg|gif|webp|png)$/i;
 const maxBytes = 32 * 1024 * 1024;
@@ -211,6 +215,15 @@ export async function restore(env: Bindings, file: File, revision: number) {
   ] as const)
     for (const r of data[t] ?? []) add(t, r);
   // Backups taken before built-in categories were registered do not contain them.
+  if (!data.settings?.some((s: Row) => s.key === builtinSessionRoleSetting)) {
+    const registered = new Set((data.categories ?? []).map((c: Row) => c.key));
+    const inherited = BUILTIN_CATEGORIES.map((c) => c.key).filter(
+      (key) => !registered.has(key),
+    );
+    changes.push(
+      putSetting(db, builtinSessionRoleSetting, JSON.stringify(inherited)),
+    );
+  }
   changes.push(...ensureBuiltinCategories(db));
   for (const s of data.sessions) {
     const format = s?.program_format === undefined ? "other" : s.program_format;

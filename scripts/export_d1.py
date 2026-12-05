@@ -29,6 +29,7 @@ LOCAL_SETTINGS = (
 
 # Migration 0007 registers the built-in categories in the empty destination.
 BUILTIN_CATEGORIES = (MIGRATIONS / "0007_builtin_categories.sql").read_text(encoding="utf-8")
+BUILTIN_ROLE_SETTING = "builtin_session_role_categories"
 
 
 def export(source: Path, output: Path) -> None:
@@ -77,13 +78,16 @@ def export(source: Path, output: Path) -> None:
                 # The source rows replace the migrated built-ins (they can reuse
                 # their IDs), and the migration re-adds any the source lacks.
                 emit('DELETE FROM "categories";')
+                emit(f"DELETE FROM app_settings WHERE key='{BUILTIN_ROLE_SETTING}';")
             for row in reader.execute(query, params):
                 # Hex encoding preserves quotes, literal newlines and NUL in a single statement.
                 values = [f"CAST(X'{v.encode().hex()}' AS TEXT)" if isinstance(v, str)
                           else target.execute("SELECT quote(?)", (v,)).fetchone()[0] for v in row]
                 emit(f'INSERT INTO "{table}" ({names}) VALUES ({", ".join(values)});')
-            if table == "categories":
-                emit(BUILTIN_CATEGORIES)
+        # Source categories and settings now exist. Capture missing category roles
+        # only if this source predates the setting, then register the missing keys.
+        target.executescript(BUILTIN_CATEGORIES)
+        script.write(BUILTIN_CATEGORIES + "\n")
         if target.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("Foreign key check failed for exported event data.")
         if target.execute("""

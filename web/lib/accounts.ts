@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { check, HttpError, type Bindings } from "./db";
-import { notBuiltinCategorySql } from "./builtin-categories";
+import {
+  builtinSessionRoleSetting,
+  notBuiltinCategorySql,
+} from "./builtin-categories";
 
 export type Account = {
   id: number;
@@ -231,10 +234,12 @@ async function initializeNewEvent(db: D1Database, sessionHash: string) {
       .prepare(
         `INSERT OR IGNORE INTO app_settings(key,value) SELECT 'setup_completed',? WHERE
       NOT EXISTS(SELECT 1 FROM rooms) AND NOT EXISTS(SELECT 1 FROM sessions) AND NOT EXISTS(SELECT 1 FROM staffs)
-      AND NOT EXISTS(SELECT 1 FROM categories WHERE ${notBuiltinCategorySql}) AND NOT EXISTS(SELECT 1 FROM session_groups)
-      AND NOT EXISTS(SELECT 1 FROM venue_maps) AND NOT EXISTS(SELECT 1 FROM app_settings)`,
+      AND NOT EXISTS(SELECT 1 FROM categories WHERE ${notBuiltinCategorySql} OR key NOT IN (
+        SELECT value FROM json_each((SELECT value FROM app_settings WHERE key=?2 AND json_valid(value))) WHERE type='text'))
+      AND NOT EXISTS(SELECT 1 FROM session_groups) AND NOT EXISTS(SELECT 1 FROM venue_maps)
+      AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key<>?2)`,
       )
-      .bind(sessionHash),
+      .bind(sessionHash, builtinSessionRoleSetting),
     db
       .prepare(
         `INSERT INTO rooms(name,capacity,floor) SELECT '全体',0,0 WHERE ${fresh}`,

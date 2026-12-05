@@ -1,9 +1,10 @@
+import json
 import sqlite3
 import stat
 
 import pytest
 
-from scripts.export_d1 import MIGRATIONS, export
+from scripts.export_d1 import BUILTIN_ROLE_SETTING, MIGRATIONS, export
 
 
 def create_current_schema(db):
@@ -61,9 +62,12 @@ def test_current_event_round_trip(tmp_path):
         assert restored.execute("SELECT notes,event_date FROM sessions WHERE id=32").fetchone() == (
             note, "2030-05-10"
         )
-        assert restored.execute("SELECT key,value FROM app_settings").fetchall() == [
-            ("shift_preferences_accepting", "1")
-        ]
+        assert dict(restored.execute("SELECT key,value FROM app_settings")) == {
+            "shift_preferences_accepting": "1",
+            BUILTIN_ROLE_SETTING: original.execute(
+                "SELECT value FROM app_settings WHERE key=?", (BUILTIN_ROLE_SETTING,)
+            ).fetchone()[0],
+        }
         assert not restored.execute("SELECT id FROM login_accounts").fetchall()
         assert not restored.execute("PRAGMA foreign_key_check").fetchall()
     with pytest.raises(FileExistsError):
@@ -79,15 +83,19 @@ def test_legacy_categories_replace_the_registered_builtin_categories(tmp_path):
         db.executescript("""
             DELETE FROM categories;
             INSERT INTO categories(id,key,label,"order") VALUES(1,'desk','Desk',1);
+            INSERT INTO categories(id,key,label,"order") VALUES(2,'tech','Technical crew',2);
         """)
+        db.execute("DELETE FROM app_settings WHERE key=?", (BUILTIN_ROLE_SETTING,))
     export(source, output)
     with sqlite3.connect(":memory:") as restored:
         create_current_schema(restored)
         restored.executescript(output.read_text())
         assert [k for (k,) in restored.execute('SELECT key FROM categories ORDER BY "order",id')] == [
-            "general", "tech", "workshop", "keynote", "lt", "panel", "desk"
+            "general", "workshop", "keynote", "lt", "panel", "desk", "tech"
         ]
         assert restored.execute("SELECT id FROM categories WHERE key='desk'").fetchone() == (1,)
+        roles, = restored.execute("SELECT value FROM app_settings WHERE key=?", (BUILTIN_ROLE_SETTING,)).fetchone()
+        assert json.loads(roles) == ["general", "workshop", "keynote", "lt", "panel"]
 
 
 def test_old_schema_fails_before_publishing(tmp_path):

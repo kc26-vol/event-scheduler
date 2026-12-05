@@ -510,6 +510,10 @@ export default function Manager({
                 if (k === "program_format" && edit.kind === "volunteer")
                   return null;
                 const value = edit[k] ?? "";
+                const fixedCategoryKey =
+                  resource === "categories" &&
+                  k === "key" &&
+                  isBuiltinCategory(edit.key);
                 const options =
                   t === "format"
                     ? [
@@ -539,7 +543,7 @@ export default function Manager({
                           : null;
                 return (
                   <label key={k}>
-                    {label}
+                    {fixedCategoryKey ? "キー（変更不可）" : label}
                     {t === "english" ? (
                       <select name={k} defaultValue={value}>
                         {!value && (
@@ -585,6 +589,7 @@ export default function Manager({
                       <input
                         name={k}
                         type={t || "text"}
+                        readOnly={fixedCategoryKey}
                         defaultValue={
                           t === "datetime-local"
                             ? String(value).replace(" ", "T").slice(0, 16)
