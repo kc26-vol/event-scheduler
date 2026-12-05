@@ -1442,6 +1442,15 @@ test("explicit full days use the current event hours at commit for staff and pre
     });
     assert.equal(staleHoursAndVersion.status, 422);
     assert.match(await staleHoursAndVersion.text(), /10:00.*17:00.*再読み込み/);
+    const subtractLunch = {
+      availabilityDay: day,
+      version: previous.version,
+      expectedActivityHours: { start: "09:00", end: "18:00" },
+      availabilities: [range("09:00", "12:00"), range("13:00", "18:00")],
+    };
+    const changedBase = await save(cookie, subtractLunch);
+    assert.equal(changedBase.status, 422);
+    assert.match(await changedBase.text(), /10:00.*17:00.*再読み込み/);
     const onlyStaleVersion = await save(cookie, {
       ...requestBody,
       version: "older",
@@ -1474,7 +1483,16 @@ test("explicit full days use the current event hours at commit for staff and pre
       ).status,
       400,
     );
-    const valid = await save(cookie, fresh);
+    const currentBase = await save(cookie, {
+      ...subtractLunch,
+      version: customState.version,
+      expectedActivityHours: { start: "10:00", end: "17:00" },
+      availabilities: [range("10:00", "12:00"), range("13:00", "17:00")],
+    });
+    assert.equal(currentBase.status, 200);
+    const afterLunch = await currentBase.json<ShiftPreferences>();
+    assert.deepEqual(afterLunch.availabilities, [range("10:00", "12:00"), range("13:00", "17:00")]);
+    const valid = await save(cookie, { ...fresh, version: afterLunch.version });
     assert.equal(valid.status, 200);
     assert.deepEqual(
       (await valid.json<ShiftPreferences>()).availabilities,

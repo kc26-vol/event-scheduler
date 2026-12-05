@@ -75,6 +75,33 @@ test("subtracting an input preserves separate dates and distinguishes no partici
   );
 });
 
+test("a first exclusion uses volunteer hours, then subtracts only from the remaining windows", () => {
+  const hours = { start: "07:15", end: "19:15" };
+  const available = (start: string, end: string) => range(day + "T" + start, day + "T" + end, "available");
+  const cut = (start: string, end: string) => range(day + "T" + start, day + "T" + end, "unavailable");
+  const previousDay = range("2026-12-06T14:00", day + "T00:00", "available");
+  const original = [previousDay];
+  const lunch = cut("12:00", "13:00");
+  const remaining = excludeAvailabilityRange(original, day, lunch, hours);
+  assert.deepEqual(remaining, [previousDay, available("07:15", "12:00"), available("13:00", "19:15")]);
+  assert.equal(excludeAvailabilityRange(remaining, day, lunch, hours), remaining);
+  assert.deepEqual(excludeAvailabilityRange(remaining, day, cut("11:30", "13:30"), hours),
+    [previousDay, available("07:15", "11:30"), available("13:30", "19:15")]);
+  assert.deepEqual(excludeAvailabilityRange(original, day, cut("06:00", "08:00"), hours),
+    [previousDay, available("08:00", "19:15")]);
+  assert.equal(excludeAvailabilityRange(original, day, cut("19:15", "20:00"), hours), original);
+  assert.equal(excludeAvailabilityRange(original, day, lunch, null), original);
+  assert.equal(excludeAvailabilityRange(original, day, range(day + "T16:00", "2026-12-08T01:00", "unavailable"), hours), original);
+  const none = range(day + "T00:00", "2026-12-08T00:00", "unavailable");
+  assert.deepEqual(excludeAvailabilityRange(original, day, cut("05:00", "22:00"), hours), [previousDay, none]);
+  assert.deepEqual(excludeAvailabilityRange([previousDay, none], day, lunch, hours), remaining);
+  // An imported exclusion and a previously saved, shorter positive answer both keep their meaning.
+  assert.deepEqual(excludeAvailabilityRange([previousDay, cut("07:00", "09:00")], day, lunch, hours),
+    [previousDay, available("09:00", "12:00"), available("13:00", "19:15")]);
+  const short = [available("10:00", "11:00")];
+  assert.equal(excludeAvailabilityRange(short, day, lunch, hours), short);
+});
+
 test("a merged legacy boundary retains its exact offset and sub-minute precision on resubmission", () => {
   const first = range(
     "2026-12-06T17:00:30.210Z",

@@ -305,10 +305,22 @@ export function readRanges(
 
 type FullDay = { date: string; start: string; end: string };
 
-export function fullDayAnswer(
+export function expectedDayHours(
   input: Record<string, unknown>,
   date?: string,
 ): FullDay | undefined {
+  const hours = input.expectedActivityHours;
+  if (hours !== undefined) {
+    check(
+      date && input.fullDay === undefined && isRecord(hours) &&
+        typeof hours.start === "string" && typeof hours.end === "string",
+      "集合・解散時刻を確認してください",
+    );
+    const start = date + "T" + hours.start;
+    const end = date + "T" + hours.end;
+    check(validLocalTime(start) && validLocalTime(end) && start < end, "集合・解散時刻を確認してください");
+    return { date, start, end };
+  }
   if (input.fullDay !== true) return undefined;
   const ranges = input.availabilities;
   check(
@@ -383,7 +395,7 @@ export function submissionSection(input: Record<string, unknown>) {
   );
   const allowedFields =
     availabilityDay !== undefined
-      ? ["version", "availabilityDay", "availabilities", "fullDay"]
+      ? ["version", "availabilityDay", "availabilities", "fullDay", "expectedActivityHours"]
       : complete === undefined
         ? ["version", "sessionIds", "preferences", "availabilities"]
         : [
@@ -542,7 +554,7 @@ export async function preferenceRoute(
   check(current.accepting, "セッション希望の受付を停止しています", 409);
   const input = await jsonObject(req);
   const { complete, availabilityDay } = submissionSection(input);
-  const fullDay = fullDayAnswer(input, availabilityDay);
+  const fullDay = expectedDayHours(input, availabilityDay);
   await checkPreferenceVersion(
     db,
     input.version === current.version,

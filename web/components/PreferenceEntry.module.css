@@ -56,6 +56,11 @@
   margin-top: 0.75rem;
 }
 .dayLinks a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 44px;
   padding: 0.45rem 0.7rem;
   border: 1px solid var(--outline);
   border-radius: 7px;
@@ -69,6 +74,22 @@
   color: var(--on-primary);
   border-color: var(--primary);
   font-weight: 650;
+}
+.dayLinks a[data-absent] {
+  background: var(--surface-muted);
+  color: var(--muted);
+}
+.dayLinks a[data-absent][aria-current="page"] {
+  border-color: var(--outline-strong);
+  box-shadow: inset 0 0 0 1px var(--outline-strong);
+}
+.dayLinks small {
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+.saveHint {
+  display: block;
+  margin-top: 0.15rem;
 }
 @media (max-width: 500px) {
   .stepper li > :is(span, a) {
