@@ -1,3 +1,4 @@
+import { isSessionWithinAvailability } from "./requestable-hours";
 import { eventDateTime } from "./event-time";
 import { cookie, digest, token } from "./accounts";
 import { normalizeAvailabilityRanges } from "./activity-timeline";
@@ -47,7 +48,7 @@ export async function previewPreferences(
       .prepare(`SELECT shift_preview FROM login_sessions WHERE ${live}`)
       .bind(hash)
       .first<string>("shift_preview");
-  const catalogSql = `SELECT json_group_array(json_array(s.id,s.event_date,(${requestableSessionSql})) ORDER BY s.id) AS catalog FROM sessions s`;
+  const catalogSql = `SELECT json_group_array(json_array(s.id,s.event_date,(${requestableSessionSql}),s.start_time,s.end_time) ORDER BY s.id) AS catalog FROM sessions s`;
   const [settings, initial, catalogState] = await Promise.all([
     getPreferenceWindow(db),
     readState(),
@@ -58,9 +59,13 @@ export async function previewPreferences(
   check(catalogState !== null, "開催プログラムを読み込めませんでした", 500);
   const { catalog, dates: eventDates } = catalogState;
   const dates: string[] = JSON.parse(eventDates);
-  const sessions: [number, string, number][] = JSON.parse(catalog);
+  const sessions: [number, string, number, string, string][] =
+    JSON.parse(catalog);
   const byId = new Map(
-    sessions.map(([id, date, allowed]) => [id, { date, allowed }]),
+    sessions.map(([id, date, allowed, start_time, end_time]) => [
+      id,
+      { date, allowed, start_time, end_time },
+    ]),
   );
   const eligibleDays = new Set(
     sessions.filter(([, , allowed]) => allowed).map(([, date]) => date),
@@ -101,14 +106,17 @@ export async function previewPreferences(
     );
     const answered = new Set(availabilities.map(rangeDay));
     const version = digest(JSON.stringify([saved, catalog, eventDates]));
-    const eligiblePreferences = answers.preferences.filter(
-      (p) => byId.get(p.session_id)?.allowed,
-    );
+    const eligiblePreferences = answers.preferences.filter((p) => {
+      const session = byId.get(p.session_id);
+      return (
+        session?.allowed && isSessionWithinAvailability(session, availabilities)
+      );
+    });
+    const allowedIds = new Set(eligiblePreferences.map((p) => p.session_id));
     const withdrawnDays = new Set(
-      answers.preferences.flatMap((p) => {
-        const s = byId.get(p.session_id);
-        return s && !s.allowed ? [s.date] : [];
-      }),
+      answers.preferences
+        .filter((p) => !allowedIds.has(p.session_id))
+        .map((p) => byId.get(p.session_id)?.date),
     );
     return {
       accepting,
@@ -122,8 +130,10 @@ export async function previewPreferences(
       availabilities: normalizeAvailabilityRanges(availabilities),
       completion: {
         availability:
-          (answers.availabilityMethod === "daily" || answers.completion.availability) &&
-          dates.length > 0 && dates.every((date) => answered.has(date)),
+          (answers.availabilityMethod === "daily" ||
+            answers.completion.availability) &&
+          dates.length > 0 &&
+          dates.every((date) => answered.has(date)),
         sessionDays: answers.completion.sessionDays.filter(
           (d) => eligibleDays.has(d) && !withdrawnDays.has(d),
         ),
@@ -191,6 +201,15 @@ export async function previewPreferences(
     check(
       day.size && picks.every((p) => day.has(p.session_id)),
       "選択できない日程またはセッションがあります",
+    );
+    check(
+      picks.every((p) =>
+        isSessionWithinAvailability(
+          byId.get(p.session_id)!,
+          current.availabilities,
+        ),
+      ),
+      "セッションの開始から終了までを含む希望時間帯を先に登録してください",
     );
     check(
       new Set(picks.map((p) => p.priority)).size === picks.length,

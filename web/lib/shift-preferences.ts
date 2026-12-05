@@ -1,3 +1,4 @@
+import { isSessionWithinAvailability } from "./requestable-hours";
 import {
   availabilityRange,
   normalizeDayAnswers,
@@ -12,6 +13,7 @@ import {
 import {
   completedAvailabilitySql,
   completedShiftDaySql,
+  staffPreferenceHoursCtes,
   requestableSessionSql,
 } from "./preference-days";
 import { check, HttpError, putSetting, type Bindings } from "./db";
@@ -106,7 +108,7 @@ const liveLogin = `FROM login_sessions s JOIN login_accounts a ON a.id=s.account
   WHERE s.token_hash=? AND s.expires_at>unixepoch()
   AND a.active=1 AND a.id=?`;
 const liveStaff = `${liveLogin} AND s.shift_preview IS NULL`;
-const choices = `SELECT json_group_array(json_array(p.id,p.session_id,p.priority,s.event_date,(${requestableSessionSql})) ORDER BY p.id)
+const choices = `SELECT json_group_array(json_array(p.id,p.session_id,p.priority,s.event_date,(${requestableSessionSql}),s.start_time,s.end_time) ORDER BY p.id)
   FROM staff_preferred_sessions p JOIN sessions s ON s.id=p.session_id WHERE p.staff_id=?`;
 const completedTasks = `SELECT json_object(
     'availability', ${completedAvailabilitySql("c.staff_id")},
@@ -117,7 +119,7 @@ const completedTasks = `SELECT json_object(
   FROM (SELECT ? AS staff_id) c`;
 export const eventDatesSql =
   "SELECT json_group_array(date ORDER BY date) FROM event_days";
-const candidates = `SELECT json_group_array(json_array(s.id,s.event_date) ORDER BY s.id) FROM sessions s WHERE ${requestableSessionSql}`;
+const candidates = `SELECT json_group_array(json_array(s.id,s.event_date,s.start_time,s.end_time) ORDER BY s.id) FROM sessions s WHERE ${requestableSessionSql}`;
 const timeRanges = `SELECT json_group_array(json_array(d.id,d.event_date,d.answer,w.id,w.start_ms,w.end_ms)
     ORDER BY d.event_date,w.start_ms)
   FROM staff_availability_days d LEFT JOIN staff_availability_windows w ON w.day_id=d.id WHERE d.staff_id=?`;
@@ -422,13 +424,6 @@ function preferenceView(
     ...row
   } = state;
   const window = windowView(row);
-  const saved = new Map<number, number>();
-  for (const [, sessionId, priority, , requestable] of JSON.parse(
-    selections,
-  ) as [number, number, number | null, string, number][]) {
-    if (requestable && !saved.has(sessionId))
-      saved.set(sessionId, positiveInteger(priority) ? priority : 1);
-  }
   const stored: [
     number,
     string,
@@ -445,6 +440,31 @@ function preferenceView(
     );
     return availabilityRange(date, start, end);
   });
+  const saved = new Map<number, number>();
+  for (const [
+    ,
+    sessionId,
+    priority,
+    ,
+    requestable,
+    start_time,
+    end_time,
+  ] of JSON.parse(selections) as [
+    number,
+    number,
+    number | null,
+    string,
+    number,
+    string,
+    string,
+  ][]) {
+    if (
+      requestable &&
+      !saved.has(sessionId) &&
+      isSessionWithinAvailability({ start_time, end_time }, availabilities)
+    )
+      saved.set(sessionId, positiveInteger(priority) ? priority : 1);
+  }
   const submitted: { availability: number; sessionDays: string[] } =
     JSON.parse(tasks);
   const completion = {
@@ -504,11 +524,11 @@ export async function preferenceRoute(
   const { staff_id: staffId } = account;
   const readState = db
     .prepare(
-      `SELECT w.*, (${choices}) AS selections, (${timeRanges}) AS ranges, (${completedTasks}) AS tasks,
+      `WITH ${staffPreferenceHoursCtes} SELECT w.*, (${choices}) AS selections, (${timeRanges}) AS ranges, (${completedTasks}) AS tasks,
       (${candidates}) AS candidates, (${eventDatesSql}) AS dates FROM (${windowQuery}) w
       WHERE EXISTS (SELECT 1 ${liveStaff} AND a.staff_id IS ?)`,
     )
-    .bind(staffId, staffId, staffId, hash, account.id, staffId);
+    .bind(staffId, staffId, staffId, staffId, hash, account.id, staffId);
   const state = await readState.first<PreferenceState>();
   check(state, "アカウントの状態が変わりました。再読み込みしてください", 409);
   const current = preferenceView(state, account.id, staffId);
@@ -537,12 +557,13 @@ export async function preferenceRoute(
   const changes = [
     db
       .prepare(
-        `UPDATE scheduler_revision SET version=CASE WHEN
+        `WITH ${staffPreferenceHoursCtes} UPDATE scheduler_revision SET version=CASE WHEN
         EXISTS (SELECT 1 ${liveStaff} AND a.staff_id=?) AND (${choices})=? AND (${timeRanges})=?
         AND (${completedTasks})=? AND (${candidates})=? AND (${eventDatesSql})=? AND EXISTS (SELECT 1 FROM (${windowQuery}) WHERE ${staffOpen})
         THEN version+1 ELSE -1 END WHERE id=1`,
       )
       .bind(
+        staffId,
         hash,
         account.id,
         staffId,
@@ -556,30 +577,52 @@ export async function preferenceRoute(
         state.dates,
       ),
   ];
+  const nextRanges =
+    availabilityDay !== undefined ||
+    complete === "availability" ||
+    input.availabilities !== undefined
+      ? readRanges(
+          input.availabilities,
+          current.availabilities,
+          availabilityDay,
+        )
+      : undefined;
   if (availabilityDay === undefined && complete !== "availability") {
     const saved = new Map(
       current.preferences.map((p) => [p.session_id, p.priority]),
     );
+    const picks = readPreferences(input, saved);
+    const picked = new Set(picks.map((p) => p.session_id));
+    // The version guard covers the catalog times and saved windows used here.
+    // Legacy combined requests may not create a choice invalidated by their own hours edit.
+    for (const [id, , start_time, end_time] of JSON.parse(state.candidates) as [
+      number,
+      string,
+      string,
+      string,
+    ][]) {
+      if (!picked.has(id)) continue;
+      const session = { start_time, end_time };
+      check(
+        isSessionWithinAvailability(session, current.availabilities) &&
+          (!nextRanges || isSessionWithinAvailability(session, nextRanges)),
+        "セッションの開始から終了までを含む希望時間帯を先に登録してください",
+      );
+    }
     changes.push(
-      ...(await sessionChanges(db, staffId, input, saved, complete ?? null)),
-    );
-  }
-  if (
-    availabilityDay !== undefined ||
-    complete === "availability" ||
-    input.availabilities !== undefined
-  )
-    changes.push(
-      ...replaceStaffAvailability(
+      ...(await sessionChanges(
         db,
         staffId,
-        readRanges(
-          input.availabilities,
-          current.availabilities,
-          availabilityDay,
-        ),
-        availabilityDay,
-      ),
+        input,
+        picks,
+        saved,
+        complete ?? null,
+      )),
+    );
+  }
+  if (nextRanges)
+    changes.push(
+      ...replaceStaffAvailability(db, staffId, nextRanges, availabilityDay),
     );
   if (availabilityDay !== undefined) {
     changes.push(
@@ -623,10 +666,10 @@ async function sessionChanges(
   db: D1Database,
   staffId: number,
   input: Record<string, unknown>,
+  preferences: SessionPreference[],
   saved: Map<number, number>,
   day: string | null,
 ) {
-  const preferences = readPreferences(input, saved);
   const selected = JSON.stringify(preferences.map((p) => p.session_id));
   // Keep legacy ties unless this submission creates a new same-day tie.
   const ranked = JSON.stringify(
