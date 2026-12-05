@@ -139,7 +139,8 @@ test(
       await page.keyboard.press("Space");
     }
     await expect(talk.getByRole("combobox")).toHaveValue("1");
-    await page.getByRole("button", { name: /希望を(?:登録|更新)$/ }).click();
+    const nextDay = page.getByRole("button", { name: /12月9日.*のセッションを選ぶ/ });
+    await nextDay.click();
     await expect(page).toHaveURL(/day=2026-12-09/);
     const persisted = await page.request.get(endpoint);
     await expect(persisted).toBeOK();
@@ -165,7 +166,12 @@ test(
     expect(answers.preferences).toEqual([]);
     expect(answers.completion.sessionDays).not.toContain(date);
 
-    await page.getByRole("button", { name: "この日は希望なしで登録" }).click();
+    const nav = page.getByRole("navigation", { name: "セッション希望の日程" });
+    const absent = nav.getByRole("link", { name: /12月7日.*不参加/ });
+    await expect(absent).toHaveAttribute("data-absent", "true");
+    await expect(absent.getByText("不参加", { exact: true })).toBeVisible();
+    await expect(nav.getByRole("link", { name: /12月9日/ })).not.toHaveAttribute("data-absent", "true");
+    await nextDay.click();
     await expect(page).toHaveURL(/day=2026-12-09/);
     const withoutRequests = await page.request.get(endpoint);
     await expect(withoutRequests).toBeOK();
