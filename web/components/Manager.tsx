@@ -7,6 +7,7 @@ import { AvailabilityInput } from "./Availability";
 import { Dialog } from "./Dialog";
 import { VenueLabel } from "./VenueLabel";
 import CompactSessionTable from "./CompactSessionTable";
+import { CategoryDialog } from "./CategoryDialog";
 import StaffDirectoryAdmin from "./StaffDirectoryAdmin";
 import styles from "./CompactSessionTable.module.css";
 import { sessionKind, type Session } from "@/lib/types";
@@ -14,6 +15,11 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import type { Schedule } from "@/lib/db";
 import { api, type Task } from "./client";
+import {
+  BUILTIN_CATEGORIES,
+  GENERAL_CATEGORY,
+  isBuiltinCategory,
+} from "@/lib/builtin-categories";
 
 type Field = [key: string, label: string, type?: string];
 const forms: Record<string, Field[]> = {
@@ -77,18 +83,10 @@ const defaults: Record<string, unknown> = {
   max_hours: 8,
   experience_count: 0,
   role: "session",
-  category: "general",
+  category: GENERAL_CATEGORY,
 };
 type Editor = Record<string, any>;
-const dynamicCats = [
-  "general",
-  "tech",
-  "workshop",
-  "keynote",
-  "lt",
-  "panel",
-  "overall",
-];
+const dynamicCats = [...BUILTIN_CATEGORIES.map((c) => c.key), "overall"];
 
 export default function Manager({
   path,
@@ -123,6 +121,7 @@ export default function Manager({
     [extra, setExtra] = useState<Editor | null>(null),
     [actionsRow, setActionsRow] = useState<Session | null>(null),
     [selectedIds, setSelectedIds] = useState<number[]>([]),
+    [categoryTargets, setCategoryTargets] = useState<Session[] | null>(null),
     [sessionWritten, setSessionWritten] = useState(false);
   const sessionSaving = useRef(false);
   const initialSessionFields = useRef<FormData | null>(null);
@@ -266,7 +265,7 @@ export default function Manager({
   }
   return (
     <section>
-      {!edit && !extra && !actionsRow && feedback}
+      {!edit && !extra && !actionsRow && !categoryTargets && feedback}
       {resource === "sessions" ? (
         <CompactSessionTable
           key={path}
@@ -279,10 +278,25 @@ export default function Manager({
               セッションを登録
             </button>
           }
+          categories={data.categories}
           selectionActions={(ids) => (
-            <a href={"/staffing?session_ids=" + ids.join(",")}>
-              選択したセッションの人数を設定
-            </a>
+            <>
+              <a href={"/staffing?session_ids=" + ids.join(",")}>
+                選択したセッションの人数を設定
+              </a>
+              <button
+                type="button"
+                className="light"
+                onClick={() => {
+                  clearFeedback();
+                  setCategoryTargets(
+                    sessions.filter((s) => ids.includes(s.id)),
+                  );
+                }}
+              >
+                選択した{ids.length}件のカテゴリを変更
+              </button>
+            </>
           )}
           rowAction={(row) => (
             <button
@@ -390,22 +404,24 @@ export default function Manager({
                 <button className="light" onClick={() => start(r)}>
                   編集
                 </button>
-                <button
-                  className="danger"
-                  onClick={() => {
-                    if (
-                      confirm(
-                        (r.name || r.title || r.label) + " を削除しますか？",
+                {!(resource === "categories" && isBuiltinCategory(r.key)) && (
+                  <button
+                    className="danger"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          (r.name || r.title || r.label) + " を削除しますか？",
+                        )
                       )
-                    )
-                      task(
-                        () => api(prefix + "/" + r.id, "DELETE"),
-                        "削除しました",
-                      );
-                  }}
-                >
-                  削除
-                </button>
+                        task(
+                          () => api(prefix + "/" + r.id, "DELETE"),
+                          "削除しました",
+                        );
+                    }}
+                  >
+                    削除
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -413,6 +429,22 @@ export default function Manager({
       ))}
       {resource !== "sessions" && resource !== "staffs" && !rows.length && (
         <p>登録がありません。</p>
+      )}
+      {categoryTargets && (
+        <CategoryDialog
+          targets={categoryTargets}
+          data={data}
+          task={task}
+          feedback={feedback}
+          close={() => {
+            clearFeedback();
+            setCategoryTargets(null);
+          }}
+          saved={() => {
+            setSelectedIds([]);
+            setCategoryTargets(null);
+          }}
+        />
       )}
       {actionsRow && (
         <Dialog
@@ -478,6 +510,10 @@ export default function Manager({
                 if (k === "program_format" && edit.kind === "volunteer")
                   return null;
                 const value = edit[k] ?? "";
+                const fixedCategoryKey =
+                  resource === "categories" &&
+                  k === "key" &&
+                  isBuiltinCategory(edit.key);
                 const options =
                   t === "format"
                     ? [
@@ -507,7 +543,7 @@ export default function Manager({
                           : null;
                 return (
                   <label key={k}>
-                    {label}
+                    {fixedCategoryKey ? "キー（変更不可）" : label}
                     {t === "english" ? (
                       <select name={k} defaultValue={value}>
                         {!value && (
@@ -553,6 +589,7 @@ export default function Manager({
                       <input
                         name={k}
                         type={t || "text"}
+                        readOnly={fixedCategoryKey}
                         defaultValue={
                           t === "datetime-local"
                             ? String(value).replace(" ", "T").slice(0, 16)
