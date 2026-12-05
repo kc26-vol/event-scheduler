@@ -186,6 +186,7 @@
   .start,
   .end {
     position: static;
+    white-space: normal;
   }
 }
 @media (max-width: 520px) {

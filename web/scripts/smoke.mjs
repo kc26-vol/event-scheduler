@@ -172,7 +172,8 @@ const secondEventDay = "2026-08-02";
 const firstDayPath = "/shift-preferences?day=" + firstEventDay;
 const secondDayPath = "/shift-preferences?day=" + secondEventDay;
 const selectNextDay = /のセッションを選ぶ$/;
-const finishPreferences = "完了してマイページへ";
+const continuePreferences = "セッション希望の登録へ";
+const finishPreferences = "提出する";
 
 async function verifyPreferenceDrafts(page, date) {
   const endpoint = new URL("/api/shift-preferences?view=live", page.url()).href;
@@ -296,7 +297,9 @@ async function assertSimpleEntry(page) {
 
 async function verifyShiftPreview(page) {
   await page.getByRole("button", { name: "セッション希望をプレビュー" }).click();
-  await taskLink(page, firstDayPath).getByText("未登録").waitFor();
+  const availability = taskLink(page, availabilityPath);
+  await availability.getByText("未登録").waitFor();
+  assert.equal(await taskLink(page, firstDayPath).count(), 0);
   const profile = page
     .getByRole("region", { name: "TODO一覧", exact: true })
     .getByRole("region", { name: "プロフィール設定", exact: true });
@@ -305,32 +308,22 @@ async function verifyShiftPreview(page) {
     .first()
     .waitFor();
   assert.equal(await profile.getByText("登録済み", { exact: true }).count(), 0);
-  await taskLink(page, firstDayPath).click();
-  const opening = page.getByRole("checkbox", { name: /Opening/ });
-  await opening.waitFor();
-  assert.ok(await opening.isDisabled());
+  await availability.click();
   await assertSimpleEntry(page);
-  await page.getByRole("link", { name: "この日の希望時間帯を入力" }).click();
   await page.getByRole("radio", { name: "時間帯を指定" }).check();
   for (const [label, value] of [["開始の時", "10"], ["開始の分", "00"], ["終了の時", "11"], ["終了の分", "00"]])
     await page.getByRole("combobox", { name: label, exact: true }).selectOption(value);
   await page.getByRole("button", { name: "適用", exact: true }).click();
   await page.getByRole("status").filter({ hasText: /希望時間帯を保存しました/ }).waitFor();
-  await page.goto(url + firstDayPath);
-  await opening.check();
-  await submitPreferenceTask(page, selectNextDay, secondDayPath);
-  await submitPreferenceTask(page, "希望時間帯の入力へ", availabilityPath);
-  await page.getByRole("region", { name: "日付別の希望時間帯" }).waitFor();
-  await page.goto(url + firstDayPath);
-  await page
-    .getByRole("checkbox", { name: /Opening/, checked: true })
-    .waitFor();
-  await page.goto(url + "/");
+  await submitPreferenceTask(page, continuePreferences, firstDayPath);
+  await page.getByRole("checkbox", { name: /Opening/ }).check();
+  await submitPreferenceTask(page, finishPreferences, "/");
   await taskLink(page, firstDayPath).getByText("登録済み").waitFor();
   await taskLink(page, firstDayPath)
     .getByText("第1希望 Opening", { exact: true })
     .waitFor();
-  await taskLink(page, availabilityPath).getByText("活動可能 1件").waitFor();
+  await availability.getByText("登録済み").waitFor();
+  assert.equal(await taskLink(page, secondDayPath).count(), 0);
   await page.getByRole("button", { name: "管理者表示に切り替える" }).click();
   await page.getByRole("button", { name: "スタッフ表示に切り替える" }).waitFor();
   assert.equal(
@@ -794,10 +787,8 @@ async function verifyShiftPreferences(
   const firstDayTask = taskLink(staffPage, firstDayPath);
   const secondDayTask = taskLink(staffPage, secondDayPath);
   const taskLinks = todos.getByRole("link");
-  for (const item of [availabilityTask, firstDayTask, secondDayTask])
-    await item.getByText("未登録").waitFor();
-
-  assert.equal(await taskLinks.count(), 3);
+  await availabilityTask.getByText("未登録").waitFor();
+  assert.equal(await taskLinks.count(), 1);
   await availabilityTask.click();
   await staffPage.waitForURL(url + availabilityPath);
   const currentStep = staffPage
@@ -845,7 +836,8 @@ async function verifyShiftPreferences(
   );
   const applyTime = staffPage.getByRole("button", { name: "適用", exact: true });
   const discardTime = staffPage.getByRole("button", { name: "取り消す", exact: true });
-  const continueToSessions = staffPage.getByRole("link", { name: "セッション希望の登録へ", exact: true });
+  const continueToSessions = staffPage.getByRole("button", { name: continuePreferences });
+  assert.ok(await continueToSessions.isDisabled());
   const writes = [];
   staffPage.on("request", (request) => {
     if (new URL(request.url()).pathname === "/api/shift-preferences" && request.method() === "PUT")
@@ -1082,8 +1074,9 @@ async function verifyShiftPreferences(
 
   await staffPage.goto(url + "/");
   await availabilityTask.getByText("登録済み").waitFor();
-  await availabilityTask.getByText("活動可能 2件・参加なし 1日").waitFor();
-  assert.equal(await taskLinks.count(), 3);
+  await availabilityTask.getByText("参加日 1日・不参加 1日").waitFor();
+  assert.equal(await taskLinks.count(), 2);
+  assert.equal(await secondDayTask.count(), 0);
   await availabilityTask.click();
   await chooseActivityDay(secondEventDay);
   assert.ok(await allDay.isChecked());
@@ -1185,8 +1178,9 @@ async function verifyShiftPreferences(
   await saveDay(secondEventDay);
   await continueWithoutWriting();
   await staffPage.goto(url + "/");
-
-  await secondDayTask.click();
+  await firstDayTask.getByText("登録済み").waitFor();
+  assert.equal(await secondDayTask.count(), 0);
+  await staffPage.goto(url + secondDayPath);
   const closing = staffPage.getByRole("checkbox", { name: /Closing/ });
   await closing.waitFor();
   assert.ok(await closing.isDisabled(), "A non-participating day cannot be requested");

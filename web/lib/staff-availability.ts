@@ -122,6 +122,17 @@ export function replaceStaffAvailability(
 ) {
   const days = JSON.stringify(dayAnswers(ranges));
   return [
+    // The previous form allowed "no preferences" to be submitted on an absent day.
+    // When that absence is removed, the volunteer needs to choose for the day again.
+    db
+      .prepare(
+        `DELETE FROM staff_shift_day_submissions WHERE staff_id=? AND event_date IN (
+          SELECT d.event_date FROM staff_availability_days d
+          WHERE d.staff_id=? AND d.answer='nonparticipating' AND (? IS NULL OR d.event_date=?)
+          AND NOT EXISTS (SELECT 1 FROM json_each(?) j
+            WHERE j.value->>'date'=d.event_date AND j.value->>'answer'='nonparticipating'))`,
+      )
+      .bind(staffId, staffId, date, date, days),
     db
       .prepare(
         `DELETE FROM staff_availability_days AS d WHERE staff_id=? AND (? IS NULL OR d.event_date=?) AND NOT EXISTS (

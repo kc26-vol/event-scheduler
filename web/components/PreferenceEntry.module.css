@@ -327,11 +327,11 @@
   font-size: 0.9rem;
   font-weight: 600;
 }
-.primary[aria-disabled="true"] {
+.primary:disabled {
   opacity: 0.55;
   cursor: default;
 }
-.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+.primary:hover:not(:disabled) {
   background: var(--primary-hover);
   border-color: var(--primary-hover);
 }

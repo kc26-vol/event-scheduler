@@ -1,7 +1,11 @@
 import { isSessionWithinAvailability } from "./requestable-hours";
 import { eventDateTime } from "./event-time";
 import { cookie, digest, token } from "./accounts";
-import { normalizeAvailabilityRanges } from "./activity-timeline";
+import {
+  isNonparticipatingDay,
+  normalizeAvailabilityRanges,
+} from "./activity-timeline";
+import { availabilityRange } from "./staff-availability";
 import { requestableSessionSql } from "./preference-days";
 import { check } from "./db";
 import {
@@ -14,6 +18,7 @@ import {
   readPreferences,
   readRanges,
   submissionSection,
+  unansweredDatesForConfirmation,
   type ShiftPreferences,
 } from "./shift-preferences";
 
@@ -146,9 +151,10 @@ export async function previewPreferences(
 
   check(accepting, "セッション希望の受付を停止しています", 409);
   const input = await jsonObject(request);
-  const { complete: section, availabilityDay } = submissionSection(input);
+  const { complete: section, availabilityDay, confirmAvailability } =
+    submissionSection(input);
   check(
-    availabilityDay !== undefined || section !== undefined,
+    confirmAvailability || availabilityDay !== undefined || section !== undefined,
     "登録する項目を確認してください",
   );
   const fullDay = expectedDayHours(input, availabilityDay);
@@ -158,7 +164,18 @@ export async function previewPreferences(
     changed,
     fullDay,
   );
-  if (availabilityDay !== undefined) {
+  if (confirmAvailability) {
+    const missing = unansweredDatesForConfirmation(
+      dates,
+      current.availabilities,
+      input.unansweredDates,
+    );
+    answers.availabilities = [
+      ...current.availabilities,
+      ...missing.map((date) => availabilityRange(date, null, null)),
+    ];
+    answers.availabilityMethod = "daily";
+  } else if (availabilityDay !== undefined) {
     check(
       dates.includes(availabilityDay),
       "登録されている開催日を確認してください",
@@ -225,6 +242,17 @@ export async function previewPreferences(
       ...new Set([...answers.completion.sessionDays, section]),
     ].sort();
   }
+  if (availabilityDay !== undefined || section === "availability") {
+    const previouslyAbsent = new Set(
+      current.availabilities.filter(isNonparticipatingDay).map(rangeDay),
+    );
+    const stillAbsent = new Set(
+      answers.availabilities.filter(isNonparticipatingDay).map(rangeDay),
+    );
+    answers.completion.sessionDays = answers.completion.sessionDays.filter(
+      (date) => !previouslyAbsent.has(date) || stillAbsent.has(date),
+    );
+  }
   const next = JSON.stringify(answers);
   const write = db
     .prepare(
@@ -235,7 +263,7 @@ export async function previewPreferences(
     .bind(next, hash, raw, catalog, eventDates, mode === "shift" ? 1 : 0);
   const [saved] = await guardedBatch(db, [write], fullDay);
   check(saved.meta.changes === 1, changed, 409);
-  return availabilityDay !== undefined
+  return availabilityDay !== undefined || confirmAvailability
     ? Response.json(view(next))
     : new Response(null, { status: 204 });
 }

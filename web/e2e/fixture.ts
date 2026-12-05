@@ -28,21 +28,12 @@ export const availabilityEditor = test.extend({
     const endpoint = "/api/shift-preferences?view=live";
     const before = await page.request.get(endpoint);
     await expect(before).toBeOK();
-    let state = (await before.json()) as ShiftPreferences;
-    const dates = new Set(
-      state.availabilities.map((range) => range.start_time.slice(0, 10)),
-    );
-    for (const date of dates) {
-      const cleared = await page.request.put(endpoint, {
-        data: {
-          version: state.version,
-          availabilityDay: date,
-          availabilities: [],
-        },
-      });
-      await expect(cleared).toBeOK();
-      state = await cleared.json();
-    }
+    const { version } = (await before.json()) as ShiftPreferences;
+    // A previous test may have ranked a session before marking its day absent.
+    const cleared = await page.request.put(endpoint, {
+      data: { version, preferences: [], availabilities: [] },
+    });
+    await expect(cleared).toBeOK();
     await use(page);
   },
 });

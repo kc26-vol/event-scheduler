@@ -1,17 +1,22 @@
 import type { APIRequestContext } from "@playwright/test";
+import type { ShiftPreferences } from "../lib/shift-preferences";
 import { availabilityEditor as test, expect } from "./fixture";
 
 const date = "2026-12-07";
 const sessionPage = "/shift-preferences?day=" + date;
 const endpoint = "/api/shift-preferences?view=live";
 
+async function readPreferences(request: APIRequestContext): Promise<ShiftPreferences> {
+  const response = await request.get(endpoint);
+  await expect(response).toBeOK();
+  return response.json();
+}
+
 async function saveDay(
   request: APIRequestContext,
   windows: [string, string][],
 ) {
-  const current = await request.get(endpoint);
-  await expect(current).toBeOK();
-  const { version } = await current.json();
+  const { version } = await readPreferences(request);
   const saved = await request.put(endpoint, {
     data: {
       version,
@@ -77,7 +82,7 @@ for (const width of [320, 390, 480]) {
 }
 
 test(
-  "session requests follow the hours saved for that day and blocked sessions keep their details",
+  "a single-day volunteer confirms their hours, browses an absent day, and submits only the attending day",
   { tag: ["@desktop", "@mobile", "@webkit"] },
   async ({ page, isMobile }) => {
     await page.goto(sessionPage);
@@ -106,8 +111,46 @@ test(
     await expect(page.getByRole("heading", { name: /12月7日/ })).toBeVisible();
 
     // The keynote starts before this window. The talk ends exactly at its boundary.
-    await saveDay(page.request, [["09:10", "11:20"]]);
-    await page.goto(sessionPage);
+    const editor = page.getByRole("group", { name: "日ごとの活動希望" });
+    await editor.getByRole("radio", { name: "時間帯を指定" }).check();
+    await editor.getByRole("combobox", { name: "開始の時" }).selectOption("09");
+    await editor.getByRole("combobox", { name: "開始の分" }).selectOption("10");
+    await editor.getByRole("combobox", { name: "終了の時" }).selectOption("11");
+    await editor.getByRole("combobox", { name: "終了の分" }).selectOption("20");
+    await editor.getByRole("button", { name: "適用", exact: true }).click();
+    await expect(editor.getByRole("button", { name: /12月7日/ })).toHaveAccessibleName(/09:10–11:20/);
+    const draft = await readPreferences(page.request);
+    expect(draft.completion.availability).toBe(false);
+    expect(draft.availabilities).toHaveLength(1);
+
+    await page.getByRole("button", { name: "セッション希望の登録へ" }).click();
+    await expect(page).toHaveURL(/day=2026-12-07$/);
+    const confirmed = await readPreferences(page.request);
+    expect(confirmed.completion.availability).toBe(true);
+    expect(confirmed.availabilities.filter((range) => range.kind === "available")).toEqual(draft.availabilities);
+    expect(confirmed.availabilities.filter((range) => range.kind === "unavailable")
+      .map((range) => range.start_time.slice(0, 10))).toEqual([
+      "2026-12-06", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11",
+    ]);
+
+    const nav = page.getByRole("navigation", { name: "セッション希望の日程" });
+    const attending = nav.getByRole("link", { name: /12月7日/ });
+    const absent = nav.getByRole("link", { name: /12月9日.*不参加/ });
+    await expect(absent.getByText("不参加", { exact: true })).toBeVisible();
+    await expect(absent).toHaveAttribute("data-absent", "true");
+    const activeBackground = await attending.evaluate((link) => getComputedStyle(link).backgroundColor);
+    const absentBackground = await absent.evaluate((link) => getComputedStyle(link).backgroundColor);
+    expect(absentBackground).not.toBe(activeBackground);
+    await absent.click();
+    await expect(absent).toHaveCSS("background-color", absentBackground);
+    const absentTitle = "次の活動につなげる";
+    await expect(page.getByRole("checkbox", { name: new RegExp(absentTitle) })).toBeDisabled();
+    await page.getByRole("button", { name: absentTitle + "の詳細" }).click();
+    const absentDialog = page.getByRole("dialog", { name: absentTitle });
+    await expect(absentDialog).toBeVisible();
+    await absentDialog.getByRole("button", { name: "閉じる", exact: true }).click();
+    await attending.click();
+    await expect(page).toHaveURL(/day=2026-12-07$/);
     await expect(chooseKeynote).toBeDisabled();
     await expect(chooseTalk).toBeEnabled();
     await expect(keynote).toHaveAttribute("data-unavailable", "true");
@@ -139,12 +182,15 @@ test(
       await page.keyboard.press("Space");
     }
     await expect(talk.getByRole("combobox")).toHaveValue("1");
-    const nextDay = page.getByRole("button", { name: /12月9日.*のセッションを選ぶ/ });
-    await nextDay.click();
-    await expect(page).toHaveURL(/day=2026-12-09/);
-    const persisted = await page.request.get(endpoint);
-    await expect(persisted).toBeOK();
-    expect((await persisted.json()).preferences).toEqual([
+    await page.getByRole("button", { name: "提出する" }).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    const progress = page.getByRole("region", { name: "セッション希望", exact: true });
+    await expect(progress.getByText("すべて登録済み", { exact: true })).toBeVisible();
+    await expect(progress.getByText("2 / 2 件完了", { exact: true })).toBeVisible();
+    await expect(progress.getByRole("link", { name: /12月9日/ })).toHaveCount(0);
+    const answer = await readPreferences(page.request);
+    expect(answer.completion.sessionDays).toEqual([date]);
+    expect(answer.preferences).toEqual([
       { session_id: 3, priority: 1 },
     ]);
 
@@ -160,23 +206,15 @@ test(
     await expect(
       talk.getByText("この日は参加しない", { exact: true }),
     ).toBeVisible();
-    const changed = await page.request.get(endpoint);
-    await expect(changed).toBeOK();
-    const answers = await changed.json();
+    const answers = await readPreferences(page.request);
     expect(answers.preferences).toEqual([]);
     expect(answers.completion.sessionDays).not.toContain(date);
 
-    const nav = page.getByRole("navigation", { name: "セッション希望の日程" });
-    const absent = nav.getByRole("link", { name: /12月7日.*不参加/ });
-    await expect(absent).toHaveAttribute("data-absent", "true");
-    await expect(absent.getByText("不参加", { exact: true })).toBeVisible();
-    await expect(nav.getByRole("link", { name: /12月9日/ })).not.toHaveAttribute("data-absent", "true");
-    await nextDay.click();
-    await expect(page).toHaveURL(/day=2026-12-09/);
-    const withoutRequests = await page.request.get(endpoint);
-    await expect(withoutRequests).toBeOK();
-    const submitted = await withoutRequests.json();
+    await expect(nav.getByRole("link", { name: /12月7日.*不参加/ })).toBeVisible();
+    await page.getByRole("button", { name: "マイページに戻る" }).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    const submitted = await readPreferences(page.request);
     expect(submitted.preferences).toEqual([]);
-    expect(submitted.completion.sessionDays).toContain(date);
+    expect(submitted.completion.sessionDays).toEqual([]);
   },
 );

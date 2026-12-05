@@ -15,7 +15,7 @@ async function revealAvailabilityChart(chart: Locator) {
 }
 
 test(
-  "staff home shows the profile and daily shift TODOs",
+  "staff home shows profile and availability TODOs before attendance is known",
   { tag: ["@desktop", "@mobile"] },
   async ({ page }) => {
     await page.goto("/");
@@ -42,15 +42,15 @@ test(
     );
     await expect(times.nth(0)).toContainText(/0?9:00/);
     await expect(times.nth(1)).toContainText("18:00");
-    await expect(shifts.getByRole("link")).toHaveCount(3);
+    await expect(shifts.getByRole("link")).toHaveCount(1);
     const availability = shifts.getByRole("link", { name: /^希望時間帯/ });
     await expect(availability).toHaveAttribute(
       "href",
       "/shift-preferences?section=availability",
     );
     await expect(
-      shifts.getByRole("link", { name: /12月7日.*のセッション希望/ }),
-    ).toContainText("未登録");
+      shifts.getByRole("link", { name: /のセッション希望/ }),
+    ).toHaveCount(0);
     await compareScreenshot(todos, "home-todos.png");
     const viewport = page.viewportSize()!;
     if (test.info().project.name === "mobile") {

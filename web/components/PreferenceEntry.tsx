@@ -9,6 +9,7 @@ import { isSessionWithinAvailability } from "@/lib/requestable-hours";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   canRequestSession,
+  participatingPreferenceDays,
   preferenceDays,
   preferenceHref,
 } from "@/lib/preference-days";
@@ -221,6 +222,7 @@ function EntryForm({
   step,
   sessions,
   eventDates,
+  unansweredDates,
   done,
   next,
   sessionDays,
@@ -235,6 +237,7 @@ function EntryForm({
   step: string;
   sessions: Session[];
   eventDates: ActivityDay[];
+  unansweredDates: string[];
   done: boolean;
   next?: string;
   sessionDays: string[];
@@ -283,19 +286,9 @@ function EntryForm({
   // After a lost response, an automatic refresh can find that the PUT did commit.
   const [uncertain, setUncertain] = useState<{ date: string; ranges: AvailabilityRange[] } | null>(null);
   const [conflictingDays, setConflictingDays] = useState<string[]>([]);
-  const [confirmedMissing, setConfirmedMissing] = useState<string | null>(null);
-  const saveAttempt = useRef(0);
   const finalActions = useRef<HTMLDivElement>(null);
   const [focusFinalAction, setFocusFinalAction] = useState(false);
-  const [missingDayWarning, setMissingDayWarning] = useState<{
-    dates: string[];
-    attempt: number;
-  } | null>(null);
-  useEffect(() => {
-    if (!missingDayWarning) return;
-    const timer = window.setTimeout(() => setMissingDayWarning(null), 5000);
-    return () => window.clearTimeout(timer);
-  }, [missingDayWarning]);
+  const [confirmationError, setConfirmationError] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -306,11 +299,8 @@ function EntryForm({
     conflictingDays.some((date) => pendingDays?.includes(date));
   const current = editing ?? baseline;
   const ranges = current.ranges;
-  const missingDates = availability ? eventDates
-    .filter((day) => !dayAnswer(day, rangesOnDay(day.date, saved.availabilities)))
-    .map((day) => day.date) : [];
-  const missingKey = missingDates.join(",");
-  const partialAvailability = missingDates.length > 0 && missingDates.length < eventDates.length;
+  const hasAnswer = unansweredDates.length < eventDates.length;
+  const partialAvailability = hasAnswer && unansweredDates.length > 0;
   const selectableIds = useMemo(() => new Set(sessions
     .filter((session) => isSessionWithinAvailability(session, saved.availabilities))
     .map((session) => session.id)), [sessions, saved.availabilities]);
@@ -320,13 +310,14 @@ function EntryForm({
   const savedHours = availability ? null : rangesOnDay(step, saved.availabilities);
   const activityDay = eventDates.find((day) => day.date === step);
   const dayMode = activityDay && savedHours ? dayAnswer(activityDay, savedHours) : null;
+  const attending = !!savedHours?.available.length;
   const noDayAnswer = !savedHours?.available.length && !savedHours?.unavailable.length;
   const unavailableReason = noDayAnswer ? "希望時間帯が未入力" :
     dayMode === "none" ? "この日は参加しない" : "希望時間帯外";
   const absentDates = new Set(eventDates
     .filter((day) => dayAnswer(day, rangesOnDay(day.date, saved.availabilities)) === "none")
     .map((day) => day.date));
-  const sessionChanges = !!draft || hasWithdrawnChoice;
+  const sessionChanges = attending && (!!draft || hasWithdrawnChoice);
   const disabled = !online || busy || navigating || stale;
   useLayoutEffect(() => {
     if (!focusFinalAction || pendingDays) return;
@@ -338,13 +329,11 @@ function EntryForm({
     setFocusFinalAction(false);
   }, [focusFinalAction, pendingDays, saved.accepting, disabled]);
   const nextHref = next ? preferenceHref(next) : "/";
-  const nextLabel = !next
-    ? (availability ? "マイページに戻る" : "完了してマイページへ")
-    : availability
-      ? "セッション希望の登録へ"
-      : next === "availability"
-        ? "希望時間帯の入力へ"
-        : eventDayLabel(next) + "のセッションを選ぶ";
+  let nextLabel;
+  if (availability) nextLabel = next || !hasAnswer ? "セッション希望の登録へ" : "完了してマイページへ";
+  else if (next === "availability") nextLabel = "希望時間帯の入力へ";
+  else if (next) nextLabel = eventDayLabel(next) + "のセッションを選ぶ";
+  else nextLabel = attending ? "提出する" : "マイページに戻る";
 
   useEffect(() => {
     if (!draft && !pendingDays) return;
@@ -369,8 +358,7 @@ function EntryForm({
     if (!saved.accepting || disabled || savingDay.current) return false as const;
     savingDay.current = true;
     setBusy(true);
-    setMissingDayWarning(null);
-    setConfirmedMissing(null);
+    setConfirmationError("");
     setError("");
     setMessage("");
     try {
@@ -423,22 +411,45 @@ function EntryForm({
     }
   }
 
-  function continueAvailability(event: MouseEvent<HTMLAnchorElement>) {
-    if (busy || pendingDays) {
-      event.preventDefault();
+  async function continueAvailability() {
+    if (!saved.accepting || disabled || pendingDays || !hasAnswer || savingDay.current) return;
+    if (saved.completion.availability && unansweredDates.length === 0) {
+      startNavigation(() => router.push(nextHref));
       return;
     }
-    if (missingDates.length && confirmedMissing !== missingKey) {
-      event.preventDefault();
-      setConfirmedMissing(missingKey);
-      setMissingDayWarning({ dates: missingDates, attempt: ++saveAttempt.current });
+    savingDay.current = true;
+    setBusy(true);
+    setConfirmationError("");
+    try {
+      const fresh = await api<ShiftPreferences>(endpoint, "PUT", {
+        version: saved.version,
+        confirmAvailability: true,
+        unansweredDates,
+      });
+      acceptSnapshot(fresh);
+      if (fresh.staffId !== saved.staffId || fresh.preview !== saved.preview || !fresh.completion.availability) {
+        setConfirmationError("最新の希望時間帯を確認してから、もう一度操作してください。");
+        return;
+      }
+      startNavigation(() => router.push(nextHref));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        await Promise.allSettled([reload(), reloadDays()]);
+      } else {
+        await reload();
+      }
+      setConfirmationError(e instanceof ApiError ? e.message :
+        "保存結果を確認できませんでした。接続を確認して、もう一度操作してください。");
+    } finally {
+      savingDay.current = false;
+      setBusy(false);
     }
   }
 
   async function goTo(href: string, submitDay = false) {
-    if (savingSessions.current || navigating) return;
+    if (savingSessions.current || navigating || (saved.accepting && stale && draft)) return;
     // Browsing another date does not submit an untouched, unanswered day.
-    if (!saved.accepting || (!sessionChanges && (!submitDay || done))) {
+    if (!saved.accepting || !attending || (!sessionChanges && (!submitDay || done))) {
       startNavigation(() => router.push(href));
       return;
     }
@@ -500,7 +511,7 @@ function EntryForm({
           {availability ? "希望時間帯" : dayLabel + "のセッション希望"}
         </h2>
         <span className={styles.state} data-done={done}>
-          {availability && partialAvailability ? "保存済み・未入力あり" : done ? "登録済み" : "未登録"}
+          {availability && partialAvailability ? "一部保存済み" : dayMode === "none" ? "不参加" : done ? "登録済み" : "未登録"}
         </span>
       </div>
       {message && (!availability || !saved.accepting) && (
@@ -519,8 +530,7 @@ function EntryForm({
               onClick={followDateLink}
               aria-disabled={step !== date && (busy || navigating || (sessionChanges && disabled)) || undefined}
               aria-label={
-                eventDayLabel(date) + (absentDates.has(date) ? " 不参加" : "") +
-                (saved.completion.sessionDays.includes(date)
+                eventDayLabel(date) + (absentDates.has(date) ? " 不参加" : saved.completion.sessionDays.includes(date)
                   ? " 登録済み"
                   : " 未登録")
               }
@@ -536,18 +546,20 @@ function EntryForm({
           {(saved.accepting || editing) && (
             <div hidden={!saved.accepting}>
               <p className={styles.hint}>
-                「適用」でその日の希望時間帯を保存します。未入力の日は後から回答できます（日本時間）。
+                参加できる日だけ希望時間帯を入力し、日ごとに「適用」で保存してください（日本時間）。次へ進むと、未入力の日は不参加として登録されます。
               </p>
               <AvailabilityInput
                 days={eventDates}
                 initialDate={params.get("date")}
-                missingDayWarning={missingDayWarning}
                 showRangeDetails
                 ranges={ranges}
                 disabled={disabled || !saved.accepting}
                 saveFeedback={busy ? <span role="status">保存中…</span> :
                   error ? <p role="alert">{error}</p> :
-                  message ? <p className={styles.feedback} role="status">{message}</p> : null}
+                  message ? <p className={styles.feedback} role="status">
+                    {message}
+                    {partialAvailability && next && "参加する日の入力が済んだら、セッション希望の登録へ進めます。"}
+                  </p> : null}
                 onPendingDaysChange={rememberTime}
                 onAllDaysApplied={() => setFocusFinalAction(true)}
                 onSaveDay={saveDay}
@@ -575,9 +587,12 @@ function EntryForm({
             </a>
           </div>
           <p className={styles.hint}>
-            希望時間帯に収まるセッションを選び、第1希望から順位を付けてください。選択した順位が重なると、2件の順位が入れ替わります。
+            {attending
+              ? "希望時間帯に収まるセッションを選び、第1希望から順位を付けてください。選択した順位が重なると、2件の順位が入れ替わります。"
+              : dayMode === "none" ? "不参加の日はセッション希望の提出が不要です。"
+              : "この日のセッションを希望する場合は、先に希望時間帯を入力してください。"}
           </p>
-          {hasWithdrawnChoice && <p role="status">希望時間帯外になった選択を外しました。残りの希望を確認してください。</p>}
+          {attending && hasWithdrawnChoice && <p role="status">希望時間帯外になった選択を外しました。残りの希望を確認してください。</p>}
           <DailyChoices
             sessions={sessions}
             selectableIds={selectableIds}
@@ -611,49 +626,41 @@ function EntryForm({
         </ul>
       ) : (
         <p className="shift-muted">
-          {done
+          {dayMode === "none" ? "不参加の日はセッション希望の提出が不要です。" : done
             ? "この日は希望なしで登録済みです。"
             : "保存したセッション希望はありません。"}
         </p>
       )}
       {saved.accepting && (
         <div className={availability ? styles.scheduleFooter : styles.footer}>
-          {availability ? (
-            confirmedMissing === missingKey && missingDates.length > 0 && (
-              <p className={styles.hint} role="status">未入力の日が{missingDates.length}日あります。</p>
-            )
-          ) : (
+          {availability && partialAvailability && (
+            <span>未入力の{unansweredDates.length}日を不参加として登録します。</span>
+          )}
+          {attending && (
             <span>
               選択したセッション　<strong>{choices.length} 件</strong>
               {(!done || sessionChanges) && (
                 <small className={styles.saveHint}>
-                  {choices.length ? "次へ進むと、この日の希望を保存します。" : "次へ進むと、この日を「希望なし」で保存します。"}
+                  {choices.length ? "この日の希望を保存します。" : "この日を「希望なし」で保存します。"}
                 </small>
               )}
             </span>
           )}
           <div ref={finalActions} className={styles.actions}>
-            {availability ? (
-              <a className={styles.primary} href={nextHref}
-                aria-disabled={busy || !!pendingDays || undefined}
-                onClick={continueAvailability}>
-                {confirmedMissing === missingKey && missingDates.length > 0 ? "未入力のまま進む" : nextLabel}
-                <span aria-hidden="true"> →</span>
-              </a>
-            ) : (
-              <button
-                type="button"
-                className={styles.primary}
-                onClick={() => void goTo(nextHref, true)}
-                disabled={busy || navigating || ((!done || sessionChanges) && disabled)}
-              >
-                {busy ? "保存中…" : nextLabel}
-                {!busy && <span aria-hidden="true"> →</span>}
-              </button>
-            )}
+            <button
+              type="button"
+              className={styles.primary}
+              onClick={() => availability ? void continueAvailability() : void goTo(nextHref, true)}
+              disabled={availability ? disabled || !!pendingDays || !hasAnswer :
+                busy || navigating || (attending && (!done || sessionChanges) && disabled) || (stale && !!draft)}
+            >
+              {busy ? "保存中…" : nextLabel}
+              {!busy && <span aria-hidden="true"> →</span>}
+            </button>
           </div>
         </div>
       )}
+      {confirmationError && <p role="alert">{confirmationError}</p>}
       {!saved.accepting && next && (
         <a className={styles.back} href={nextHref}>
           {eventDayLabel(next)}のセッション希望を見る →
@@ -723,24 +730,25 @@ export function PreferenceEntry({
       stepper.current?.focus();
     }
   }, [step]);
-  const hasAvailability = activityDays.some(
-    (day) => !!dayAnswer(day, rangesOnDay(day.date, saved.availabilities)),
-  );
-  const savedAvailabilityLabel = activityDays.some(
-    (day) => !dayAnswer(day, rangesOnDay(day.date, saved.availabilities)),
-  ) ? "保存済み・未入力あり" : "保存済み";
+  const unansweredDates = activityDays
+    .filter((day) => !dayAnswer(day, rangesOnDay(day.date, saved.availabilities)))
+    .map((day) => day.date);
+  const hasAnswer = unansweredDates.length < activityDays.length;
+  const savedAvailabilityLabel = unansweredDates.length ? "一部保存済み" : "保存済み";
   const days = preferenceDays(sessions);
+  const participating = participatingPreferenceDays(sessions, saved.availabilities);
   const steps = ["availability", ...days];
   const isDone = (item: string) =>
     item === "availability"
       ? saved.completion.availability
       : saved.completion.sessionDays.includes(item);
-  const remainingDays = days.filter((day) => day !== step && !isDone(day));
+  const remainingDays = participating.filter((day) => day !== step && !isDone(day));
   let next = remainingDays.find((day) => day > step) ?? remainingDays[0];
   if (!saved.accepting) next = steps[steps.indexOf(step) + 1];
   else if (step === "availability") {
     const returnDate = params.get("date");
-    next = returnDate && days.includes(returnDate) ? returnDate : next ?? days[0];
+    if (returnDate && participating.includes(returnDate)) next = returnDate;
+    else if (saved.completion.availability) next ??= participating[0];
   }
   else if (!saved.completion.availability) next ??= "availability";
   const eligible = sessions.filter(
@@ -764,7 +772,7 @@ export function PreferenceEntry({
           ) : (
             <a href={preferenceHref("availability")}>
               <small>ステップ1</small> 希望時間帯
-              {(saved.completion.availability || hasAvailability) && (
+              {(saved.completion.availability || hasAnswer) && (
                 <span className={styles.savedStep}>{savedAvailabilityLabel}</span>
               )}
             </a>
@@ -784,6 +792,7 @@ export function PreferenceEntry({
           saved={saved}
           sessions={eligible}
           eventDates={activityDays}
+          unansweredDates={unansweredDates}
           step={step}
           done={isDone(step)}
           next={next}

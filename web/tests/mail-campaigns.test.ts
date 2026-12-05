@@ -683,21 +683,27 @@ test("the admin receipt retains a failed attempt and the provider message ID aft
   );
 });
 
-test("reminders use the same eligible dates and reopen an answered date with a withdrawn choice", async (t) => {
+test("reminders skip absent talk dates and reopen an attending date with a withdrawn choice", async (t) => {
   const { env, preview } = await setup(t);
   const reason = async () =>
     (await preview("reminder")).recipients.find(
       (r) => r.email === "two@example.test",
     )!.reason;
   assert.equal(await reason(), "completed");
-  await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,program_format) VALUES(24,'Panel','',22,'2026-12-07T12:00','2026-12-07T13:00','talk')",
-    ),
-    env.DB.prepare(
-      "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(32,'2026-12-07')",
-    ),
-  ]);
+  await env.DB.prepare(
+    "INSERT INTO sessions(id,title,speaker,room_id,start_time,end_time,program_format) VALUES(24,'Panel','',22,'2026-12-07T12:00','2026-12-07T13:00','talk')",
+  ).run();
+  assert.equal(await reason(), "completed");
+  const date = "2026-12-07";
+  await env.DB.batch(
+    replaceStaffAvailability(env.DB, 32, [
+      { kind: "available", start_time: date + "T10:00", end_time: date + "T14:00" },
+    ], date),
+  );
+  assert.equal(await reason(), null);
+  await env.DB.prepare(
+    "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(32,?)",
+  ).bind(date).run();
   assert.equal(await reason(), null);
   await env.DB.prepare(
     "DELETE FROM staff_preferred_sessions WHERE staff_id=32 AND session_id=22",
@@ -723,6 +729,9 @@ test("duplicate historical picks count a talk once in day completion and reminde
     );
   await env.DB.batch([
     ...hours("T10:00"),
+    env.DB.prepare(
+      "INSERT INTO staff_shift_day_submissions(staff_id,event_date) VALUES(31,?)",
+    ).bind(date),
     env.DB.prepare(
       "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(31,21,1),(31,21,2)",
     ),

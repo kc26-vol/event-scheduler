@@ -1,6 +1,8 @@
-import type { Session } from "./types";
+import { rangesOnDay } from "./activity-timeline";
+import type { AvailabilityRange, Session } from "./types";
 
 type Candidate = Pick<Session, "kind" | "program_format" | "required_staff">;
+type DatedCandidate = Candidate & Pick<Session, "start_time">;
 
 export function canRequestSession(session: Candidate) {
   return (
@@ -14,14 +16,21 @@ export function canRequestSession(session: Candidate) {
 export const requestableSessionSql =
   "s.kind='program' AND s.required_staff>=0 AND s.program_format IN ('talk','keynote')";
 
-export function preferenceDays(
-  sessions: (Candidate & Pick<Session, "start_time">)[],
-) {
+export function preferenceDays(sessions: DatedCandidate[]) {
   return [
     ...new Set(
       sessions.filter(canRequestSession).map((s) => s.start_time.slice(0, 10)),
     ),
   ].sort();
+}
+
+export function participatingPreferenceDays(
+  sessions: DatedCandidate[],
+  ranges: AvailabilityRange[],
+) {
+  return preferenceDays(sessions).filter(
+    (day) => rangesOnDay(day, ranges).available.length > 0,
+  );
 }
 
 // A submission counts once it covers every date on the current calendar.

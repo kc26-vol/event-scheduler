@@ -36,7 +36,7 @@ const answers = `WITH ${preferenceHoursCtes},
   )
   SELECT st.id AS staffId,d.date,
     CASE a.answer WHEN 'windows' THEN 'available' WHEN 'nonparticipating' THEN 'absent' ELSE 'unanswered' END AS availability,
-    CASE WHEN eligible.event_date IS NULL THEN 'not_applicable'
+    CASE WHEN eligible.event_date IS NULL OR a.answer='nonparticipating' THEN 'not_applicable'
       WHEN sub.staff_id IS NULL THEN 'unanswered'
       WHEN NOT ${completedShiftDaySql("st.id", "d.date")} THEN 'review'
       WHEN chosen.staff_id IS NULL THEN 'none' ELSE 'submitted' END AS sessions
