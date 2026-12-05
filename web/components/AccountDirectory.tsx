@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./client";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 import { Dialog } from "./Dialog";
+import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
 import NotificationPreferences from "./NotificationPreferences";
 import AccountNotice from "./AccountNotice";
 import styles from "./AccountDirectory.module.css";
@@ -20,14 +21,17 @@ type Staff = { id: number; name: string };
 type DirectoryEditor = "new" | { id: number; panel: "settings" | "emails" };
 
 export default function AccountDirectory({
+  title,
   self,
   staff,
   canSwitchView,
 }: {
+  title: string;
   self: number;
   staff: Staff[];
   canSwitchView: boolean;
 }) {
+  const online = useWorkspaceConnection();
   const [members, setMembers] = useState<Member[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -140,12 +144,14 @@ export default function AccountDirectory({
   }
 
   return (
-    <main>
+    <WorkspaceShell
+      path="/accounts"
+      title={title}
+      heading="アカウント管理"
+      admin
+      online={online}
+    >
       <DevelopmentViewSwitch admin canSwitchView={canSwitchView} />
-      <div className="pageheading">
-        <h1>アカウント管理</h1>
-        <a href="/">担当表に戻る</a>
-      </div>
       <p>
         1人につき1つのアカウントを登録します。本人には
         <a href="/login">ログインページ</a>
@@ -397,6 +403,6 @@ export default function AccountDirectory({
           </ul>
         </>
       )}
-    </main>
+    </WorkspaceShell>
   );
 }

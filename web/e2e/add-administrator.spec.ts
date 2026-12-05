@@ -7,6 +7,46 @@ test.use({
 });
 
 test(
+  "the account directory and administrator form share workspace navigation",
+  { tag: ["@desktop", "@mobile", "@webkit"] },
+  async ({ page, isMobile }) => {
+    const navigation = page.getByRole("navigation", {
+      name: "メインナビゲーション",
+    });
+    async function openAccountNavigation() {
+      if (isMobile)
+        await page.getByRole("button", { name: "メニュー", exact: true }).click();
+      const accounts = navigation.getByRole("link", {
+        name: "アカウント管理",
+        exact: true,
+      });
+      await expect(accounts).toBeVisible();
+      await expect(accounts).toHaveAttribute("aria-current", "page");
+      return accounts;
+    }
+
+    await page.goto("/accounts");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("アカウント管理");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("list", { name: "アカウント一覧" })).toBeVisible();
+
+    await openAccountNavigation();
+    await navigation.getByRole("link", { name: "スタッフ管理", exact: true }).click();
+    await page.getByRole("link", { name: "管理者を追加", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("管理者を追加");
+    await expect(main.getByRole("radio", { name: "新しいアカウント" })).toBeEnabled();
+    await expect(main.getByRole("link", { name: "キャンセル" })).toHaveAttribute(
+      "href",
+      "/staffs",
+    );
+
+    const accounts = await openAccountNavigation();
+    await accounts.click();
+    await expect(main.getByRole("button", { name: "登録対象を追加" })).toBeEnabled();
+  },
+);
+
+test(
   "an administrator promotes an existing account and registers a new one",
   { tag: ["@desktop", "@webkit"] },
   async ({ page, request }, info) => {

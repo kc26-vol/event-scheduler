@@ -47,11 +47,16 @@ export default async function Page({
       />
     );
   }
-  const people = await env.DB.prepare(
-    "SELECT id,name FROM staffs ORDER BY name,id",
-  ).all<{ id: number; name: string }>();
+  const [people, title] = await Promise.all([
+    env.DB.prepare("SELECT id,name FROM staffs ORDER BY name,id").all<{
+      id: number;
+      name: string;
+    }>(),
+    siteTitle(),
+  ]);
   return (
     <AccountDirectory
+      title={title}
       self={account.id}
       staff={people.results}
       canSwitchView={account.canSwitchView}
