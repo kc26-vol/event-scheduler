@@ -77,7 +77,7 @@ export default function AddAdministrator({
       heading="管理者を追加"
       admin
       online={online}
-      path="/staffs"
+      path="/accounts"
     >
       <div className="operations">
         {notice ? (

@@ -1,9 +1,7 @@
-.members,
 .addressList {
   list-style: none;
   padding: 0;
 }
-.member,
 .addressList span {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -51,4 +49,49 @@
   min-height: 0;
   margin: 0;
   accent-color: var(--primary);
+}
+
+.table .mailColumn { width: 36%; }
+.table .roleColumn { width: 5rem; }
+.table .stateColumn { width: 10rem; }
+.identity, .address, .states {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.identity small, .address small {
+  flex: none;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.72rem;
+}
+.states {
+  flex-wrap: wrap;
+  gap: 0.15rem 0.5rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+.states [data-active="true"] { color: var(--success); }
+.states [data-active="false"] { color: var(--error); }
+.mobileOnly { display: none; }
+.table tbody .detailRemainder { background: var(--surface-tint); }
+.table tbody td.details {
+  padding: 0.55rem;
+  background: var(--surface-tint);
+  overflow-wrap: anywhere;
+}
+.details strong { display: block; margin-bottom: 0.35rem; }
+@container (max-width: 40rem) {
+  .table :is(.mailColumn, .roleColumn, .detailRemainder) { display: none; }
+  .mobileOnly { display: block; }
+  .table .stateColumn { width: 5.2rem; }
+  .address { color: var(--muted); font-size: 0.75rem; font-weight: 400; }
+  .states { flex-direction: column; align-items: flex-start; }
 }

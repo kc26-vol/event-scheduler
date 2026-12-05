@@ -7,6 +7,93 @@ test.use({
 });
 
 test(
+  "the account directory and administrator form share workspace navigation",
+  { tag: ["@desktop", "@mobile", "@webkit"] },
+  async ({ page, isMobile }) => {
+    const navigation = page.getByRole("navigation", {
+      name: "メインナビゲーション",
+    });
+    async function openAccountNavigation() {
+      if (isMobile)
+        await page.getByRole("button", { name: "メニュー", exact: true }).click();
+      const accounts = navigation.getByRole("link", {
+        name: "アカウント管理",
+        exact: true,
+      });
+      await expect(accounts).toBeVisible();
+      await expect(accounts).toHaveAttribute("aria-current", "page");
+      return accounts;
+    }
+
+    await page.goto("/accounts");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("アカウント管理");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("table", { name: "アカウント一覧" })).toBeVisible();
+
+    await openAccountNavigation();
+    await navigation.getByRole("link", { name: "スタッフ管理", exact: true }).click();
+    await page.getByRole("link", { name: "管理者を追加", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("管理者を追加");
+    await expect(main.getByRole("radio", { name: "新しいアカウント" })).toBeEnabled();
+    await expect(main.getByRole("link", { name: "キャンセル" })).toHaveAttribute(
+      "href",
+      "/staffs",
+    );
+
+    const accounts = await openAccountNavigation();
+    await accounts.click();
+    await expect(main.getByRole("button", { name: "登録対象を追加" })).toBeEnabled();
+  },
+);
+
+test(
+  "the compact account table finds aliases and exposes actions on demand",
+  { tag: ["@desktop", "@mobile", "@webkit"] },
+  async ({ page, isMobile }) => {
+    const email = "editor@example.test";
+    const alias = "editor-alias@example.test";
+    if (isMobile) await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto("/accounts");
+    const table = page.getByRole("table", { name: "アカウント一覧" });
+    await expect(table).toBeVisible();
+    await page.getByRole("searchbox", { name: "氏名・メールアドレスで検索" }).fill(alias);
+    await expect(table.getByRole("rowheader")).toHaveCount(1);
+    const row = table.getByRole("row").filter({
+      has: page.getByRole("button", { name: email + " の操作" }),
+    });
+    const toggle = row.getByRole("button", { name: email + " の操作" });
+    await expect(row.getByText(email, { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(row.getByText("+1", { exact: true }).filter({ visible: true })).toBeVisible();
+    for (const label of ["スタッフ", "有効", "登録済み"]) {
+      await expect(row.getByText(label, { exact: true }).filter({ visible: true })).toBeVisible();
+    }
+    const size = await row.boundingBox();
+    expect(size!.height).toBeLessThan(60);
+    if (isMobile) expect((await toggle.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    const manage = table.getByRole("button", { name: email + " のメールを管理" });
+    await manage.click();
+    const addresses = page.getByRole("dialog", { name: "メールアドレスの管理" });
+    await expect(addresses.getByRole("list", { name: "登録済みのメールアドレス" })).toContainText(alias);
+    await addresses.getByRole("button", { name: "閉じる", exact: true }).click();
+    await table.getByRole("button", { name: email + " を編集" }).click();
+    const editor = page.getByRole("dialog", { name: email + " の編集" });
+    await expect(editor).toBeVisible();
+    await editor.getByRole("button", { name: "キャンセル" }).click();
+    await table.getByRole("button", { name: email + " にお知らせを送る" }).click();
+    const notice = page.getByRole("dialog", { name: "お知らせを送る" });
+    await expect(notice).toBeVisible();
+    await notice.getByRole("button", { name: "キャンセル" }).click();
+    await toggle.click();
+    await expect(manage).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      await page.evaluate(() => document.documentElement.clientWidth + 1),
+    );
+  },
+);
+
+test(
   "an administrator promotes an existing account and registers a new one",
   { tag: ["@desktop", "@webkit"] },
   async ({ page, request }, info) => {

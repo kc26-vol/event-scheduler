@@ -1,11 +1,13 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { api } from "./client";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 import { Dialog } from "./Dialog";
+import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
 import NotificationPreferences from "./NotificationPreferences";
 import AccountNotice from "./AccountNotice";
 import styles from "./AccountDirectory.module.css";
+import directory from "./StaffDirectoryAdmin.module.css";
 
 type Member = {
   id: number;
@@ -20,14 +22,17 @@ type Staff = { id: number; name: string };
 type DirectoryEditor = "new" | { id: number; panel: "settings" | "emails" };
 
 export default function AccountDirectory({
+  title,
   self,
   staff,
   canSwitchView,
 }: {
+  title: string;
   self: number;
   staff: Staff[];
   canSwitchView: boolean;
 }) {
+  const online = useWorkspaceConnection();
   const [members, setMembers] = useState<Member[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -35,6 +40,7 @@ export default function AccountDirectory({
   const [ready, setReady] = useState(false);
   const [edit, setEdit] = useState<DirectoryEditor | null>(null);
   const [search, setSearch] = useState("");
+  const [expanded, setExpanded] = useState<number | null>(null);
 
   async function load() {
     const rows = await api<Member[]>("/api/accounts");
@@ -140,12 +146,14 @@ export default function AccountDirectory({
   }
 
   return (
-    <main>
+    <WorkspaceShell
+      path="/accounts"
+      title={title}
+      heading="アカウント管理"
+      admin
+      online={online}
+    >
       <DevelopmentViewSwitch admin canSwitchView={canSwitchView} />
-      <div className="pageheading">
-        <h1>アカウント管理</h1>
-        <a href="/">担当表に戻る</a>
-      </div>
       <p>
         1人につき1つのアカウントを登録します。本人には
         <a href="/login">ログインページ</a>
@@ -323,80 +331,126 @@ export default function AccountDirectory({
           </form>
         </Dialog>
       )}
-      <div className="filters">
-        <label>
-          氏名・メールアドレスで検索
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
-        <button disabled={!ready} onClick={() => begin("new")}>
-          登録対象を追加
-        </button>
-      </div>
-      {!ready ? (
-        <p>読み込み中…</p>
-      ) : (
-        <>
-          {!matching.length && (
-            <p>
-              {query
-                ? "一致するアカウントはありません。"
-                : "登録対象を追加してください。"}
+      <div className={directory.directory}>
+        <div className={directory.toolbar}>
+          <label className={directory.search}>
+            氏名・メールアドレスで検索
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setExpanded(null);
+              }}
+            />
+          </label>
+          <div className={directory.commands}>
+            <button disabled={!ready} onClick={() => begin("new")}>
+              登録対象を追加
+            </button>
+          </div>
+        </div>
+        {!ready ? (
+          <p>読み込み中…</p>
+        ) : (
+          <>
+            <p className={directory.count} role="status">
+              {query ? `${members.length}件中 ${matching.length}件` : `${members.length}件`}
             </p>
-          )}
-          <ul aria-label="アカウント一覧" className={styles.members}>
-            {matching.map((row) => (
-              <li key={row.id} className="row">
-                <div className={styles.member}>
-                  <strong>{names.get(row.staff_id) ?? row.email}</strong>{" "}
-                  {row.id === self && "（自分）"}
-                  {row.emails
-                    .filter(
-                      (email) => row.staff_id !== null || email !== row.email,
-                    )
-                    .map((email) => (
-                      <small key={email}>{email}</small>
-                    ))}
-                  <small>
-                    {row.role === "admin" ? "管理者" : "スタッフ"} ·{" "}
-                    {!row.active
-                      ? "停止中"
-                      : row.registered
-                        ? "登録済み"
-                        : "初回登録待ち"}
-                  </small>
-                </div>
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="light"
-                    disabled={busy}
-                    onClick={() => begin({ id: row.id, panel: "settings" })}
-                    aria-label={row.email + " を編集"}
-                  >
-                    編集
-                  </button>
-                  <button
-                    type="button"
-                    className="light"
-                    disabled={busy}
-                    onClick={() => begin({ id: row.id, panel: "emails" })}
-                    aria-label={row.email + " のメールを管理"}
-                  >
-                    メールを管理
-                  </button>
-                  {Boolean(row.active) && (
-                    <AccountNotice accountId={row.id} emails={row.emails} />
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </main>
+            {matching.length === 0 ? (
+              <p className={directory.empty}>
+                {query ? "一致するアカウントはありません。" : "登録対象を追加してください。"}
+              </p>
+            ) : (
+              <table aria-label="アカウント一覧" className={`${directory.table} ${styles.table}`}>
+                <thead>
+                  <tr>
+                    <th scope="col">アカウント</th>
+                    <th scope="col" className={styles.mailColumn}>主アドレス</th>
+                    <th scope="col" className={styles.roleColumn}>権限</th>
+                    <th scope="col" className={styles.stateColumn}>状態</th>
+                    <th scope="col" className={directory.actions}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {matching.map((row) => {
+                    const role = row.role === "admin" ? "管理者" : "スタッフ";
+                    const name = names.get(row.staff_id) ?? "スタッフ未設定";
+                    const others = row.emails.filter((email) => email !== row.email).length;
+                    const address = (
+                      <span className={styles.address}>
+                        <span className={styles.clip} title={row.email}>{row.email}</span>
+                        {others > 0 && <small aria-label={`追加アドレス${others}件`}>+{others}</small>}
+                      </span>
+                    );
+                    const actionId = "account-actions-" + row.id;
+                    return (
+                      <Fragment key={row.id}>
+                        <tr>
+                          <th scope="row">
+                            <div className={styles.identity}>
+                              <span className={styles.clip} title={name}>{name}</span>
+                              {row.id === self && <small>自分</small>}
+                              <small className={styles.mobileOnly}>{role}</small>
+                            </div>
+                            <div className={styles.mobileOnly}>{address}</div>
+                          </th>
+                          <td className={styles.mailColumn}>{address}</td>
+                          <td className={styles.roleColumn}>{role}</td>
+                          <td className={styles.stateColumn}>
+                            <div className={styles.states}>
+                              <span data-active={Boolean(row.active)}>{row.active ? "有効" : "停止中"}</span>
+                              <span>{row.registered ? "登録済み" : "初回登録待ち"}</span>
+                            </div>
+                          </td>
+                          <td className={directory.actions}>
+                            <button
+                              type="button"
+                              aria-label={row.email + " の操作"}
+                              aria-expanded={expanded === row.id}
+                              aria-controls={actionId}
+                              onClick={() => setExpanded(expanded === row.id ? null : row.id)}
+                            >
+                              <span aria-hidden="true">•••</span>
+                            </button>
+                          </td>
+                        </tr>
+                        <tr id={actionId} hidden={expanded !== row.id}>
+                          <td colSpan={3} className={styles.details}>
+                            <strong>{row.email}</strong>
+                            <div className="actions">
+                              <button
+                                type="button"
+                                className="light"
+                                disabled={busy}
+                                onClick={() => begin({ id: row.id, panel: "settings" })}
+                                aria-label={row.email + " を編集"}
+                              >
+                                編集
+                              </button>
+                              <button
+                                type="button"
+                                className="light"
+                                disabled={busy}
+                                onClick={() => begin({ id: row.id, panel: "emails" })}
+                                aria-label={row.email + " のメールを管理"}
+                              >
+                                メールを管理
+                              </button>
+                              {Boolean(row.active) && <AccountNotice accountId={row.id} emails={row.emails} />}
+                            </div>
+                          </td>
+                          <td colSpan={2} className={styles.detailRemainder} />
+                        </tr>
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </div>
+    </WorkspaceShell>
   );
 }

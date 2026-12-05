@@ -1631,6 +1631,7 @@ try {
       const manageEmails = adminPage.getByRole("button", {
         name: "crew@example.test のメールを管理",
       });
+      await adminPage.getByRole("button", { name: "crew@example.test の操作" }).click();
       await manageEmails.click();
       const addressEditor = adminPage.getByRole("dialog", {
         name: "メールアドレスの管理",
@@ -1654,9 +1655,9 @@ try {
       await adminPage
         .getByRole("searchbox", { name: "氏名・メールアドレスで検索" })
         .fill(alternateEmail);
-      const directory = adminPage.getByRole("list", { name: "アカウント一覧" });
-      assert.equal(await directory.getByRole("listitem").count(), 1);
-      await directory.getByText("crew@example.test", { exact: true }).waitFor();
+      const directory = adminPage.getByRole("table", { name: "アカウント一覧" });
+      assert.equal(await directory.getByRole("rowheader").count(), 1);
+      await directory.getByText("crew@example.test", { exact: true }).filter({ visible: true }).waitFor();
       await adminPage
         .getByRole("button", { name: "スタッフ表示に切り替える" })
         .click();
