@@ -58,8 +58,10 @@ test(
     await expect(table).toBeVisible();
     await page.getByRole("searchbox", { name: "氏名・メールアドレスで検索" }).fill(alias);
     await expect(table.getByRole("rowheader")).toHaveCount(1);
-    const toggle = table.getByRole("button", { name: email + " の操作" });
-    const row = table.getByRole("row").filter({ has: toggle });
+    const row = table.getByRole("row").filter({
+      has: page.getByRole("button", { name: email + " の操作" }),
+    });
+    const toggle = row.getByRole("button", { name: email + " の操作" });
     await expect(row.getByText(email, { exact: true }).filter({ visible: true })).toBeVisible();
     await expect(row.getByText("+1", { exact: true }).filter({ visible: true })).toBeVisible();
     for (const label of ["スタッフ", "有効", "登録済み"]) {
