@@ -4,6 +4,11 @@ import {
   assignmentExclusions,
 } from "./activity-timeline";
 import { sessionKind, type Session, type Staff } from "./types";
+import {
+  builtinSessionRoleSetting,
+  GENERAL_CATEGORY,
+  isBuiltinCategory,
+} from "./builtin-categories";
 
 type Pair = { session_id: number; staff_id: number; role: string };
 type Options = {
@@ -51,21 +56,31 @@ export function permittedRoles(
 ) {
   const role =
     data.categories.some((c) => c.key === session.category) ||
-    (sessionKind(session) === "volunteer" && session.category === "general")
+    (sessionKind(session) === "volunteer" &&
+      session.category === GENERAL_CATEGORY)
       ? session.category
       : "session";
-  const linked = (key: string, id: string) => {
+  const configuredList = (key: string, id?: string) => {
     try {
-      const roles = JSON.parse(config[key] || "{}")[id];
+      const value = JSON.parse(config[key] || "null");
+      const roles = id === undefined ? value : value?.[id];
       return Array.isArray(roles) ? roles : [];
     } catch {
       return [];
     }
   };
+  // Only previously unregistered categories fell back to the session role.
+  const inheritsSessionRole =
+    isBuiltinCategory(role) &&
+    !(sessionKind(session) === "volunteer" && role === GENERAL_CATEGORY) &&
+    configuredList(builtinSessionRoleSetting).includes(role);
   return [
     role,
-    ...linked("category_role_links", role),
-    ...linked("group_role_links", String(session.group_id)),
+    ...(inheritsSessionRole
+      ? ["session", ...configuredList("category_role_links", "session")]
+      : []),
+    ...configuredList("category_role_links", role),
+    ...configuredList("group_role_links", String(session.group_id)),
   ];
 }
 export function plan(

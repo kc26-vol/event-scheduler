@@ -145,6 +145,7 @@ export function excludeAvailabilityRange(
   ranges: AvailabilityRange[],
   date: string,
   exclusion: AvailabilityRange,
+  defaultHours?: ActivityDay["volunteerHours"],
 ) {
   const start = activityTimestamp(exclusion.start_time),
     end = activityTimestamp(exclusion.end_time);
@@ -153,15 +154,32 @@ export function excludeAvailabilityRange(
     japanDay(start) !== japanDay(activityTimestamp(date + "T00:00"))
   )
     return ranges;
-  const overlaps = ranges.some(
+  let base = ranges;
+  if (defaultHours) {
+    const saved = rangesOnDay(date, ranges);
+    if (!saved.available.length) {
+      const standard: AvailabilityRange = {
+        kind: "available",
+        start_time: date + "T" + defaultHours.start,
+        end_time: date + "T" + defaultHours.end,
+      };
+      // A new custom answer replaces nonparticipation. Keep any imported
+      // partial exclusions when building the first positive windows.
+      const replacingNone = saved.unavailable.some((r) => r.start === 0 && r.end === dayLength);
+      base = normalizeAvailabilityRanges(replacingNone
+        ? replaceDayRanges(ranges, date, standard)
+        : [...ranges, standard]);
+    }
+  }
+  const overlaps = base.some(
     (r) =>
-      r.kind === "available" &&
+      r.kind !== "unavailable" &&
       activityTimestamp(r.start_time) < end &&
       start < activityTimestamp(r.end_time),
   );
   return overlaps
     ? normalizeAvailabilityRanges([
-        ...ranges,
+        ...base,
         { ...exclusion, kind: "unavailable" },
       ])
     : ranges;

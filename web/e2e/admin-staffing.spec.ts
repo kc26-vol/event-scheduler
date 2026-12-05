@@ -33,11 +33,13 @@ async function seedSession(
   title: string,
   day: string,
   kind: "program" | "volunteer" = "program",
+  category?: string,
 ) {
   const response = await request.post("/api/sessions", {
     data: {
       title,
       kind,
+      category,
       program_format: kind === "program" ? "talk" : "other",
       speaker: "",
       room_id: 1,
@@ -170,6 +172,77 @@ async function checkSessionTableWidths(table: Locator, selectedTitle: string) {
     await page.setViewportSize(original);
   }
 }
+
+test(
+  "a cleared category filter stays cleared when a session moves back",
+  { tag: ["@desktop", "@webkit"] },
+  async ({ page, request }) => {
+    const title = "カテゴリ変更の検証セッション";
+    const key = "test-filter-reset";
+    const label = "絞り込み確認用";
+    const created = await request.post("/api/categories", {
+      data: { key, label },
+    });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
+    try {
+      await withNewSessions(request, [title], async () => {
+        await seedSession(request, title, "2026-12-07", "program", key);
+        await page.goto("/sessions");
+        const filter = page.getByRole("combobox", { name: /^カテゴリ/ });
+        const categoryOption = filter.locator("option", { hasText: label });
+        await filter.selectOption({ label });
+        const other = page.getByRole("button", {
+          name: "コミュニティ活動の始め方",
+          exact: true,
+        });
+        await expect(other).toHaveCount(0);
+
+        const move = async (category: string) => {
+          await page.getByRole("checkbox", { name: title + "を選択" }).check();
+          await page
+            .getByRole("button", { name: "選択した1件のカテゴリを変更" })
+            .click();
+          const dialog = page.getByRole("dialog", { name: "カテゴリを変更" });
+          await dialog.getByRole("combobox").selectOption(category);
+          await dialog
+            .getByRole("button", { name: "カテゴリを変更", exact: true })
+            .click();
+          await expect(dialog).toBeHidden();
+        };
+        await move("general");
+        await expect(categoryOption).toHaveCount(0);
+        await expect(other).toBeVisible();
+        await move(key);
+        await expect(categoryOption).toHaveCount(1);
+        await expect(filter).toHaveValue("");
+        await expect(other).toBeVisible();
+      });
+    } finally {
+      await expect(await request.delete("/api/categories/" + id)).toBeOK();
+    }
+  },
+);
+
+test(
+  "only a built-in category's key is locked in the category editor",
+  { tag: ["@desktop", "@webkit"] },
+  async ({ page }) => {
+    await page.goto("/categories");
+    const builtin = page
+      .getByRole("article")
+      .filter({ has: page.getByText("tech", { exact: true }) });
+    await builtin.getByRole("button", { name: "編集" }).click();
+    const editor = page.getByRole("dialog");
+    const key = editor.getByRole("textbox", { name: /^キー/ });
+    await expect(key).toHaveValue("tech");
+    await expect(key).toHaveJSProperty("readOnly", true);
+    await expect(editor.getByLabel("カテゴリ名")).toBeEditable();
+    await editor.getByRole("button", { name: "閉じる" }).click();
+    await page.getByRole("button", { name: "新規登録" }).click();
+    await expect(key).toBeEditable();
+  },
+);
 
 test(
   "an administrator registers a session and sets staffing only for the filtered selection",

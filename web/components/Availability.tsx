@@ -205,7 +205,7 @@ function applyOperation(
   const range = timeRange(day, fields);
   if (!range) return ranges;
   if (fields.mode === "custom" && fields.kind === "unavailable")
-    return excludeAvailabilityRange(ranges, day.date, range);
+    return excludeAvailabilityRange(ranges, day.date, range, day.volunteerHours);
   const current = dayAnswer(day, rangesOnDay(day.date, ranges));
   if (fields.mode !== "custom" && current === fields.mode) return ranges;
   const replace =
@@ -221,6 +221,9 @@ function applyOperation(
   return combined;
 }
 
+export type ActivityHoursCheck =
+  | { fullDay: true }
+  | { expectedActivityHours: NonNullable<ActivityDay["volunteerHours"]> };
 export type FullDayConflict = { scheduleChanged: string };
 
 export function AvailabilityInput({
@@ -241,7 +244,7 @@ export function AvailabilityInput({
   initialDate?: string | null;
   ranges: AvailabilityRange[];
   onApply?: (ranges: AvailabilityRange[]) => void | Promise<boolean>;
-  onSaveDay?: (date: string, ranges: AvailabilityRange[], fullDay?: true) => Promise<AvailabilityRange[] | FullDayConflict | false>;
+  onSaveDay?: (date: string, ranges: AvailabilityRange[], checkHours?: ActivityHoursCheck) => Promise<AvailabilityRange[] | FullDayConflict | false>;
   reloadDays?: () => Promise<ActivityDay[]>;
   onPendingDaysChange?: (dates: string[] | null) => void;
   onAllDaysApplied?: () => void;
@@ -293,7 +296,8 @@ export function AvailabilityInput({
       days.find((item) => !dayAnswer(item, rangesOnDay(item.date, ranges)))
     : days.find((item) => item.date === chosenDate);
   const date = day?.date ?? "";
-  const savedMode = day ? dayAnswer(day, rangesOnDay(date, ranges)) : null;
+  const savedToday = day && rangesOnDay(date, ranges);
+  const savedMode = day && savedToday ? dayAnswer(day, savedToday) : null;
   const fields =
     drafts[date] ??
     fieldsForMode(
@@ -316,7 +320,7 @@ export function AvailabilityInput({
   const range = day && timeRange(day, fields);
   const nextRanges = day && applyOperation(ranges, day, fields);
   const duplicate = !!range && nextRanges === ranges;
-  const canExclude = !!day && rangesOnDay(date, ranges).available.length > 0;
+  const needsExclusionBase = mode === "custom" && kind === "unavailable" && !savedToday?.available.length;
   const pendingDays = useMemo(() => {
     const dates = Object.keys(drafts).sort();
     return dates.length ? dates : null;
@@ -439,7 +443,11 @@ export function AvailabilityInput({
       if (onApply && (await onApply(nextRanges)) !== false) reset();
       return;
     }
-    const savedRanges = await onSaveDay(date, rangesForDate(nextRanges, date), mode === "full" ? true : undefined);
+    let checkHours: ActivityHoursCheck | undefined;
+    if (mode === "full") checkHours = { fullDay: true };
+    else if (needsExclusionBase && day.volunteerHours)
+      checkHours = { expectedActivityHours: day.volunteerHours };
+    const savedRanges = await onSaveDay(date, rangesForDate(nextRanges, date), checkHours);
     if (savedRanges === false) {
       setRetryFocus(true);
       return;
@@ -547,17 +555,19 @@ export function AvailabilityInput({
                           type="radio"
                           name={groupId + "-kind"}
                           checked={kind === value}
-                          disabled={
-                            value === "unavailable" &&
-                            !canExclude &&
-                            kind !== value
-                          }
                           onChange={() => switchOperation(value)}
                         />
                         {label}
                       </label>
                     ))}
                   </div>
+                  {needsExclusionBase && (
+                    <p className="shift-muted">
+                      {day.volunteerHours
+                        ? `活動時間 ${day.volunteerHours.start}–${day.volunteerHours.end} から、指定した時間を除きます。`
+                        : "集合・解散時刻が未定です。先に「時間を追加」で活動できる時間帯を登録してください。"}
+                    </p>
+                  )}
                 </fieldset>
               )}
               {mode !== "none" && (
@@ -618,7 +628,7 @@ export function AvailabilityInput({
                     開催時間を使う　{day.hours.start}–{day.hours.end}
                   </button>
                 )}
-              {mode === "custom" && duplicate && (
+              {mode === "custom" && duplicate && (!needsExclusionBase || day.volunteerHours) && (
                 <p role="status">
                   {kind === "unavailable"
                     ? "選んだ時間は活動可能時間に含まれていません。"
