@@ -92,16 +92,17 @@ node --import tsx scripts/import-ossj-speakers.ts ../backups/ossj-2026-program.z
 
 Next.js のページと Route Handlers を OpenNext で Cloudflare Workers に配置します。部屋・セッション・スタッフ・配置・設定は D1、写真・会場地図・バックアップ・公開スナップショットは非公開の R2 バケットに保存します。Worker の Cron Trigger がバックアップ設定を5分ごとに確認します。
 
-Node.js 24 と npm を使います。ローカル環境は Wrangler の D1 と R2 で動作します。
+ローカル開発には Node.js 24 と pnpm 12 を使います。データは Wrangler のローカル D1 と R2 に保存されます。
 
 ```sh
-make install
-cp web/.dev.vars.example web/.dev.vars
-# 初回は自分の開発用メールアドレスを指定する
-INITIAL_ADMIN_EMAIL=admin@example.test make dev
+cd web
+pnpm install --frozen-lockfile
+cp -n .dev.vars.example .dev.vars
+# 初回は .dev.vars の INITIAL_ADMIN_EMAIL に自分のメールアドレスを設定
+pnpm dev
 ```
 
-利用するプロバイダーの開発用設定を `web/.dev.vars` に記入します。初回の `make dev` が指定メールを管理者として D1 の名簿に追加します。次回以降は `make dev` のみで起動できます。
+`pnpm dev` はローカル D1 に未適用のマイグレーションを適用し、初期登録を済ませてから開発サーバーを起動します。ログイン名簿が空のときだけ、`INITIAL_ADMIN_EMAIL` のアドレスを管理者として登録します。シェルの環境変数でも指定できます。次回からは `pnpm dev` だけで起動できます。リポジトリのルートでは `make dev` で同じ処理を実行できます。
 
 **ローカルのメンバー名簿**は、Git 管理外の `local-data/members.csv` に UTF-8 で置きます。先頭行は `name,email,additional_emails,slack_user_id` です。1人を1行とし、`email` に主アドレス、`additional_emails` に確認済みの別アドレスをセミコロン区切りで記入します。別アドレスと Slack ユーザー ID は空欄でも登録できます。Slack ワークスペース ID を使う場合は `local-data/slack-team-id.txt` に1行で記入します。
 

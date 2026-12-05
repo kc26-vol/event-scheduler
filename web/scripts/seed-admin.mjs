@@ -27,7 +27,7 @@ export function normalizeInitialAdminEmail(value) {
     !labels.every((label) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label))
   )
     throw Error(
-      "Set INITIAL_ADMIN_EMAIL to the first administrator's email address for this empty environment.",
+      "Set INITIAL_ADMIN_EMAIL to the first administrator's email address. For local development, set it in web/.dev.vars and start the server again.",
     );
   return email;
 }
@@ -117,7 +117,10 @@ async function main(args) {
       persist: args[2] ? { path: resolve(args[2], "v3") } : true,
     });
     try {
-      inserted = await seedLocalAdmin(platform.env.DB, email);
+      inserted = await seedLocalAdmin(
+        platform.env.DB,
+        email || platform.env.INITIAL_ADMIN_EMAIL,
+      );
     } finally {
       await platform.dispose();
     }
