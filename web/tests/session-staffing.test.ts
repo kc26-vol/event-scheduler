@@ -292,6 +292,77 @@ test("bulk changes serialize, reject stale selections, and validate assignments 
   assert.equal((await patch(change(b, 0, -1))).status, 200);
 });
 
+test("English staffing is a subset of the slots for both talks and operational shifts", async (t) => {
+  const { env, create, call, list } = await fixture(t);
+  const talk = await create("program", {
+    program_format: "talk",
+    required_staff: 3,
+    required_english_staff: 2,
+  });
+  const slot = await create("volunteer", {
+    required_staff: 2,
+    english_required: true,
+  });
+  assert.equal(talk.required_english_staff, 2);
+  assert.equal(slot.required_english_staff, 1);
+  const patch = (changes: unknown[]) => call(capacity, "PATCH", { changes });
+  const quota = (id: number, total: number, from: number, to: number) => ({
+    ...change(id, total, total),
+    previous_required_english_staff: from,
+    required_english_staff: to,
+  });
+  for (const n of [-1, 1.5, 3, null]) {
+    assert.equal(
+      (
+        await patch([
+          quota(talk.id, 3, 2, 1),
+          { ...quota(slot.id, 2, 1, 1), required_english_staff: n },
+        ])
+      ).status,
+      400,
+    );
+    assert.equal(
+      (await list()).find((s) => s.id === talk.id)?.required_english_staff,
+      2,
+    );
+  }
+  assert.equal((await patch([quota(slot.id, 2, 0, 2)])).status, 409);
+  assert.equal((await patch([quota(slot.id, 2, 1, 2)])).status, 200);
+  assert.equal(
+    (await call(sessions + "/" + talk.id, "PUT", { required_staff: 1 })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await call("/api/assignments", "POST", {
+        session_id: slot.id,
+        staff_id: 1,
+      })
+    ).status,
+    409,
+  );
+  const file = await backup(env, (await snapshot(env.DB)).rows);
+  const files = unzipSync(file);
+  const archive = JSON.parse(strFromU8(files["data.json"]));
+  delete archive.sessions.find((s: Session) => s.id === slot.id)
+    .required_english_staff;
+  files["data.json"] = strToU8(JSON.stringify(archive));
+  await restore(
+    env,
+    new File([new Uint8Array(zipSync(files)).buffer], "test.zip"),
+    (await snapshot(env.DB)).version,
+  );
+  const { rows } = await snapshot(env.DB);
+  assert.equal(
+    rows.sessions.find((s) => s.id === talk.id)?.required_english_staff,
+    2,
+  );
+  assert.equal(
+    (await list()).find((s) => s.id === slot.id)?.required_english_staff,
+    1,
+  );
+});
+
 test("a large filtered selection is applied in one D1 update", async (t) => {
   const { env, call, list } = await fixture(t);
   await env.DB.prepare(

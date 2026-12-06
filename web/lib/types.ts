@@ -107,6 +107,7 @@ export interface Session {
   required_staff: number;
   category: string;
   english_required: boolean;
+  required_english_staff?: number;
   group_id: number | null;
   room: Room | null;
   lt_talks: LTTalk[];
@@ -222,6 +223,7 @@ export type SessionSummary = SessionBrief &
     | "speaker_title"
     | "required_staff"
     | "english_required"
+    | "required_english_staff"
     | "group_id"
     | "room"
   >;

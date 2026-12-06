@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Schedule } from "@/lib/db";
 import { activityTimestamp, eventDateTime } from "@/lib/event-time";
+import { requiredEnglishStaff } from "@/lib/english-level";
 import { sessionKind, type Session } from "@/lib/types";
 import CompactSessionTable from "./CompactSessionTable";
 import { Dialog } from "./Dialog";
@@ -111,6 +112,9 @@ export default function StaffingManager({
                 onClick={() => open({ type: "capacity", targets: [s] })}
               >
                 {capacityLabel(s.required_staff)}
+                {requiredEnglishStaff(s) > 0 && (
+                  <small>うち英語 {requiredEnglishStaff(s)}人</small>
+                )}
                 {(assigned.get(s.id) ?? 0) > 0 ? (
                   <small>配置{assigned.get(s.id)}</small>
                 ) : (
@@ -211,19 +215,45 @@ function CapacityDialog({
   const [number, setNumber] = useState(
     initial != null && initial >= 0 ? String(initial) : "",
   );
+  const sameEnglish = targets.every(
+    (s) => requiredEnglishStaff(s) === requiredEnglishStaff(targets[0]),
+  );
+  const [english, setEnglish] = useState(
+    sameEnglish ? String(requiredEnglishStaff(targets[0])) : "",
+  );
   const [conflict, setConflict] = useState(false);
   const dialog = useDialogTask(task, close, saved);
   const { busy, written } = dialog;
   const value = all ? -1 : countInput(number);
+  // A blank English count in a bulk edit keeps each existing requirement.
+  const englishFor = (s: Session) =>
+    all ? 0 : english === "" ? requiredEnglishStaff(s) : countInput(english);
+  const invalidEnglish = targets.some((s) => {
+    const n = englishFor(s);
+    return n === null || (value !== null && n > Math.max(0, value));
+  });
   const belowAssigned =
     value !== null &&
     value >= 0 &&
-    targets.some((s) => (assigned.get(s.id) ?? 0) > value);
+    targets.some(
+      (s) => s.required_staff !== value && (assigned.get(s.id) ?? 0) > value,
+    );
   const changed =
-    value !== null && targets.some((s) => s.required_staff !== value);
+    value !== null &&
+    targets.some(
+      (s) =>
+        s.required_staff !== value || requiredEnglishStaff(s) !== englishFor(s),
+    );
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!changed || belowAssigned || value === null || conflict || written)
+    if (
+      !changed ||
+      invalidEnglish ||
+      belowAssigned ||
+      value === null ||
+      conflict ||
+      written
+    )
       return;
     await dialog.run(async () => {
       try {
@@ -232,6 +262,8 @@ function CapacityDialog({
             id: s.id,
             previous_required_staff: s.required_staff,
             required_staff: value,
+            previous_required_english_staff: requiredEnglishStaff(s),
+            required_english_staff: englishFor(s),
           })),
         });
       } catch (e) {
@@ -299,6 +331,24 @@ function CapacityDialog({
                 aria-describedby="staffing-number-hint"
               />
             </label>
+            <label>
+              うち英語対応人数
+              <input
+                type="number"
+                min="0"
+                step="1"
+                max={value ?? undefined}
+                value={english}
+                placeholder={sameEnglish ? undefined : "各枠の設定を維持"}
+                disabled={busy || conflict || written}
+                onChange={(e) => setEnglish(e.target.value)}
+              />
+            </label>
+            {invalidEnglish && (
+              <p role="alert" className={styles.error}>
+                英語対応人数は必要人数の範囲内で指定してください。
+              </p>
+            )}
             <p id="staffing-number-hint" className={styles.hint}>
               0人でもスタッフからの希望は受け付けられます。
             </p>
@@ -321,7 +371,10 @@ function CapacityDialog({
               一覧を再読み込み
             </button>
           ) : (
-            <button type="submit" disabled={busy || !changed || belowAssigned}>
+            <button
+              type="submit"
+              disabled={busy || !changed || invalidEnglish || belowAssigned}
+            >
               必要人数を保存
             </button>
           )}
@@ -415,7 +468,20 @@ function ShiftDialog({
         field("required_staff").reportValidity();
         return;
       }
-      body = { ...fields, kind: "volunteer", required_staff: required };
+      const english = countInput(read("required_english_staff"));
+      if (english === null || english > required) {
+        field("required_english_staff").setCustomValidity(
+          "英語対応人数は必要人数の範囲内で指定してください",
+        );
+        field("required_english_staff").reportValidity();
+        return;
+      }
+      body = {
+        ...fields,
+        kind: "volunteer",
+        required_staff: required,
+        required_english_staff: english,
+      };
     }
     if (session && !Object.keys(body).length) {
       dialog.close();
@@ -452,7 +518,12 @@ function ShiftDialog({
         onSubmit={save}
         onInput={(e) => {
           const f = e.currentTarget;
-          for (const n of ["title", "end_time", "required_staff"]) {
+          for (const n of [
+            "title",
+            "end_time",
+            "required_staff",
+            "required_english_staff",
+          ]) {
             (
               f.elements.namedItem(n) as HTMLInputElement | null
             )?.setCustomValidity("");
@@ -532,6 +603,20 @@ function ShiftDialog({
                 min="0"
                 step="1"
                 defaultValue="1"
+                required
+              />
+            </label>
+          )}
+          {!session && (
+            <label>
+              うち英語対応人数
+              <input
+                name="required_english_staff"
+                type="number"
+                inputMode="numeric"
+                min="0"
+                step="1"
+                defaultValue="0"
                 required
               />
             </label>

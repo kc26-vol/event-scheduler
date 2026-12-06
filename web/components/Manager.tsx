@@ -65,7 +65,6 @@ const forms: Record<string, Field[]> = {
     ["room_id", "部屋", "room"],
     ["group_id", "グループ", "group"],
     ["category", "カテゴリ", "category"],
-    ["english_required", "英語対応", "checkbox"],
     ["description", "説明", "textarea"],
     ["notes", "メモ", "textarea"],
     ["speaker_kana", "登壇者ふりがな"],
