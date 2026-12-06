@@ -1,14 +1,28 @@
 .group {
-  container-type: inline-size;
   margin-top: 0.55rem;
   border-top: 1px solid var(--outline);
-  padding-top: 0.5rem;
 }
 
 .label {
   display: block;
+  padding-top: 0.5rem;
+}
+
+.label,
+.toggle {
   font-size: 0.875rem;
   font-weight: 750;
+}
+
+.toggle {
+  cursor: pointer;
+  padding-block: 0.75rem;
+  line-height: 1.25rem;
+}
+
+.toggle small {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .list {
@@ -18,12 +32,14 @@
 }
 
 .item {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  grid-template-areas: "time title" ". members";
-  align-items: baseline;
-  gap: 0.25rem 0.75rem;
   padding-block: 0.5rem;
+}
+
+.shift {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.5rem;
 }
 
 .item + .item {
@@ -35,7 +51,6 @@
 }
 
 .time {
-  grid-area: time;
   white-space: nowrap;
   color: var(--muted);
   font-size: 0.8125rem;
@@ -43,34 +58,22 @@
 }
 
 .time small {
-  display: block;
+  margin-inline-start: 0.35rem;
   font-size: 0.75rem;
 }
 
 .title {
-  grid-area: title;
   font-size: 0.875rem;
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 
 .members {
-  grid-area: members;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
+  margin-top: 0.25rem;
   min-width: 0;
   font-size: 0.8125rem;
-}
-
-@container (max-width: 25rem) {
-  .item {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    grid-template-areas: "title time" "members members";
-  }
-
-  .time {
-    text-align: end;
-  }
 }

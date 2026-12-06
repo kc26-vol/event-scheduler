@@ -56,12 +56,12 @@ export function Handoff({
     before: boolean,
   ) {
     if (!items.length) return null;
-    return (
-      <div className={handoff.group}>
-        <strong className={handoff.label}>{label}</strong>
-        <ul className={handoff.list} role="list" aria-label={label}>
-          {items.map(({ s: item, gap }) => (
-            <li key={item.id} className={handoff.item}>
+    const list = (
+      <ul className={handoff.list} role="list" aria-label={label}>
+        {items.map(({ s: item, gap }) => (
+          <li key={item.id} className={handoff.item}>
+            <div className={handoff.shift}>
+              <strong className={handoff.title}>{item.title}</strong>
               <span className={handoff.time}>
                 <time dateTime={item.start_time}>
                   {shortTime(item.start_time)}
@@ -74,20 +74,32 @@ export function Handoff({
                   </small>
                 )}
               </span>
-              <strong className={handoff.title}>{item.title}</strong>
-              <div className={handoff.members}>
-                {item.required_staff === -1 ? (
-                  <span>全員参加</span>
-                ) : (
-                  staffFor(data, item).map((st) => (
-                    <StaffChip key={st.id} staff={st} />
-                  ))
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
+            </div>
+            <div className={handoff.members}>
+              {item.required_staff === -1 ? (
+                <span>全員参加</span>
+              ) : (
+                staffFor(data, item).map((st) => (
+                  <StaffChip key={st.id} staff={st} />
+                ))
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
+    return before ? (
+      <div className={handoff.group}>
+        <strong className={handoff.label}>{label}</strong>
+        {list}
       </div>
+    ) : (
+      <details className={handoff.group}>
+        <summary className={handoff.toggle}>
+          {label} <small>（{items.length}件）</small>
+        </summary>
+        {list}
+      </details>
     );
   }
   return (
