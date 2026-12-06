@@ -15,6 +15,7 @@ import type {Session, Staff} from "@/lib/types";
 import {
   canRequestSession,
   participatingPreferenceDays,
+  preferenceDays,
   preferenceHref,
 } from "@/lib/preference-days";
 import {api, ApiError, shortTime, type Task} from "./client";
@@ -23,6 +24,7 @@ import {PreferenceEntry} from "./PreferenceEntry";
 import {ShiftPreviewButton} from "./DevelopmentViewSwitch";
 import { HomeTaskList } from "./HomeTodos";
 import WorkspaceIcon from "./WorkspaceIcon";
+import rankStyles from "./AdminPreferenceRanks.module.css";
 import homeStyles from "./DashboardHome.module.css";
 
 const windowEndpoint = "/api/preference-window";
@@ -723,12 +725,16 @@ function preferenceSessionLabel(session: Session) {
 }
 
 export function AdminPreferenceEditor({
-                                        staff,
-                                        sessions,
-                                        task,
-                                      }: {
+  staff,
+  sessions,
+  days,
+  busy,
+  task,
+}: {
   staff: Staff;
   sessions: Session[];
+  days: ActivityDay[];
+  busy: boolean;
   task: Task;
 }) {
   const {
@@ -747,10 +753,28 @@ export function AdminPreferenceEditor({
   const [selectedId, setSelectedId] = useState<number>();
   const selected = available.find((s) => s.id === selectedId) ?? available[0];
   const day = selected?.start_time.slice(0, 10);
+  const sessionsById = new Map(sessions.map((s) => [s.id, s]));
+  const choices = staff.preferred_sessions
+    .map((p) => {
+      const full = sessionsById.get(p.session_id);
+      const session = full ?? p.session;
+      return {
+        id: p.id,
+        date: session?.start_time.slice(0, 10) ?? "",
+        rank: p.priority > 0 ? p.priority : 1,
+        title: session?.title || `セッション #${p.session_id}`,
+        time:
+          session &&
+          `${shortTime(session.start_time)}–${shortTime(session.end_time)}`,
+        room: full?.room,
+      };
+    })
+    .sort((a, b) => a.rank - b.rank || a.id - b.id);
+  const dates = [
+    ...new Set([...preferenceDays(sessions), ...choices.map((p) => p.date)]),
+  ].sort();
   const usedRanks = new Set(
-    staff.preferred_sessions
-      .filter((p) => p.session?.start_time.slice(0, 10) === day)
-      .map((p) => (p.priority > 0 ? p.priority : 1)),
+    choices.filter((p) => p.date === day).map((p) => p.rank),
   );
   let nextRank = 1;
   while (usedRanks.has(nextRank)) nextRank++;
@@ -759,26 +783,68 @@ export function AdminPreferenceEditor({
       <h3>セッション希望</h3>
       <LoadError message={error} retry={reload} />
       {saved && !editable && <p>セッション希望の受付を停止しています。</p>}
-      {!staff.preferred_sessions.length && <p>保存済みの希望はありません。</p>}
-      {staff.preferred_sessions.map((p) => {
-        const session = sessions.find((s) => s.id === p.session_id);
-        const label = session
-          ? preferenceSessionLabel(session)
-          : p.session?.title || `セッション #${p.session_id}`;
+      {!dates.length && <p>保存済みの希望はありません。</p>}
+      {dates.map((date) => {
+        const dayLabel = days.find((d) => d.date === date)?.label;
+        const heading = date
+          ? [dayLabel, eventDayLabel(date)].filter(Boolean).join("　")
+          : "日付不明";
+        const ranked = choices.filter((p) => p.date === date);
         return (
-          <p key={p.id}>
-            {p.priority} · {label}{" "}
-            {editable && (
-              <button
-                type="button"
-                className="light"
-                aria-label={label + "の希望を削除"}
-                onClick={() => task(() => api(endpoint + "/" + p.id, "DELETE"))}
-              >
-                削除
-              </button>
+          <section key={date} aria-label={heading} className={rankStyles.day}>
+            <h4>{heading}</h4>
+            {ranked.length ? (
+              <ol className={rankStyles.list}>
+                {ranked.map((p) => {
+                  const menuId = `preference-actions-${staff.id}-${p.id}`;
+                  return (
+                    <li key={p.id}>
+                      <span className={rankStyles.rank}>第{p.rank}希望</span>
+                      <div className={rankStyles.session}>
+                        <strong>{p.title}</strong>
+                        <div className={rankStyles.slot}>
+                          {p.time && <span>{p.time}</span>}
+                          {p.room && <VenueLabel room={p.room} />}
+                        </div>
+                      </div>
+                      {editable && (
+                        <>
+                          <button
+                            type="button"
+                            className={rankStyles.more}
+                            aria-label={p.title + "の希望の操作"}
+                            popoverTarget={menuId}
+                            disabled={busy}
+                          >
+                            <span aria-hidden="true">•••</span>
+                          </button>
+                          <div
+                            id={menuId}
+                            popover="auto"
+                            className={rankStyles.menu}
+                          >
+                            <button
+                              type="button"
+                              popoverTarget={menuId}
+                              popoverTargetAction="hide"
+                              disabled={busy}
+                              onClick={() =>
+                                task(() => api(endpoint + "/" + p.id, "DELETE"))
+                              }
+                            >
+                              削除
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <p className={rankStyles.empty}>保存済みの希望はありません。</p>
             )}
-          </p>
+          </section>
         );
       })}
       {editable && available.length > 0 && (
@@ -813,7 +879,7 @@ export function AdminPreferenceEditor({
               defaultValue={nextRank}
             />
           </label>
-          <button>希望を追加</button>
+          <button disabled={busy}>希望を追加</button>
         </form>
       )}
     </section>

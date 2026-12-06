@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { stagingDirectory } from "./staging-sync";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import {
   check,
@@ -127,7 +129,20 @@ export async function backup(
   }
   return zipSync(files, { level: 1 });
 }
-export async function restore(env: Bindings, file: File, revision: number) {
+export async function restore(
+  env: Bindings,
+  file: File,
+  revision: number,
+  staging?: { directory: unknown; sessionHash: string; mailbox: string },
+) {
+  const roster = staging
+    ? stagingDirectory(
+        env,
+        staging.directory,
+        staging.sessionHash,
+        staging.mailbox,
+      )
+    : null;
   check(
     file instanceof File && file.size <= maxBytes,
     "ZIP のサイズを確認してください",
@@ -162,6 +177,8 @@ export async function restore(env: Bindings, file: File, revision: number) {
       Array.isArray(data.staffs),
     "バージョン6または7のイベントバックアップを指定してください",
   );
+  if (staging)
+    check(data.version === 6, "画像付きの完全バックアップが必要です");
   for (const [filename, bytes] of Object.entries(files)) {
     if (filename.toLowerCase().endsWith(".webp"))
       check(isWebpImage(bytes), "WebP 画像の形式を確認してください");
@@ -171,7 +188,12 @@ export async function restore(env: Bindings, file: File, revision: number) {
       .filter((k) => k !== "data.json")
       .map((k) => [
         "/" + k,
-        "/uploads/" + crypto.randomUUID() + "." + k.split(".").pop(),
+        "/uploads/" +
+          (staging
+            ? createHash("sha256").update(files[k]).digest("hex")
+            : crypto.randomUUID()) +
+          "." +
+          k.split(".").pop(),
       ]),
   );
   // A data-only archive keeps the original object keys. Look them up in pages
@@ -414,7 +436,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
   }
   // Account authority comes exclusively from this database. Archives supply
   // staff identities, never account IDs, roles or account-to-staff assignments.
-  const links: [number, string][] = JSON.parse(linkedAccounts);
+  const links: [number, string][] = staging ? [] : JSON.parse(linkedAccounts);
   check(
     links.every(([, key]) => restoreKeys.has(key)),
     "このZIPではアカウントに紐付くスタッフ全員を確認できません。現在のイベントを維持しました。",
@@ -516,6 +538,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
       },
     );
   // Old objects can still be referenced by published snapshots. Only switch rows once all new objects exist.
+  if (roster) changes.push(...roster);
   await write(db, revision, changes);
   return {
     status: "ok",

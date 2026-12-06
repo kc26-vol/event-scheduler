@@ -188,3 +188,82 @@ test(
     }
   },
 );
+
+test(
+  "staff preferences open by URL and show saved ranks within each event day",
+  { tag: ["@desktop", "@mobile", "@webkit"] },
+  async ({ page, request }) => {
+    const name = "日別希望テスト";
+    const created = await request.post("/api/staffs", { data: { name } });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
+    const endpoint = "/api/staffs/" + id;
+    const listUrl = "/staffs?view=all";
+    const modalUrl = listUrl + "&preferences=" + id;
+    try {
+      for (const [session_id, priority] of [
+        [5, 1],
+        [2, 6],
+        [3, 1],
+      ]) {
+        await expect(
+          await request.post(endpoint + "/preferred-sessions", {
+            data: { session_id, priority },
+          }),
+        ).toBeOK();
+      }
+      await page.goto(listUrl);
+      await page
+        .getByRole("button", { name: name + "の希望・活動時間・配置制限" })
+        .click();
+      await expect(page).toHaveURL(modalUrl);
+      const modal = page.getByRole("dialog", { name, exact: true });
+      const panel = modal.getByRole("region", {
+        name: "セッション希望",
+        exact: true,
+      });
+      await expect(panel.getByRole("heading", { level: 4 })).toHaveText([
+        /1日目.*12月7日/,
+        /3日目.*12月9日/,
+      ]);
+      const first = panel.getByRole("region", { name: /^1日目/ });
+      const third = panel.getByRole("region", { name: /^3日目/ });
+      await expect(first.getByRole("listitem")).toHaveText([
+        /第1希望.*チームで進める開発.*10:30–11:20.*交流ルーム/,
+        /第6希望.*コミュニティ活動の始め方/,
+      ]);
+      await expect(third.getByRole("listitem")).toContainText("第1希望");
+      await page.goBack();
+      await expect(modal).toBeHidden();
+      await page.goForward();
+      await expect(panel).toBeVisible();
+      await page.reload();
+      await expect(panel).toBeVisible();
+
+      const remove = third.getByRole("button", { name: "削除", exact: true });
+      const more = third.getByRole("button", {
+        name: "次の活動につなげるの希望の操作",
+      });
+      await expect(remove).toBeHidden();
+      await more.click();
+      await expect(remove).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(remove).toBeHidden();
+      await expect(modal).toBeVisible();
+      await more.click();
+      await remove.click();
+      await expect(third).toContainText("保存済みの希望はありません。");
+      await expect(first.getByRole("listitem")).toHaveCount(2);
+      await page.reload();
+      await expect(third.getByRole("listitem")).toHaveCount(0);
+      await expect(first.getByRole("listitem")).toHaveCount(2);
+
+      await page.goto(modalUrl);
+      await modal.getByRole("button", { name: "閉じる", exact: true }).click();
+      await expect(page).toHaveURL(listUrl);
+      await expect(modal).toBeHidden();
+    } finally {
+      await expect(await request.delete(endpoint)).toBeOK();
+    }
+  },
+);

@@ -1,0 +1,106 @@
+.day {
+  margin-block: 0.8rem;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+}
+
+.day h4 {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 7px 7px 0 0;
+  background: var(--surface-tint);
+  font-size: 0.95rem;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border-top: 1px solid var(--outline);
+}
+
+.rank {
+  padding: 0.18rem 0.4rem;
+  border-radius: 4px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.session {
+  overflow-wrap: anywhere;
+}
+
+.slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.5rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+button.more {
+  align-self: center;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  padding: 0.3rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+button.more:hover,
+button.more:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.menu {
+  padding: 0.25rem;
+  border: 1px solid var(--outline);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 14%);
+}
+
+@supports (position-area: block-end) {
+  .menu {
+    inset: auto;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block;
+    justify-self: end;
+    margin: 0;
+  }
+}
+
+.menu button {
+  min-width: 6rem;
+  border: 0;
+  background: var(--surface);
+  color: var(--error);
+}
+
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--error-soft);
+}
+
+.empty {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
