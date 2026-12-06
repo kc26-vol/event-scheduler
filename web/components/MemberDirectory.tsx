@@ -116,6 +116,21 @@ export function MemberProfileBody({
     ) ?? [];
   const next = dutyPosition(items, now).next;
   const days = dutiesByDay(items);
+  const bio = member.bio?.trim();
+  const introduction = (
+    <div className={styles.introduction}>
+      <h3>自己紹介</h3>
+      {bio ? (
+        <p>{bio}</p>
+      ) : (
+        <p className={styles.placeholder}>
+          {offline
+            ? "自己紹介はオンラインで確認できます。"
+            : "自己紹介はまだありません。"}
+        </p>
+      )}
+    </div>
+  );
   function openSession(session: Session) {
     onClose?.();
     onOpenSession?.(session);
@@ -128,11 +143,6 @@ export function MemberProfileBody({
           <h2>{formatMemberName(member.name) || "名前未登録"}</h2>
           {member.headline?.trim() && (
             <p className={styles.headline}>{member.headline}</p>
-          )}
-          {variant === "dialog" && !offline && (
-            <a className={styles.profileLink} href={`/members/${member.id}`}>
-              プロフィール詳細を見る
-            </a>
           )}
         </div>
         <div className={styles.profileActions}>
@@ -147,6 +157,16 @@ export function MemberProfileBody({
             </button>
           )}
         </div>
+        {variant === "dialog" && (
+          <div className={styles.bioPreview}>
+            {introduction}
+            {!offline && (
+              <a className={styles.profileLink} href={`/members/${member.id}`}>
+                プロフィール詳細を見る
+              </a>
+            )}
+          </div>
+        )}
       </div>
       {schedule && (
         <section className={styles.scheduleSection} aria-label="直近の担当予定">
@@ -192,18 +212,7 @@ export function MemberProfileBody({
           )}
         </section>
       )}
-      <div className={styles.introduction}>
-        <h3>自己紹介</h3>
-        {member.bio?.trim() ? (
-          <p>{member.bio}</p>
-        ) : (
-          <p className={styles.placeholder}>
-            {offline
-              ? "自己紹介はオンラインで確認できます。"
-              : "自己紹介はまだありません。"}
-          </p>
-        )}
-      </div>
+      {variant === "page" && introduction}
       {links && (links.github || links.linkedin || links.slack) && (
         <section
           className={styles.contacts}

@@ -214,6 +214,19 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.bioPreview {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.bioPreview .introduction {
+  margin: 0;
+}
+.bioPreview p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
 .placeholder {
   color: var(--muted);
 }
