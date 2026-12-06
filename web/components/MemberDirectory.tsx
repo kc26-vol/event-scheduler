@@ -8,6 +8,7 @@ import { activityTimestamp } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
 import type { Session, Staff } from "@/lib/types";
 import { Dialog } from "./Dialog";
+import ServiceIcon from "./ServiceIcon";
 import { useDutyClock } from "./SidebarDuty";
 import { DutyCard } from "./DutyCard";
 import { formatMemberName, sessionsFor } from "./client";
@@ -47,6 +48,35 @@ export function MemberAvatar({
 
 function searchableName(name: string) {
   return name.normalize("NFKC").replace(/\s+/g, "").toLocaleLowerCase("ja");
+}
+
+function MemberContactLinks({ links }: { links?: Member["social_links"] }) {
+  if (!links || !(links.slack || links.github || links.linkedin)) return null;
+  return (
+    <section className={styles.contacts} aria-label="プロフィールリンク・連絡先">
+      {links.slack && (
+        <a href={links.slack} aria-label="SlackでDMを開く" referrerPolicy="no-referrer">
+          <ServiceIcon method="slack" />
+          DMを開く
+        </a>
+      )}
+      {(["github", "linkedin"] as const).map((provider) => {
+        const href = links[provider];
+        if (!href) return null;
+        // The API supplies canonical /username and /in/username/ profile URLs.
+        const username = decodeURIComponent(href.split("/").filter(Boolean).at(-1)!);
+        const label = provider === "github" ? "@" + username : username;
+        const service = provider === "github" ? "GitHub" : "LinkedIn";
+        return (
+          <a key={provider} href={href} aria-label={service + "プロフィール " + label}
+            title={service + " · " + label} referrerPolicy="no-referrer">
+            <ServiceIcon method={provider} />
+            <span>{label}</span>
+          </a>
+        );
+      })}
+    </section>
+  );
 }
 
 const upcomingLimit = 5;
@@ -104,7 +134,6 @@ export function MemberProfileBody({
   offline?: boolean;
   onClose?: () => void;
 }) {
-  const links = member.social_links;
   const now = useDutyClock() || Date.now();
   const schedule = data ? memberDuties(data, member, now) : null;
   const showUpcoming =
@@ -157,6 +186,7 @@ export function MemberProfileBody({
             </button>
           )}
         </div>
+        {!offline && <MemberContactLinks links={member.social_links} />}
         {variant === "dialog" && (
           <div className={styles.bioPreview}>
             {introduction}
@@ -213,28 +243,6 @@ export function MemberProfileBody({
         </section>
       )}
       {variant === "page" && introduction}
-      {links && (links.github || links.linkedin || links.slack) && (
-        <section
-          className={styles.contacts}
-          aria-label="プロフィールリンク・連絡先"
-        >
-          {links.github && (
-            <a href={links.github} referrerPolicy="no-referrer">
-              GitHubプロフィール
-            </a>
-          )}
-          {links.linkedin && (
-            <a href={links.linkedin} referrerPolicy="no-referrer">
-              LinkedInプロフィール
-            </a>
-          )}
-          {links.slack && (
-            <a href={links.slack} referrerPolicy="no-referrer">
-              SlackでDMを開く
-            </a>
-          )}
-        </section>
-      )}
     </article>
   );
 }

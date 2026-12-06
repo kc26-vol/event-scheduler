@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { FirebaseWebConfig } from "@/lib/provider-config";
-import AuthMethodIcon from "./AuthMethodIcon";
+import ServiceIcon from "./ServiceIcon";
 import AccountRegistration from "./AccountRegistration";
 import { accountRequest } from "./AccountRequest";
 import ProviderButton from "./ProviderButton";
@@ -100,7 +100,7 @@ export default function Login({
                   onError={setError}
                   label={name + " でログイン"}
                 >
-                  <AuthMethodIcon method={provider} />
+                  <ServiceIcon method={provider} />
                   {name}
                 </ProviderButton>
               ))}

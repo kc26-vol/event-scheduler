@@ -167,12 +167,13 @@ async function linkIdentity(
   provider: string,
   subject: string,
   sessionHash: string,
+  githubUrl: string | null,
 ) {
-  const liveAccount = `SELECT a.id FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
+  const liveAccount = `SELECT a.id,a.staff_id FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
     WHERE s.token_hash=? AND s.expires_at>unixepoch() AND a.active=1`;
   // Check the session and both uniqueness constraints in the same transaction.
   // Repeating a link succeeds only for the same identity on the same account.
-  const [, owned] = await db.batch<{ linked: number }>([
+  const statements = [
     db
       .prepare(
         `INSERT OR IGNORE INTO login_identities(provider,subject,account_id)
@@ -185,7 +186,19 @@ async function linkIdentity(
       FROM (${liveAccount}) a`,
       )
       .bind(provider, subject, sessionHash),
-  ]);
+  ];
+  if (provider === "github" && githubUrl) {
+    statements.push(
+      db.prepare(
+        `UPDATE staffs SET github_url=? WHERE github_url='' AND id=(
+          SELECT a.staff_id FROM (${liveAccount}) a
+          JOIN login_identities i ON i.account_id=a.id AND i.provider='github' AND i.subject=?
+        )`,
+      ).bind(githubUrl, sessionHash, subject),
+      db.prepare("UPDATE scheduler_revision SET version=version+1 WHERE id=1 AND changes()=1"),
+    );
+  }
+  const [, owned] = await db.batch<{ linked: number }>(statements);
   check(owned.results.length, "ログインし直してから連携してください", 401);
   check(
     owned.results[0].linked,
@@ -199,9 +212,10 @@ export async function completeIdentity(
   provider: string,
   subject: string,
   linkSessionHash: string | null,
+  githubUrl: string | null = null,
 ) {
   if (linkSessionHash) {
-    await linkIdentity(db, provider, subject, linkSessionHash);
+    await linkIdentity(db, provider, subject, linkSessionHash, githubUrl);
     return new Headers();
   }
   const raw = token(),

@@ -186,42 +186,16 @@
   font-size: 1rem;
   font-weight: 650;
 }
-.contactRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.2rem 0.8rem;
-  padding-block: 0.65rem;
-  border-bottom: 1px solid var(--outline);
-}
 .contactField {
-  flex: 1 1 13rem;
+  display: block;
   min-width: 0;
+  margin-top: 0.65rem;
   color: var(--text);
   font-size: 0.9rem;
   font-weight: 600;
-}
-span.contactField {
-  align-self: center;
 }
 .contactField input {
   display: block;
   margin-top: 0.25rem;
   font-weight: 400;
-}
-.visibility {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-height: 44px;
-  font-size: 0.85rem;
-  cursor: pointer;
-}
-.visibility input {
-  flex: none;
-  margin: 0;
-  accent-color: var(--primary);
-}
-.visibility:has(:disabled) {
-  cursor: default;
 }

@@ -1,7 +1,9 @@
+import type { Locator } from "@playwright/test";
 import type { MemberProfileState } from "../lib/types";
 import { expect, test } from "./fixture";
 
 const editorName = "検証 葵";
+const slackDM = "slack://user?team=T12345678&id=U12345678";
 const profile = "/api/member-profile";
 const privateMail = /editor(?:-alias)?@example\.test/i;
 const headline = "会場の案内を担当します";
@@ -12,6 +14,55 @@ const png = Buffer.from(
 );
 
 test.use({ storageState: ".e2e/member-editor.json" });
+
+async function expectHeaderContacts(profile: Locator) {
+  const contacts = profile.getByRole("region", {
+    name: "プロフィールリンク・連絡先",
+  });
+  const schedule = profile.getByRole("region", { name: "直近の担当予定" });
+  const links = contacts.getByRole("link");
+  await expect(links).toHaveCount(3);
+  const expected = [
+    ["SlackでDMを開く", "DMを開く", slackDM],
+    [
+      "GitHubプロフィール @fixture-volunteer",
+      "@fixture-volunteer",
+      "https://github.com/fixture-volunteer",
+    ],
+    [
+      "LinkedInプロフィール fixture-volunteer",
+      "fixture-volunteer",
+      "https://www.linkedin.com/in/fixture-volunteer/",
+    ],
+  ];
+  for (const [index, [name, label, href]] of expected.entries()) {
+    const chip = links.nth(index);
+    await expect(chip).toHaveAccessibleName(name);
+    await expect(chip).toHaveText(label, { useInnerText: true });
+    await expect(chip).toHaveAttribute("href", href);
+    await expect(chip.locator("svg")).toBeVisible();
+    expect(
+      await chip.evaluate((el) => {
+        const bounds = el.getBoundingClientRect();
+        return (
+          bounds.left >= 0 &&
+          bounds.right <= document.documentElement.clientWidth + 1
+        );
+      }),
+    ).toBe(true);
+  }
+  await expect(schedule).toBeVisible();
+  await expect(contacts.or(schedule).first()).toHaveAccessibleName(
+    "プロフィールリンク・連絡先",
+  );
+  const [contactBox, scheduleBox] = await Promise.all([
+    contacts.boundingBox(),
+    schedule.boundingBox(),
+  ]);
+  expect(contactBox!.y + contactBox!.height).toBeLessThanOrEqual(
+    scheduleBox!.y + 1,
+  );
+}
 
 // Only this spec writes the dedicated member. Restore the fixture after failed
 // assertions as well, so later screenshots and repeat-each runs start clean.
@@ -29,16 +80,13 @@ test.afterEach(async ({ request }) => {
       removePhoto: "1",
       github_url: "",
       linkedin_url: "",
-      github_visible: "0",
-      linkedin_visible: "0",
-      slack_visible: "0",
     },
   });
   await expect(reset).toBeOK();
 });
 
 test(
-  "a volunteer edits their profile and controls which links a teammate sees",
+  "teammates see saved GitHub and LinkedIn profiles until their owner clears them, alongside linked Slack DMs",
   { tag: "@desktop" },
   async ({ page, browser, baseURL }) => {
     await page.goto("/profile");
@@ -55,30 +103,14 @@ test(
       mimeType: "image/png",
       buffer: png,
     });
-    await editor
-      .getByRole("textbox", { name: "GitHub", exact: true })
-      .fill("fixture-volunteer");
-    await editor
-      .getByRole("textbox", { name: "LinkedIn", exact: true })
-      .fill("fixture-volunteer");
-    const switches = ["GitHub", "LinkedIn", "SlackのDM"].map((label) =>
-      editor.getByRole("switch", { name: label + "をメンバーに表示" }),
-    );
-    for (const control of switches) await control.check();
-    const save = editor.getByRole("button", {
-      name: "プロフィールを保存",
-      exact: true,
-    });
-    await save.click();
-    await expect(
-      editor.getByText("プロフィールを保存しました。"),
-    ).toBeVisible();
-
-    if (pendingBeforeEdit === 2) await expect(badge).toHaveCount(0);
-    else await expect(badge).toHaveText(String(pendingBeforeEdit - 2));
-
+    const github = editor.getByRole("textbox", { name: "GitHub", exact: true });
+    const linkedin = editor.getByRole("textbox", { name: "LinkedIn", exact: true });
+    await github.fill("fixture-volunteer");
+    await linkedin.fill("fixture-volunteer");
+    await expect(editor.getByRole("switch", { name: /GitHub|LinkedIn/ })).toHaveCount(0);
     const teammate = await browser.newContext({
       baseURL,
+      viewport: { width: 390, height: 844 },
       storageState: ".e2e/staff.json",
       serviceWorkers: "block",
     });
@@ -90,6 +122,31 @@ test(
         (route) => route.abort("blockedbyclient"),
       );
       const viewer = await teammate.newPage();
+      // The synthetic roster entry has a Slack ID and the old visibility flag defaults to 0.
+      await viewer.goto("/members/5");
+      const detail = viewer.getByRole("article");
+      const dm = detail.getByRole("link", { name: "SlackでDMを開く" });
+      await expect(dm).toHaveAttribute("href", slackDM);
+      await expect(dm).toBeVisible();
+      await expect(editor.getByRole("switch", { name: /Slack/i })).toHaveCount(
+        0,
+      );
+      await expect(
+        page.getByRole("link", { name: "SlackでDMを開く", exact: true }),
+      ).toHaveCount(0);
+
+      const save = editor.getByRole("button", {
+        name: "プロフィールを保存",
+        exact: true,
+      });
+      await save.click();
+      await expect(
+        editor.getByText("プロフィールを保存しました。"),
+      ).toBeVisible();
+
+      if (pendingBeforeEdit === 2) await expect(badge).toHaveCount(0);
+      else await expect(badge).toHaveText(String(pendingBeforeEdit - 2));
+
       await viewer.goto("/members");
       await viewer
         .getByRole("searchbox", { name: "メンバーを検索" })
@@ -99,37 +156,40 @@ test(
       await expect(card.locator("img")).toBeVisible();
       await expect(viewer.locator("body")).not.toContainText(privateMail);
       await card.click();
-      const detail = viewer.getByRole("article");
       await expect(
         detail.getByRole("heading", { name: editorName }),
       ).toBeVisible();
       await expect(detail.getByText(headline, { exact: true })).toBeVisible();
       await expect(detail.getByText(bio, { exact: true })).toBeVisible();
       await expect(detail.locator("img")).toHaveJSProperty("naturalWidth", 1);
-      await expect(
-        detail.getByRole("link", { name: "GitHubプロフィール" }),
-      ).toHaveAttribute("href", "https://github.com/fixture-volunteer");
-      await expect(
-        detail.getByRole("link", { name: "LinkedInプロフィール" }),
-      ).toHaveAttribute(
-        "href",
-        "https://www.linkedin.com/in/fixture-volunteer/",
-      );
-      await expect(
-        detail.getByRole("link", { name: "SlackでDMを開く" }),
-      ).toHaveAttribute("href", "slack://user?team=T12345678&id=U12345678");
       await expect(viewer.locator("body")).not.toContainText(privateMail);
+      const dialog = viewer.getByRole("dialog", { name: editorName });
+      await expectHeaderContacts(dialog);
+      await dialog
+        .getByRole("link", { name: "プロフィール詳細を見る" })
+        .click();
+      await expect(viewer).toHaveURL(/\/members\/5$/);
+      await expectHeaderContacts(detail);
 
-      for (const control of switches) await control.uncheck();
+      await github.clear();
+      await linkedin.clear();
+      const clearing = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === profile && response.request().method() === "PUT",
+      );
       await save.click();
+      expect((await clearing).ok()).toBe(true);
       await expect(
         editor.getByText("プロフィールを保存しました。"),
       ).toBeVisible();
       await viewer.reload();
       await expect(detail.getByText(bio, { exact: true })).toBeVisible();
       await expect(
-        detail.getByRole("region", { name: "プロフィールリンク・連絡先" }),
+        detail.getByRole("link", {
+          name: /GitHubプロフィール|LinkedInプロフィール/,
+        }),
       ).toHaveCount(0);
+      await expect(dm).toHaveAttribute("href", slackDM);
+      await expect(dm).toBeVisible();
       await expect(viewer.locator("body")).not.toContainText(privateMail);
     } finally {
       await teammate.close();

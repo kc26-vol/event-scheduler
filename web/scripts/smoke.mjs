@@ -680,29 +680,23 @@ async function verifyShiftPreferences(
     name: "GitHub",
     exact: true,
   });
-  const shareGithub = staffPage.getByRole("switch", {
-    name: "GitHubをメンバーに表示",
+  const linkedinField = staffPage.getByRole("textbox", {
+    name: "LinkedIn",
+    exact: true,
   });
-  const shareLinkedin = staffPage.getByRole("switch", {
-    name: "LinkedInをメンバーに表示",
-  });
-  assert.ok(await shareGithub.isDisabled());
+  assert.equal(await staffPage.getByRole("switch", { name: /GitHub|LinkedIn/ }).count(), 0);
   await githubField.fill("@crew-smoke");
-  await staffPage
-    .getByRole("textbox", { name: "LinkedIn", exact: true })
-    .fill("crew-private-smoke");
-  await shareGithub.check();
-  assert.equal(await shareLinkedin.isChecked(), false);
+  await linkedinField.fill("crew-smoke");
   await staffPage.getByRole("button", { name: "プロフィールを保存" }).click();
   await staffPage
     .getByRole("status")
     .filter({ hasText: "プロフィールを保存しました。" })
     .waitFor();
   await staffPage.reload();
-  await shareGithub.waitFor();
+  await githubField.waitFor();
   assert.equal(await githubField.inputValue(), "https://github.com/crew-smoke");
-  assert.ok(await shareGithub.isChecked());
-  assert.equal(await shareLinkedin.isChecked(), false);
+  const linkedinURL = "https://www.linkedin.com/in/crew-smoke/";
+  assert.equal(await linkedinField.inputValue(), linkedinURL);
 
   await adminPage
     .getByRole("button", { name: "スタッフ表示に切り替える" })
@@ -717,7 +711,7 @@ async function verifyShiftPreferences(
   await adminPage.getByRole("link", { name: "Crew", exact: true }).click();
   await adminPage.waitForURL(url + "/members?member=" + staffId);
   const sharedGithub = adminPage.getByRole("link", {
-    name: "GitHubプロフィール",
+    name: "GitHubプロフィール @crew-smoke",
     exact: true,
   });
   await sharedGithub.waitFor();
@@ -725,12 +719,13 @@ async function verifyShiftPreferences(
     await sharedGithub.getAttribute("href"),
     "https://github.com/crew-smoke",
   );
-  assert.equal(
-    await adminPage.getByRole("link", { name: "LinkedInプロフィール" }).count(),
-    0,
-  );
+  const sharedLinkedin = adminPage.getByRole("link", {
+    name: "LinkedInプロフィール crew-smoke",
+    exact: true,
+  });
+  assert.equal(await sharedLinkedin.getAttribute("href"), linkedinURL);
 
-  await shareGithub.uncheck();
+  await githubField.clear();
   await staffPage.getByRole("button", { name: "プロフィールを保存" }).click();
   await staffPage
     .getByRole("status")
@@ -741,6 +736,7 @@ async function verifyShiftPreferences(
     .getByRole("heading", { name: "Crew", level: 2, exact: true })
     .waitFor();
   assert.equal(await sharedGithub.count(), 0);
+  assert.equal(await sharedLinkedin.getAttribute("href"), linkedinURL);
   await adminPage.keyboard.press("Escape");
   await adminPage
     .getByRole("button", { name: "プレビューを終了して管理画面に戻る" })

@@ -4,17 +4,14 @@ import { digest } from "../lib/accounts";
 import { handle } from "../lib/api";
 import { backup, restore } from "../lib/backup";
 import { snapshot, type Bindings } from "../lib/db";
-import type { MemberProfileState } from "../lib/types";
+import type { MemberLinks, MemberProfileState } from "../lib/types";
 import { loginFixture, origin, request, scheduler } from "./scheduler-fixture";
 
 const endpoint = "/api/member-profile";
-const privateSocial = {
+const emptySocial = {
   github_url: "",
   linkedin_url: "",
   slack_url: "",
-  github_visible: false,
-  linkedin_visible: false,
-  slack_visible: false,
 };
 
 const png = Uint8Array.from(
@@ -68,19 +65,25 @@ function put(
 
 test("member previews use the shared projection even for administrators", async (t) => {
   const { env, admin, bob } = await setup(t);
-  await env.DB.prepare(`UPDATE staffs SET headline='案内係', github_url='https://github.com/private-link',
-    github_visible=0 WHERE id=1`).run();
+  await env.DB.prepare(`UPDATE staffs SET headline='案内係',
+    github_url='https://github.com/shared-member', linkedin_url='https://www.linkedin.com/in/shared-member/',
+    github_visible=0, linkedin_visible=0 WHERE id=1`).run();
   const url = "/api/workspace?view=members";
   assert.equal((await request(env, url)).status, 401);
   const responses = await Promise.all([admin, bob].map(async (cookie) => {
     const res = await request(env, url, "GET", undefined, cookie);
     assert.equal(res.status, 200);
-    return res.json();
+    return res.json<{ staffs: { id: number; social_links: MemberLinks }[] }>();
   }));
   assert.deepEqual(responses[0], responses[1]);
   const shared = JSON.stringify(responses[0]);
   assert.match(shared, /案内係/);
-  assert.doesNotMatch(shared, /phone-private|private-link|blockedSessions|assignmentSettings/);
+  assert.deepEqual(responses[0].staffs.find((s) => s.id === 1)?.social_links, {
+    github: "https://github.com/shared-member",
+    linkedin: "https://www.linkedin.com/in/shared-member/",
+    slack: "",
+  });
+  assert.doesNotMatch(shared, /phone-private|github_visible|linkedin_visible|blockedSessions|assignmentSettings/);
   assert.match(await (await request(env, "/api/workspace", "GET", undefined, admin)).text(), /phone-private/);
 });
 
@@ -94,7 +97,7 @@ test("members edit their own profile and share only member-facing details", asyn
   });
   const initial = await read(env, alice);
   assert.deepEqual(initial.member, {
-    social: privateSocial,
+    social: emptySocial,
     id: 1,
     name: "Alice",
     bio: "",
@@ -310,7 +313,7 @@ test("portraits and profile text survive invalid input, competing saves and even
   });
   assert.equal(removed.status, 200);
   assert.deepEqual((await read(env, alice)).member, {
-    social: privateSocial,
+    social: emptySocial,
     id: 1,
     name: "Alice",
     photo: "",
@@ -341,12 +344,12 @@ test("portraits and profile text survive invalid input, competing saves and even
   assert.deepEqual(new Uint8Array(await restoredPhoto.arrayBuffer()), png);
 });
 
-test("each member chooses which links others can see; roster IDs cannot be changed by members", async (t) => {
+test("saved GitHub and LinkedIn URLs are shared with members alongside linked Slack DMs", async (t) => {
   const { env, alice, bob, admin } = await setup(t);
   const slackID = "UTEST0001",
     team = "TTEST0001";
   await env.DB.batch([
-    env.DB.prepare("UPDATE staffs SET slack_user_id=? WHERE id=1").bind(
+    env.DB.prepare("UPDATE staffs SET slack_user_id=?,linkedin_visible=1 WHERE id=1").bind(
       slackID,
     ),
     env.DB.prepare(
@@ -364,6 +367,8 @@ test("each member chooses which links others can see; roster IDs cannot be chang
     { github_url: "https://example@github.com/user" },
     { linkedin_url: "https://www.linkedin.com/company/test" },
     { slack_user_id: "UOTHER001" },
+    { github_visible: "" },
+    { linkedin_visible: "false" },
     { slack_visible: "true" },
   ];
   for (const bad of badForms) {
@@ -373,8 +378,6 @@ test("each member chooses which links others can see; roster IDs cannot be chang
     ...changes,
     github_url: "@sample-member",
     linkedin_url: "linkedin.com/in/demo-profile/?trk=test",
-    github_visible: "1",
-    slack_visible: "1",
   };
   assert.equal((await put(env, bob, fields)).status, 409);
   const updated = await put(env, alice, fields);
@@ -385,10 +388,12 @@ test("each member chooses which links others can see; roster IDs cannot be chang
     github_url: "https://github.com/sample-member",
     linkedin_url: "https://www.linkedin.com/in/demo-profile/",
     slack_url: slack,
-    github_visible: true,
-    linkedin_visible: false,
-    slack_visible: true,
   });
+  const expectedLinks = {
+    github: saved.member.social.github_url,
+    linkedin: saved.member.social.linkedin_url,
+    slack,
+  };
   for (const viewer of [bob, admin]) {
     const result = await request(
       env,
@@ -401,41 +406,47 @@ test("each member chooses which links others can see; roster IDs cannot be chang
     const staff = JSON.parse(payload).staffs.find(
       (s: { id: number }) => s.id === 1,
     );
-    assert.deepEqual(staff.social_links, {
-      github: saved.member.social.github_url,
-      linkedin: "",
-      slack,
-    });
-    assert.doesNotMatch(payload, /demo-profile|slack_user_id|linkedin_url/);
+    assert.deepEqual(staff.social_links, expectedLinks);
+    assert.doesNotMatch(payload, /slack_user_id|github_url|linkedin_url|github_visible|linkedin_visible/);
   }
   const offline = await request(env, "/api/offline", "GET", undefined, bob);
   assert.doesNotMatch(
     await offline.text(),
     /UTEST0001|sample-member|demo-profile/,
   );
-  const disabled = await put(env, alice, {
+  // A form opened by an older client can still submit all three switches.
+  const legacy = await put(env, alice, {
     version: saved.version,
     bio: "",
-    github_visible: "0",
-    slack_visible: "0",
-    linkedin_visible: "1",
+    github_visible: "1",
+    slack_visible: "1",
+    linkedin_visible: "0",
   });
-  assert.equal(disabled.status, 200);
+  assert.equal(legacy.status, 200);
   const fresh = await read(env, alice);
-  assert.equal(fresh.member?.social.github_url, saved.member.social.github_url);
+  assert.deepEqual(fresh.member?.social, saved.member.social);
   const result = await request(env, "/api/staffs/1", "GET", undefined, bob);
-  const publicFields = await result.text();
-  assert.doesNotMatch(publicFields, /UTEST0001|sample-member/);
-  assert.match(publicFields, /demo-profile/);
+  assert.deepEqual((await result.json<{ social_links: MemberLinks }>()).social_links, expectedLinks);
   const before = await snapshot(env.DB);
   const archive = await backup(env, before.rows);
+  const cleared = await put(env, alice, {
+    version: fresh.version!,
+    bio: "",
+    github_url: "",
+    linkedin_url: "",
+  });
+  assert.equal(cleared.status, 200);
+  const visible = await request(env, "/api/staffs/1", "GET", undefined, bob);
+  assert.deepEqual((await visible.json<{ social_links: MemberLinks }>()).social_links, {
+    github: "", linkedin: "", slack,
+  });
   await env.DB.prepare(
-    "UPDATE staffs SET github_url='',linkedin_url='',slack_user_id='',linkedin_visible=0 WHERE id=1",
+    "UPDATE staffs SET slack_user_id='',linkedin_visible=0 WHERE id=1",
   ).run();
   await restore(
     env,
     new File([new Uint8Array(archive).buffer], "schedule.zip"),
-    before.version,
+    (await snapshot(env.DB)).version,
   );
   const restored = await env.DB.prepare(
     "SELECT github_url,linkedin_url,slack_user_id,github_visible,linkedin_visible,slack_visible FROM staffs WHERE id=1",
