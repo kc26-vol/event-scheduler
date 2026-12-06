@@ -538,3 +538,41 @@ test(
     });
   },
 );
+
+test(
+  "administrators set the English staffing count for talks and operational shifts",
+  { tag: "@desktop" },
+  async ({ page, request }) => {
+    const talk = "英語対応人数の講演";
+    const shift = "英語対応人数の受付";
+    await withNewSessions(request, [talk, shift], async () => {
+      await seedSession(request, talk, "2026-12-07");
+      await seedSession(request, shift, "2026-12-08", "volunteer");
+      for (const [path, title] of [
+        ["/staffing", talk],
+        ["/volunteer-shifts", shift],
+      ]) {
+        await page.goto(path);
+        await page
+          .getByRole("button", { name: title + "の必要人数を設定" })
+          .click();
+        const dialog = page.getByRole("dialog", { name: "必要人数を設定" });
+        await dialog.getByLabel("必要人数", { exact: true }).fill("3");
+        const english = dialog.getByLabel("うち英語対応人数");
+        const save = dialog.getByRole("button", { name: "必要人数を保存" });
+        await english.fill("4");
+        await expect(save).toBeDisabled();
+        await english.fill("2");
+        await save.click();
+        await expect(dialog).toBeHidden();
+        await page.reload();
+        const row = page.getByRole("row").filter({ hasText: title });
+        await expect(row).toContainText("うち英語 2人");
+        await row
+          .getByRole("button", { name: title + "の必要人数を設定" })
+          .click();
+        await expect(english).toHaveValue("2");
+      }
+    });
+  },
+);

@@ -35,7 +35,12 @@ import {
   replaceDayRanges,
 } from "./activity-timeline";
 import { eventDateTime } from "./event-time";
-import { englishAnswer, isEnglishLevel } from "./english-level";
+import {
+  countEnglishAssignments,
+  englishAnswer,
+  isEnglishLevel,
+  requiredEnglishStaff,
+} from "./english-level";
 import { participantRows } from "./visibility";
 import {
   isProgramFormat,
@@ -54,7 +59,7 @@ export const columns = {
   session_external_ids: "session_id provider external_id is_canonical",
   venue_maps: "title image order",
   sessions:
-    "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff kind program_format category english_required group_id",
+    "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff kind program_format category english_required required_english_staff group_id",
   staffs:
     "name slack_name photo bio english_ok role max_hours experience_count emergency_contact",
   lt_talks:
@@ -87,6 +92,13 @@ export function fields(table: Table, body: Record<string, unknown>): Row {
     if (table === "sessions" && key === "program_format") {
       check(isProgramFormat(value), "プログラム種別を確認してください");
       row.program_format = value;
+    } else if (table === "sessions" && key === "required_english_staff") {
+      check(
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
+        "英語対応人数は0以上の整数で指定してください",
+      );
+      row[key] = value;
+      row.english_required = Number(value > 0);
     } else if (table === "sessions" && key === "kind") {
       check(
         value === "program" || value === "volunteer",
@@ -498,7 +510,10 @@ export async function resources(
       "変更する枠を選んでください",
     );
     const byId = new Map(data.sessions.map((s) => [s.id, s]));
-    const counts = new Map<number, number>();
+    const counts = new Map<
+      number,
+      { required_staff: number; required_english_staff: number }
+    >();
     for (const change of body.changes) {
       check(
         change &&
@@ -516,13 +531,35 @@ export async function resources(
         "枠または人数が変更されました。再読み込みしてください",
         409,
       );
-      counts.set(change.id, change.required_staff);
+      const previousEnglish = requiredEnglishStaff(session);
+      if ("previous_required_english_staff" in change)
+        check(
+          previousEnglish === change.previous_required_english_staff,
+          "英語対応人数が変更されました。再読み込みしてください",
+          409,
+        );
+      const english =
+        "required_english_staff" in change
+          ? change.required_english_staff
+          : previousEnglish;
+      check(
+        Number.isSafeInteger(english) &&
+          english >= 0 &&
+          english <= Math.max(0, change.required_staff),
+        "英語対応人数は必要人数の範囲内で指定してください",
+      );
+      counts.set(change.id, {
+        required_staff: change.required_staff,
+        required_english_staff: english,
+      });
     }
     const proposed = data.sessions.map((s) =>
-      counts.has(s.id) ? { ...s, required_staff: counts.get(s.id)! } : s,
+      counts.has(s.id) ? { ...s, ...counts.get(s.id)! } : s,
     );
     const changed = proposed.filter(
-      (s) => byId.get(s.id)!.required_staff !== s.required_staff,
+      (s) =>
+        byId.get(s.id)!.required_staff !== s.required_staff ||
+        requiredEnglishStaff(byId.get(s.id)!) !== requiredEnglishStaff(s),
     );
     if (changed.length) {
       const { assigned, restricted } = staffingConstraints(
@@ -530,16 +567,28 @@ export async function resources(
         rows.staff_blocked_sessions,
       );
       for (const session of changed)
-        checkSessionStaffing(session, proposed, assigned, restricted, true);
+        checkSessionStaffing(
+          session,
+          proposed,
+          assigned,
+          restricted,
+          session.required_staff !== byId.get(session.id)!.required_staff,
+        );
       await write(db, version, [
         db
           .prepare(
-            `UPDATE sessions SET required_staff=json_extract(c.value,'$.required_staff')
+            `UPDATE sessions SET required_staff=json_extract(c.value,'$.required_staff'),
+            required_english_staff=json_extract(c.value,'$.required_english_staff'),
+            english_required=json_extract(c.value,'$.required_english_staff') > 0
           FROM json_each(?) AS c WHERE sessions.id=json_extract(c.value,'$.id')`,
           )
           .bind(
             JSON.stringify(
-              changed.map(({ id, required_staff }) => ({ id, required_staff })),
+              changed.map(({ id, required_staff, required_english_staff }) => ({
+                id,
+                required_staff,
+                required_english_staff,
+              })),
             ),
           ),
       ]);
@@ -986,6 +1035,25 @@ export async function resources(
       values.kind = kind;
       values.speaker ??= "";
     }
+    const total = Number(values.required_staff ?? record?.required_staff ?? 1);
+    if (
+      values.english_required !== undefined &&
+      values.required_english_staff === undefined
+    ) {
+      // Legacy checkbox writers can enable or disable coverage without truncating an existing quota.
+      values.required_english_staff =
+        values.english_required && total > 0
+          ? Math.max(1, record ? requiredEnglishStaff(record) : 0)
+          : 0;
+    }
+    const english = Number(
+      values.required_english_staff ??
+        (record ? requiredEnglishStaff(record) : 0),
+    );
+    check(
+      english <= Math.max(0, total),
+      "英語対応人数は必要人数の範囲内で指定してください",
+    );
   }
   const merged = { ...record, ...values };
   if (table === "rooms")
@@ -1073,6 +1141,22 @@ export async function resources(
       st = data.staffs.find((st) => st.id === merged.staff_id);
     check(s && st, "セッションまたはスタッフが見つかりません", 404);
     if (targetDate) checkAssignmentDay(s, targetDate);
+    const english = requiredEnglishStaff(s);
+    if (
+      english &&
+      !st.english_ok &&
+      (record?.session_id !== s.id || record?.staff_id !== st.id)
+    ) {
+      const team = data.assignments.filter(
+        (a) => a.session_id === s.id && a.id !== record?.id,
+      );
+      const shortage = english - countEnglishAssignments(data.staffs, team);
+      check(
+        shortage <= 0 || s.required_staff - team.length > shortage,
+        "残りの枠には英語対応ができるスタッフを配置してください",
+        409,
+      );
+    }
     check(
       !overlapsAllHands(s, data.sessions),
       "全員参加の時間には個別シフトを入れられません",

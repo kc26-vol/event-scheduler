@@ -9,6 +9,7 @@ import {
 } from "@/lib/speaker-portrait-source";
 import { sessionSourceUrl } from "@/lib/session-source";
 import { activityTimestamp } from "@/lib/activity-timeline";
+import { requiredEnglishStaff } from "@/lib/english-level";
 import type { Schedule } from "@/lib/db";
 import type { LTTalk, Session, SessionExternalId } from "@/lib/types";
 import { Handoff } from "./Schedule";
@@ -167,6 +168,7 @@ export function SessionDetail({
   const endDate = Number.isFinite(end) ? dateFormat.format(end) : "";
   const minutes = Math.round((end - start) / 60_000);
   const team = staffFor(data, session);
+  const english = requiredEnglishStaff(session);
   const panel = session.category === "panel";
   const speakerName = session.speaker?.trim() ?? "";
   const speakers = session.speakers ?? [];
@@ -294,9 +296,7 @@ export function SessionDetail({
           </ol>
         </section>
       )}
-      {(team.length > 0 ||
-        session.required_staff !== 0 ||
-        !!session.english_required) && (
+      {(team.length > 0 || session.required_staff !== 0) && (
         <section>
           <h3>スタッフ配置</h3>
           <div className={styles.crew}>
@@ -304,7 +304,7 @@ export function SessionDetail({
               <span>必要人数　{session.required_staff}名</span>
             )}
             {session.required_staff === -1 && <strong>全員参加</strong>}
-            {!!session.english_required && <span>英語対応あり</span>}
+            {english > 0 && <span>うち英語対応　{english}名</span>}
           </div>
           {team.length > 0 && (
             <ul className={styles.members} aria-label="担当スタッフ">

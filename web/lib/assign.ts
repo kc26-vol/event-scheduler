@@ -1,3 +1,4 @@
+import { requiredEnglishStaff } from "./english-level";
 import { check, type Schedule } from "./db";
 import {
   activityTimestamp as time,
@@ -186,6 +187,30 @@ export function plan(
   }
   for (const [id, team] of teams) if (!targetIds.has(id)) countPairs(team);
   const added: Pair[] = [];
+  function englishShortfall(s: Session, team: Staff[]) {
+    return Math.max(
+      0,
+      requiredEnglishStaff(s) - team.filter((st) => st.english_ok).length,
+    );
+  }
+  function preservesEnglishCoverage(
+    s: Session,
+    team: Staff[],
+    outgoing: Staff,
+    incoming: Staff,
+  ) {
+    return (
+      !outgoing.english_ok ||
+      incoming.english_ok ||
+      team.filter((st) => st.english_ok).length > requiredEnglishStaff(s)
+    );
+  }
+  function canTakeSlot(st: Staff, s: Session, team: Staff[]) {
+    return (
+      st.english_ok ||
+      s.required_staff - team.length > englishShortfall(s, team)
+    );
+  }
   function bestAvailable(s: Session, team: Staff[], available: Staff[]) {
     const experienced = experiencedAt(s);
     function rank(st: Staff) {
@@ -199,8 +224,7 @@ export function plan(
       let score =
         (pref ? preferenceScore(pref.priority) : 0) +
         (st.skills.some((k) => k.skill === s.category) ? 10 : 0) +
-        (st.role.includes(role) ? 5 : 0) +
-        (s.english_required && st.english_ok ? 50 : 0);
+        (st.role.includes(role) ? 5 : 0);
       score -=
         today.length * 8 + today.reduce((sum, v) => sum + hours(v) * 12, 0);
       score -= duties
@@ -222,6 +246,12 @@ export function plan(
           0,
         )
       );
+    }
+    const shortage = englishShortfall(s, team);
+    if (shortage > 0) {
+      const speakers = available.filter((st) => st.english_ok);
+      if (speakers.length || s.required_staff - team.length <= shortage)
+        available = speakers;
     }
     if (
       s.required_staff >= 2 &&
@@ -246,6 +276,7 @@ export function plan(
       const moved = staff.get(duty.staff_id)!;
       if (
         from === s ||
+        !canTakeSlot(moved, s, teams.get(s.id)!) ||
         !conflicts(from, s, travel) ||
         !eligible(moved, s, from)
       )
@@ -255,7 +286,11 @@ export function plan(
       const replacement = bestAvailable(
         from,
         remaining,
-        data.staffs.filter((st) => eligible(st, from)),
+        data.staffs.filter(
+          (st) =>
+            eligible(st, from) &&
+            preservesEnglishCoverage(from, previousTeam, moved, st),
+        ),
       );
       if (!replacement) continue;
       countPairs(previousTeam, -1);
@@ -307,6 +342,8 @@ export function plan(
         );
         const novice = team.find(
           (st) =>
+            preservesEnglishCoverage(s, team, st, exp) &&
+            preservesEnglishCoverage(t, others, exp, st) &&
             eligible(st, t, s) &&
             added.some((p) => p.session_id === s.id && p.staff_id === st.id),
         );
@@ -331,8 +368,11 @@ export function plan(
     session_title: s.title,
     required: s.required_staff,
     assigned: teams.get(s.id)!.length,
+    missing_english_staff: englishShortfall(s, teams.get(s.id)!),
   }));
-  const understaffed = results.filter((r) => r.required > r.assigned);
+  const understaffed = results.filter(
+    (r) => r.required > r.assigned || r.missing_english_staff > 0,
+  );
   return {
     remove: options.fill_only ? [] : [...targetIds],
     added,

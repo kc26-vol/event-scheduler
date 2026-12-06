@@ -697,3 +697,66 @@ test("registered built-in categories keep the session role and its role links wh
     { session_id: 5, staff_id: 3, role: "workshop" },
   ]);
 });
+
+test("English slots include existing speakers and remain vacant when coverage is unavailable", () => {
+  const talk = session(1, "09:00", "10:00", {
+    required_staff: 3,
+    required_english_staff: 2,
+  });
+  const staffRows = [
+    staff(1, { experience_count: 5 }),
+    staff(2),
+    staff(3, { english_ok: 1 }),
+    staff(4, { english_ok: 1 }),
+  ];
+  const fill = { ...options, fill_only: true };
+  const data = schedule([talk], staffRows, { assignments: [assignment(1, 4)] });
+  const filled = plan(data, {}, fill);
+  assert.deepEqual(
+    filled.added.map((a) => a.staff_id),
+    [3, 1],
+  );
+  assert.deepEqual(filled.report.understaffed, []);
+  const shortage = plan(schedule([talk], staffRows.slice(0, 3)), {}, options);
+  assert.deepEqual(
+    shortage.added.map((a) => a.staff_id),
+    [3, 1],
+  );
+  assert.equal(shortage.report.understaffed[0].missing_english_staff, 1);
+  const full = plan(
+    schedule([talk], staffRows, {
+      assignments: [assignment(1, 1), assignment(1, 2), assignment(1, 3)],
+    }),
+    {},
+    fill,
+  );
+  assert.equal(full.added.length, 0);
+  assert.equal(full.report.fully_assigned, 0);
+  assert.equal(full.report.understaffed[0].missing_english_staff, 1);
+});
+
+test("freeing a speaker for a parallel shift preserves the donor's English requirement", () => {
+  const sessions: Row[] = [
+    session(1, "09:00", "10:00", {
+      required_staff: 1,
+      required_english_staff: 0,
+    }),
+    session(2, "09:00", "10:00", {
+      required_staff: 1,
+      required_english_staff: 1,
+    }),
+  ];
+  const staffRows = [staff(1, { english_ok: 1 }), staff(2)];
+  const first = plan(schedule(sessions, staffRows), {}, options);
+  assert.deepEqual(
+    first.added.map((a) => a.staff_id),
+    [2, 1],
+  );
+  sessions[0].required_english_staff = 1;
+  const protectedTeam = plan(schedule(sessions, staffRows), {}, options);
+  assert.deepEqual(
+    protectedTeam.added.map((a) => a.staff_id),
+    [1],
+  );
+  assert.equal(protectedTeam.report.understaffed[0].missing_english_staff, 1);
+});

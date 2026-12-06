@@ -3,7 +3,11 @@ import { useState, useEffect, type FormEvent } from "react";
 import { api, shortTime, type Task } from "./client";
 import type { Schedule } from "@/lib/db";
 import type { Staff } from "@/lib/types";
-import { englishAnswer } from "@/lib/english-level";
+import {
+  countEnglishAssignments,
+  englishAnswer,
+  requiredEnglishStaff,
+} from "@/lib/english-level";
 import { englishLabel } from "@/lib/english-label";
 import type { plan } from "@/lib/assign";
 import { EventDaySettings } from "./EventDaySettings";
@@ -85,6 +89,14 @@ export default function Operations(props: Props) {
     selection?.day === day
       ? daySessions.find((s) => s.id === selection.id)
       : undefined;
+  const english = session ? requiredEnglishStaff(session) : 0;
+  const englishAssigned =
+    english && session
+      ? countEnglishAssignments(
+          data.staffs,
+          data.assignments.filter((a) => a.session_id === session.id),
+        )
+      : 0;
   const targetDateQuery = "?target_date=" + encodeURIComponent(day);
   return (
     <section className="operations">
@@ -114,7 +126,10 @@ export default function Operations(props: Props) {
                   `充足 ${r.fully_assigned} / ${r.total_sessions} セッション · 配置 ${r.assigned_slots} / ${r.required_slots} 人枠`,
                   ...r.understaffed.map(
                     (s) =>
-                      `${s.session_title}　あと${s.required - s.assigned}名`,
+                      `${s.session_title}　配置 ${s.assigned}/${s.required}名` +
+                      (s.missing_english_staff
+                        ? `（英語対応 あと${s.missing_english_staff}名）`
+                        : ""),
                   ),
                 ].join("\n"),
               );
@@ -183,8 +198,11 @@ export default function Operations(props: Props) {
           </label>
           {session && (
             <>
-              {props.admin && !!session.english_required && (
-                <p>このセッションは英語対応が必要です。</p>
+              {props.admin && english > 0 && (
+                <p>
+                  英語対応は{english}名必要です。現在{englishAssigned}
+                  名を配置しています。
+                </p>
               )}
               <ul>
                 {data.assignments

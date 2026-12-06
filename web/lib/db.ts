@@ -1,3 +1,4 @@
+import { requiredEnglishStaff } from "./english-level";
 import { canRequestSession } from "./preference-days";
 import type {
   Assignment,
@@ -154,7 +155,8 @@ export function view(
           start_time: sessionTime(String(r.start_time)),
           end_time: sessionTime(String(r.end_time)),
           room: roomMap.get(Number(r.room_id)) ?? null,
-          english_required: !!r.english_required,
+          required_english_staff: requiredEnglishStaff(r),
+          english_required: requiredEnglishStaff(r) > 0,
           speakers: JSON.parse(String(speakers_json ?? "[]")),
           lt_talks: rows.lt_talks
             .filter((t) => t.session_id === r.id)

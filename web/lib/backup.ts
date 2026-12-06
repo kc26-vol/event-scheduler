@@ -236,6 +236,13 @@ export async function restore(env: Bindings, file: File, revision: number) {
         s.required_staff >= -1,
       "セッションの種類または必要人数を確認してください",
     );
+    if (s.required_english_staff !== undefined)
+      check(
+        Number.isSafeInteger(s.required_english_staff) &&
+          s.required_english_staff >= 0 &&
+          s.required_english_staff <= Math.max(0, s.required_staff),
+        "英語対応人数を確認してください",
+      );
     durationRange(s);
     const speakers = sessionSpeakers(s.speakers ?? [], (path) =>
       uploads.get(path),
