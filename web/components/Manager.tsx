@@ -1,4 +1,5 @@
 "use client";
+import { useSearchParams } from "next/navigation";
 import { StaffExclusions, AdminPreferenceEditor } from "./ShiftPreferences";
 import { activityDays } from "@/lib/activity-days";
 import { englishAnswer } from "@/lib/english-level";
@@ -118,11 +119,17 @@ export default function Manager({
   const [edit, setEdit] = useState<Editor | null>(null),
     [query, setQuery] = useState(""),
     [pending, setPending] = useState(0),
-    [extra, setExtra] = useState<Editor | null>(null),
+    [extraSession, setExtraSession] = useState<Editor | null>(null),
     [actionsRow, setActionsRow] = useState<Session | null>(null),
     [selectedIds, setSelectedIds] = useState<number[]>([]),
     [categoryTargets, setCategoryTargets] = useState<Session[] | null>(null),
     [sessionWritten, setSessionWritten] = useState(false);
+  const preferencesId = useSearchParams().get("preferences");
+  const staffPreferences =
+    resource === "staffs"
+      ? data.staffs.find((person) => String(person.id) === preferencesId)
+      : undefined;
+  const extra: Editor | null = staffPreferences ?? extraSession;
   const sessionSaving = useRef(false);
   const initialSessionFields = useRef<FormData | null>(null);
   // Compare against what the original controls displayed, including empty selects,
@@ -177,13 +184,22 @@ export default function Manager({
         .join(",");
     setActionsRow(null);
     setEdit(initial);
-    setExtra(null);
+    setExtraSession(null);
   }
   function closeDialog() {
     if (busy) return;
     clearFeedback();
     setEdit(null);
-    setExtra(null);
+    setExtraSession(null);
+    if (staffPreferences) {
+      if (window.history.state?.staffPreferences === staffPreferences.id) {
+        window.history.back();
+      } else {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("preferences");
+        window.history.replaceState(null, "", url);
+      }
+    }
   }
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -330,7 +346,9 @@ export default function Manager({
           onEdit={start}
           onPreferences={(person) => {
             clearFeedback();
-            setExtra(person);
+            const url = new URL(window.location.href);
+            url.searchParams.set("preferences", String(person.id));
+            window.history.pushState({ staffPreferences: person.id }, "", url);
           }}
           onDelete={(person) =>
             void task(
@@ -463,7 +481,7 @@ export default function Manager({
               type="button"
               className="light"
               onClick={() => {
-                setExtra(actionsRow);
+                setExtraSession(actionsRow);
                 setActionsRow(null);
               }}
             >
@@ -702,6 +720,8 @@ function StaffDetails({
       <AdminPreferenceEditor
         key={"preferences-" + id}
         staff={st}
+        days={days}
+        busy={busy}
         sessions={data.sessions}
         task={task}
       />
