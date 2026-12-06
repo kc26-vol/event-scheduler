@@ -9,6 +9,7 @@ import {
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
 import { DutyCard } from "./DutyCard";
+import { ShiftPushControl } from "./ShiftPushControl";
 import styles from "./PersonalDutyTimeline.module.css";
 
 const dayFormatter = new Intl.DateTimeFormat("ja-JP", {
@@ -25,6 +26,7 @@ export function PersonalDutyTimeline({
   now,
   open,
   staffId,
+  canSetNotifications,
 }: {
   data: Schedule;
   sessions: Session[];
@@ -32,6 +34,7 @@ export function PersonalDutyTimeline({
   now: number;
   open: (session: Session) => void;
   staffId: number | null;
+  canSetNotifications: boolean;
 }) {
   const { anchor, next } = dutyPosition(sessions, now);
   const byDay = dutiesByDay(sessions);
@@ -67,12 +70,23 @@ export function PersonalDutyTimeline({
 
   useLayoutEffect(() => {
     if (!now || !day || !toolbar.current || lastJump.current === jump) return;
+    const requested =
+      !jump && new URLSearchParams(window.location.search).get("duty");
+    const linked =
+      requested && /^[1-9]\d*$/.test(requested)
+        ? sessions.find((session) => session.id === Number(requested))
+        : undefined;
+    if (linked && dutyDay(linked) !== day) {
+      setChoice(dutyDay(linked));
+      return;
+    }
     // Keep the selected day and browser position when the clock advances.
     if (choice === null) setChoice(day);
     lastJump.current = jump;
-    if (!anchor) return;
+    const target = linked || anchor;
+    if (!target) return;
     const row = section.current?.querySelector<HTMLElement>(
-      `[data-duty="${anchor.id}"]`,
+      `[data-duty="${target.id}"]`,
     );
     if (!row) return;
     const bar = toolbar.current;
@@ -86,7 +100,11 @@ export function PersonalDutyTimeline({
           ? "smooth"
           : "instant",
     });
-  }, [anchor, choice, day, jump, now]);
+    if (linked) {
+      row.querySelector("button")?.focus({ preventScroll: true });
+      open(linked);
+    }
+  }, [anchor, choice, day, jump, now, open, sessions]);
 
   useLayoutEffect(() => {
     const strip = tabs.current;
@@ -136,7 +154,8 @@ export function PersonalDutyTimeline({
 
   return (
     <section ref={section} className={styles.timeline} aria-label="自分の担当">
-      <h2>自分の担当</h2>
+      <h2 id="personal-duty-heading" tabIndex={-1}>自分の担当</h2>
+      {canSetNotifications && staffId !== null && <ShiftPushControl key={staffId} staffId={staffId} />}
       {!sessions.length ? (
         <p className={styles.notice}>{emptyMessage}</p>
       ) : (

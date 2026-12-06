@@ -63,6 +63,8 @@ jobs:
           OAUTH_GITHUB_CLIENT_ID: ${{ vars.OAUTH_GITHUB_CLIENT_ID }}
           OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.OAUTH_GITHUB_CLIENT_SECRET }}
           FIREBASE_GITHUB_ENABLED: ${{ vars.FIREBASE_GITHUB_ENABLED }}
+          VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
         run: node scripts/prepare-worker-secrets.mjs
       - name: Resolve D1 and R2 on the target account
         id: prepare
@@ -71,6 +73,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TARGET: ${{ github.event_name == 'release' && 'production' || inputs.target || 'staging' }}
           APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+          VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
+          VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT }}
           AUTH_EMAIL_FROM: ${{ vars.AUTH_EMAIL_FROM }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
           FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}

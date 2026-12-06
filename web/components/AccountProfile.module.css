@@ -2,6 +2,16 @@
   max-width: 48rem;
 }
 
+.shiftNotifications {
+  max-width: 48rem;
+  scroll-margin-top: 5rem;
+}
+
+.shiftNotifications:empty {
+  height: 0;
+  margin: 0;
+}
+
 .methods {
   padding: 0;
   list-style: none;

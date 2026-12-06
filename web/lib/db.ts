@@ -32,6 +32,9 @@ export interface Bindings {
   STAGING_MAIL_ONLY?: string;
   APP_ORIGIN?: string;
   AUTH_EMAIL_FROM?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
   MAILER?: {
     send(message: SchedulerMail): Promise<Partial<EmailSendResult> | void>;
   };

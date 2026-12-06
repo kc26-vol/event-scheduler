@@ -34,6 +34,7 @@ export default async function Page({
       canSwitchView={account.canSwitchView}
       previewMode={account.previewMode}
       accountId={account.id}
+      staffId={account.staff_id}
       emails={emails}
       linked={linked}
       initialError={recoveryMessage(reason)}

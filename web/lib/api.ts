@@ -6,6 +6,7 @@ import { checkStaging, stagingMailbox, stagingOrigin } from "./staging-sync";
 import { responseStatus } from "./response-status";
 import { speakerPortrait } from "./speaker-portrait";
 import { notificationPreferences } from "./notification-preferences";
+import { shiftPushSubscription } from "./shift-push-subscription";
 import { memberProfileRoute } from "./member-profile";
 import { participantRead, participantRows } from "./visibility";
 import {
@@ -173,6 +174,8 @@ async function dispatch(
       return await mailCampaignRoute(req, env, account, parts);
     if (area === "notification-preferences")
       return await notificationPreferences(req, env, account, parts);
+    if (area === "shift-push")
+      return await shiftPushSubscription(req, env, account, parts);
     if (area === "member-profile" && !parts.length)
       return await memberProfileRoute(req, env, account);
     if (!parts.length && area === "shift-preferences") {

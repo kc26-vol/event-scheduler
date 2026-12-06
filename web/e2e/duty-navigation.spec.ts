@@ -59,6 +59,26 @@ async function loadPersonalDuties(page: Page) {
 }
 
 test(
+  "a notification opens the assigned duty on its day and ignores a former assignment",
+  { tag: ["@desktop", "@mobile"] },
+  async ({ page }) => {
+    await loadPersonalDuties(page);
+    await page.clock.install({ time: new Date("2026-12-07T09:59:50+09:00") });
+    await page.goto("/?duty=5");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+    const days = page.getByRole("navigation", { name: "担当日" });
+    await expect(days.getByRole("button", { name: /12\/9/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('article[data-duty="5"]')).toBeInViewport();
+
+    await page.goto("/?duty=4");
+    await expect(days.getByRole("button", { name: /12\/7/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(dialog).toHaveCount(0);
+  },
+);
+
+test(
   "personal duties follow the event clock without overriding a manually selected day",
   { tag: ["@desktop", "@mobile"] },
   async ({ page }) => {
