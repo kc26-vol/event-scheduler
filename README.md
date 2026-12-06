@@ -120,7 +120,27 @@ pnpm dev
 |---|---|
 | `make test` | TypeScript、スケジューラ、D1・R2 のテスト |
 | `make preview` | 本番形式のバンドルをビルドし、ローカル Worker で確認 |
+| `make sync-staging` | 本番のイベントと名簿で staging を更新し、メールアドレスをマスク |
 | `make deploy ENV=staging` | GitHub Actions から staging をデプロイ |
+
+### 本番データで staging を更新する
+
+`make sync-staging` は、本番の管理者用エクスポートから日程、講演、会場、画像、スタッフ、希望、配置、提出状況とログイン名簿を取り込みます。staging のイベントとアカウントは全件置き換わり、実行者を含む全員が再ログインします。
+
+1. 同期機能を含むバージョンを staging にデプロイし、ローカルで `make install` を実行します。
+2. リポジトリ直下に `.env.staging-sync` を作成し、`chmod 600 .env.staging-sync` を実行します。各環境の管理者としてログイン済みのブラウザから、開発者ツールの Cookie 一覧にある `es_session` の**値だけ**をそれぞれ設定します。`STAGING_MAILBOX` は staging の `staging_mailbox` に設定されている、プラス記号を含まない転送先です。このファイルは Git の管理対象外です。
+
+   ```dotenv
+   PROD_SESSION=<本番の管理者セッション>
+   STAGING_SESSION=<stagingの管理者セッション>
+   STAGING_MAILBOX=<stagingで設定済みの転送先>
+   ```
+
+3. リポジトリ直下で `make sync-staging` を実行します。成功すると件数と、次回ログインに使える管理者アドレスが表示されます。staging に再ログインしたら、次の実行前に `STAGING_SESSION` を更新します。
+
+たとえば転送先が `tester@example.test` の場合、本番アカウント42の主アドレスは `tester+test-42@example.test`、追加アドレスは `tester+test-42-1@example.test` になります。実アドレスはローカルで変換し、イベントの連絡先や説明文に含まれるメールアドレスも置換します。氏名、電話番号、画像の内容はそのまま取り込みます。再ログインにはマスク済みアドレス宛てのメールを使います。
+
+本番への通信は `https://lfstaff.shion.dev` の名簿とバックアップへの GET に限定されます。書き込み先は `https://stg.lfstaff.shion.dev` に固定され、staging 専用のメール制限と転送先を照合します。同期中に本番名簿や staging のイベントが変わった場合は、再実行してください。本番のログインセッション、外部ログイン連携、メールの配信履歴は取り込みません。
 
 ### 本番のイベントをローカルで試す
 

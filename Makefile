@@ -3,7 +3,7 @@ ENV ?= staging
 .PHONY: help install dev build test preview deploy init-local
 
 help:
-	@echo "make install | dev | build | test | preview | deploy ENV=staging"
+	@echo "make install | dev | build | test | preview | sync-staging | deploy ENV=staging"
 
 install:
 	cd web && pnpm install --frozen-lockfile
@@ -25,3 +25,7 @@ preview: build init-local
 
 deploy:
 	gh workflow run deploy.yml --ref main -f target="$(ENV)"
+
+.PHONY: sync-staging
+sync-staging:
+	cd web && node --env-file-if-exists=../.env.staging-sync --import tsx scripts/sync-staging.ts
