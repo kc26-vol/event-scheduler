@@ -242,7 +242,7 @@ export async function reviewProposal(
       const plan = preview(env, r, state);
       if (plan.changed) {
         conflict =
-          "提案時から対象データが変わりました。ChatGPT で変更案を更新してください。";
+          "提案時から対象データが変わりました。接続元のチャットで変更案を更新してください。";
       }
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;

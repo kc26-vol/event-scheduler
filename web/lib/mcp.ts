@@ -11,7 +11,7 @@ import {
   readProposal,
   stageProposal,
 } from "./change-sets";
-import { scope } from "./mcp-auth";
+import { mcpClients, scope } from "./mcp-auth";
 
 function result<T extends Record<string, unknown>>(
   data: T,
@@ -34,14 +34,17 @@ function proposalResult(data: z.infer<typeof proposalOutput>) {
   );
 }
 export async function mcp(req: Request, env: Bindings) {
-  check(env.MCP_CLIENT_SECRET, "ChatGPT 接続が設定されていません", 503);
+  const clients = mcpClients(env);
+  check(clients.length, "MCP 接続が設定されていません", 503);
   if (req.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const origin = appOrigin(env),
     resource = origin + "/mcp";
   const browser = req.headers.get("Origin");
   check(
-    !browser || [origin, "https://chatgpt.com"].includes(browser),
+    !browser ||
+      browser === origin ||
+      clients.some((c) => new URL(c.callback).origin === browser),
     "Origin mismatch",
     403,
   );
@@ -53,9 +56,9 @@ export async function mcp(req: Request, env: Bindings) {
     bearer &&
     (await env.DB.prepare(
       `SELECT actor FROM mcp_grants JOIN login_accounts ON id=actor WHERE
-    access_hash=? AND resource=? AND access_until>unixepoch() AND active=1 AND role='admin'`,
+    access_hash=? AND resource=? AND redirect_uri IN (${clients.map(() => "?").join(",")}) AND access_until>unixepoch() AND active=1 AND role='admin'`,
     )
-      .bind(digest(bearer[1]), resource)
+      .bind(digest(bearer[1]), resource, ...clients.map((c) => c.callback))
       .first<number>("actor"));
   if (
     !actor &&

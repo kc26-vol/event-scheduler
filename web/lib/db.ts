@@ -26,6 +26,7 @@ export interface Bindings {
   STORAGE: R2Bucket;
   IMAGES?: ImagesBinding;
   MCP_CLIENT_SECRET?: string;
+  MCP_OPENWEBUI_CLIENT_SECRET?: string;
   GEOIP_ENABLED?: string;
   DEVELOPMENT_ROLE_SWITCH?: string;
   STAGING_MAIL_ONLY?: string;
