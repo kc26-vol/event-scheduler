@@ -7,7 +7,7 @@ export function SessionAdminNav({ path }: { path: string }) {
     <nav className={styles.nav} aria-label="セッション・シフト枠管理">
       {sessionAdminPages.map(([href, label]) => (
         <a
-          href={href}
+          href={"/admin" + href}
           key={href}
           aria-current={path === href ? "page" : undefined}
         >

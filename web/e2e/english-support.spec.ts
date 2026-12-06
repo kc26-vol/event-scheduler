@@ -108,7 +108,7 @@ test.describe("availability with no English assessment", () => {
       const availabilityTask = page
         .getByRole("region", { name: "TODO一覧", exact: true })
         .getByRole("link", { name: /^希望時間帯/ });
-      await page.goto("/");
+      await page.goto("/todos");
       await expect(availabilityTask.getByText("未登録", { exact: true })).toBeVisible();
       await availabilityTask.click();
       const editor = page.getByRole("group", {
@@ -223,7 +223,7 @@ test.describe("availability with no English assessment", () => {
         english_ok: assessment!.english_ok,
         english_level: assessment!.english_level,
       });
-      await page.goto("/");
+      await page.goto("/todos");
       await expect(availabilityTask.getByText("登録済み", { exact: true })).toBeVisible();
       await availabilityTask.click();
       await page.reload();
@@ -317,6 +317,9 @@ test.describe("administrator's private shift preview", () => {
       await expect(
         page.getByText("セッション希望受付中のプレビュー", { exact: true }),
       ).toBeVisible();
+      await expect(page).toHaveURL((url) => url.pathname === "/todos");
+      const todoLink = page.locator('aside a[href="/todos"]');
+      await expect(todoLink.locator(".todo-count")).toHaveText("1");
       await page.goto(shift);
       await expect(
         page.getByRole("group", { name: "日ごとの活動希望" }),
@@ -373,18 +376,20 @@ test.describe("administrator's private shift preview", () => {
       await expect(
         days.getByRole("button", { name: /12月7日/ }),
       ).toHaveAttribute("aria-expanded", "true");
-      await page.getByRole("button", { name: "完了してマイページへ" }).click();
-      await expect(page).toHaveURL((url) => url.pathname === "/");
+      await page.getByRole("button", { name: "完了してTODO一覧へ" }).click();
+      await expect(page).toHaveURL((url) => url.pathname === "/todos");
       const confirmed = await read<ShiftPreferences>(page.request, preview);
       expect(confirmed.completion).toEqual({ availability: true, sessionDays: [] });
       expect(confirmed.availabilities).toHaveLength(6);
       expect(confirmed.availabilities.every((range) => range.kind === "unavailable")).toBe(true);
       await expect(page.getByText("すべて登録済み", { exact: true })).toBeVisible();
+      await expect(todoLink).toHaveText("TODO");
+      await expect(todoLink.locator(".todo-count")).toHaveCount(0);
       expect(attempts).toBe(3);
       await page.goto("/profile");
       await noEnglishQuestion(page);
       await page
-        .getByRole("button", { name: "管理者表示に切り替える" })
+        .getByRole("button", { name: "プレビューを終了して管理画面に戻る" })
         .click();
       await expect(
         page.getByRole("button", { name: "セッション希望をプレビュー" }),

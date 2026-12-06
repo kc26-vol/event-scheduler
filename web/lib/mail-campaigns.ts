@@ -175,14 +175,14 @@ function templateContent(input: Input) {
   );
   return { subject: subject.trim(), text: text.trim() };
 }
-function textWithMyPage(text: string, base: string) {
-  const target = new URL("/#shift-preference-summary", base);
+function textWithTodoLink(text: string, base: string) {
+  const target = new URL("/todos#shift-preference-summary", base);
   const instruction =
-    "以下のリンクからマイページを開き、セッション希望を登録・更新してください。";
+    "以下のリンクからTODO一覧を開き、セッション希望を登録・更新してください。";
   // An administrator may have saved the previous link instruction in a custom draft.
   const hasInstruction =
     text.includes(instruction) ||
-    text.includes("以下のリンクからマイページを開き、シフト希望を登録・更新してください。");
+    /以下のリンクからマイページを開き、(?:セッション|シフト)希望を登録・更新してください。/.test(text);
   for (const match of text.matchAll(
     /https?:\/\/[^\s<>()"'「」『』【】（）［］、。]+/gi,
   )) {
@@ -262,7 +262,7 @@ async function preview(
   const rosterPeople = new Set(
     eligible.flatMap((r) => (r.staffId === null ? [] : [r.staffId])),
   ).size;
-  const delivery = textWithMyPage(template.text, appOrigin(env));
+  const delivery = textWithTodoLink(template.text, appOrigin(env));
   const value: MailPreview = {
     template,
     ...delivery,

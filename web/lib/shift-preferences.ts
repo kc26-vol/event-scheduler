@@ -123,6 +123,23 @@ const candidates = `SELECT json_group_array(json_array(s.id,s.event_date,s.start
 const timeRanges = `SELECT json_group_array(json_array(d.id,d.event_date,d.answer,w.id,w.start_ms,w.end_ms)
     ORDER BY d.event_date,w.start_ms)
   FROM staff_availability_days d LEFT JOIN staff_availability_windows w ON w.day_id=d.id WHERE d.staff_id=?`;
+
+export async function memberTodoCount(db: D1Database, staffId: number | null) {
+  if (staffId === null) return 0;
+  const row = await db.prepare(`WITH ${staffPreferenceHoursCtes}
+    SELECT st.bio,st.photo,CASE WHEN ${staffOpen} THEN
+      (NOT ${completedAvailabilitySql("st.id")}) +
+      (SELECT count(*) FROM event_days d WHERE
+        EXISTS (SELECT 1 FROM sessions s WHERE s.event_date=d.date AND ${requestableSessionSql})
+        AND EXISTS (SELECT 1 FROM staff_availability_days a JOIN staff_availability_windows w ON w.day_id=a.id
+          WHERE a.staff_id=st.id AND a.event_date=d.date AND a.answer='windows')
+        AND NOT ${completedShiftDaySql("st.id", "d.date")})
+      ELSE 0 END AS shifts
+    FROM staffs st CROSS JOIN (${windowQuery}) WHERE st.id=?`)
+    .bind(staffId, staffId)
+    .first<{ bio: string | null; photo: string | null; shifts: number }>();
+  return row ? Number(!row.bio?.trim()) + Number(!row.photo?.trim()) + row.shifts : 0;
+}
 const conflict =
   "受付設定または保存内容が更新されました。再読み込みしてご確認ください。";
 

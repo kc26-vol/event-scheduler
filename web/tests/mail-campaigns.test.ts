@@ -334,11 +334,11 @@ test("recipient edits affect only the reviewed campaign, retaining suppressions 
   assert.deepEqual(await preview("announcement", scope, emails), initial);
 });
 
-test("reviewed mail includes the configured My Page link in both templates and preserves the administrator's draft", async (t) => {
+test("reviewed mail includes the configured TODO link in both templates and preserves the administrator's draft", async (t) => {
   const { env, admin, preview, call } = await setup(t);
-  const page = "https://scheduler.test/#shift-preference-summary";
+  const page = "https://scheduler.test/todos#shift-preference-summary";
   const instruction =
-    "以下のリンクからマイページを開き、セッション希望を登録・更新してください。";
+    "以下のリンクからTODO一覧を開き、セッション希望を登録・更新してください。";
   for (const kind of ["announcement", "reminder"]) {
     const reviewed = await preview(kind);
     assert.equal(
@@ -367,20 +367,21 @@ test("reviewed mail includes the configured My Page link in both templates and p
     );
     return preview();
   };
-  const link = "https://SCHEDULER.test";
+  const link = "https://SCHEDULER.test/todos";
   const custom =
-    "詳しくは " +
-    link +
-    "/sessions をご覧ください。マイページは「" +
-    link +
-    "」です。";
+    "詳しくは https://scheduler.test/sessions をご覧ください。TODO一覧は「" +
+    link + "」です。";
   const withCustomLink = await setBody(custom);
   assert.equal(withCustomLink.deliveryText, instruction + "\n\n" + custom);
   assert.equal(withCustomLink.myPageLink, link);
   assert.equal(
     withCustomLink.myPageLinkStart,
-    withCustomLink.deliveryText.lastIndexOf(link),
+    withCustomLink.deliveryText.indexOf(link),
   );
+  const home = "予定は https://scheduler.test/ で確認できます。";
+  const withHomeLink = await setBody(home);
+  assert.equal(withHomeLink.deliveryText, home + "\n\n" + instruction + "\n" + page);
+  assert.equal(withHomeLink.template.text, home);
   const complete = instruction + "\n" + page;
   assert.equal((await setBody(complete)).deliveryText, complete);
   assert.equal(
@@ -388,8 +389,11 @@ test("reviewed mail includes the configured My Page link in both templates and p
     instruction + "\n\n" + page,
   );
   const previous = "以下のリンクからマイページを開き、シフト希望を登録・更新してください。";
-  const savedBeforeRename = previous + "\n" + page;
-  assert.equal((await setBody(savedBeforeRename)).deliveryText, savedBeforeRename);
+  const savedBeforeRename = previous + "\nhttps://scheduler.test/#shift-preference-summary";
+  const previousDraft = await setBody(savedBeforeRename);
+  assert.equal(previousDraft.template.text, savedBeforeRename);
+  assert.equal(previousDraft.deliveryText, savedBeforeRename + "\n\n" + page);
+  assert.equal(previousDraft.myPageLink, page);
   const explicit = await setBody(custom);
   const payload = {
     kind: "announcement",
@@ -417,7 +421,7 @@ test("reviewed mail includes the configured My Page link in both templates and p
   ).json();
   assert.ok(
     otherOrigin.deliveryText.endsWith(
-      "https://stg.scheduler.test/#shift-preference-summary",
+      "https://stg.scheduler.test/todos#shift-preference-summary",
     ),
   );
   assert.notEqual(otherOrigin.token, explicit.token);

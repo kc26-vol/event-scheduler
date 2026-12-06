@@ -84,10 +84,10 @@ export default function AddAdministrator({
           <>
             <p role="status">{notice}</p>
             <div className="actions">
-              <a className="button" href="/staffs">
+              <a className="button" href="/admin/staffs">
                 スタッフ管理に戻る
               </a>
-              <a href="/accounts">アカウント管理</a>
+              <a href="/admin/accounts">アカウント管理</a>
             </div>
           </>
         ) : (
@@ -176,7 +176,7 @@ export default function AddAdministrator({
                     ? "管理者権限を付与"
                     : "管理者を登録"}
               </button>
-              <a href="/staffs">キャンセル</a>
+              <a href="/admin/staffs">キャンセル</a>
             </div>
           </form>
         )}

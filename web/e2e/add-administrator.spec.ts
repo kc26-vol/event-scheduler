@@ -37,7 +37,7 @@ test(
     await expect(main.getByRole("radio", { name: "新しいアカウント" })).toBeEnabled();
     await expect(main.getByRole("link", { name: "キャンセル" })).toHaveAttribute(
       "href",
-      "/staffs",
+      "/admin/staffs",
     );
 
     const accounts = await openAccountNavigation();

@@ -22,7 +22,7 @@ test.describe("session requesters", () => {
       }
       await route.fulfill({ response, json: data });
     });
-    await page.goto("/sessions/2");
+    await page.goto("/admin/sessions/2");
     const list = page.getByRole("region", { name: "セッション希望者" });
     const items = list.getByRole("listitem");
     await expect(items).toHaveCount(2);
@@ -30,7 +30,7 @@ test.describe("session requesters", () => {
     await expect(items.nth(0)).toContainText("第1希望");
     await expect(items.nth(1)).toContainText("検証 花子");
     await expect(items.nth(1)).toContainText("第2希望");
-    await page.goto("/sessions/5");
+    await page.goto("/admin/sessions/5");
     await expect(list).toContainText("このセッションの希望者はまだいません。");
   });
 });

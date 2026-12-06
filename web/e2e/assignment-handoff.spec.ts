@@ -80,11 +80,10 @@ test(
       const duty = home.getByRole("article").filter({
         has: home.getByRole("button", { name: shiftTitle, exact: true }),
       });
-      // TODOs render only after the workspace has loaded. Wait for that
-      // marker before asserting absence on an otherwise empty home page.
-      const todos = home.getByRole("heading", { name: "TODO一覧" });
+      // Wait for the schedule before asserting the absence of a duty.
+      const agenda = home.getByRole("heading", { name: "活動日程" });
       await home.goto("/");
-      await expect(todos).toBeVisible();
+      await expect(agenda).toBeVisible();
       await expect(duty).toHaveCount(0);
 
       info.annotations.push({ type: cleanupTag });
@@ -110,7 +109,7 @@ test(
       ).toBeVisible();
       await expect(remove).toHaveCount(0);
       await home.reload();
-      await expect(todos).toBeVisible();
+      await expect(agenda).toBeVisible();
       await expect(duty).toHaveCount(0);
       expect(await volunteerAnswers(staff.request)).toEqual(original);
     } finally {

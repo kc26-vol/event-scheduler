@@ -16,6 +16,7 @@
 }
 
 .todoCard {
+  width: min(100%, 52rem);
   --gutter: clamp(1rem, 2.1vw, 1.55rem);
   padding: 0 var(--gutter);
 }
@@ -283,12 +284,6 @@
 
 .agenda > a:hover {
   text-decoration: underline;
-}
-
-@media (min-width: 64rem) {
-  .overview:has(.agenda) {
-    grid-template-columns: minmax(0, 1.85fr) minmax(14rem, 1fr);
-  }
 }
 
 @media (max-width: 36rem) {

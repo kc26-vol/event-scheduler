@@ -219,7 +219,7 @@ export default function DailyAttendanceCalendar({
   }
 
   return (
-    <section className={styles.container} aria-label="日別の在席状況">
+    <section className={styles.container} aria-label="メンバー稼働状況">
       <div className={styles.toolbar}>
         <label>
           スタッフを検索
@@ -413,7 +413,7 @@ export default function DailyAttendanceCalendar({
         >
           <table
             className={styles.table}
-            aria-label="日別の在席・稼働カレンダー"
+            aria-label="メンバー稼働状況カレンダー"
           >
             <colgroup>
               <col className={styles.personCol} />

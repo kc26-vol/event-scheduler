@@ -262,7 +262,7 @@ test(
       await expect(dialog).toContainText(body);
       await expect(dialog.getByRole("link")).toHaveAttribute(
         "href",
-        new URL("/#shift-preference-summary", page.url()).href,
+        new URL("/todos#shift-preference-summary", page.url()).href,
       );
       const expected = [
         ...rosterEmails.filter((email) => email !== editor),
@@ -403,7 +403,7 @@ test(
     await expect(
       dialog.getByText(latest.template.subject, { exact: true }),
     ).toBeVisible();
-    const homeLink = new URL("/#shift-preference-summary", page.url()).href;
+    const homeLink = new URL("/todos#shift-preference-summary", page.url()).href;
     expect(latest.deliveryText).toContain(latest.template.text);
     expect(latest.deliveryText).toContain(homeLink);
     await expect(dialog).toContainText(latest.deliveryText, {

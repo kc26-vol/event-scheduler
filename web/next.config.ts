@@ -18,6 +18,34 @@ const config: NextConfig = {
   ...(snapshot ? { experimental: { mcpServer: false } } : {}),
   poweredByHeader: false,
   skipTrailingSlashRedirect: true,
+  async redirects() {
+    const pages = [
+      "sessions",
+      "staffing",
+      "volunteer-shifts",
+      "staffs",
+      "mail-campaigns",
+      "rooms",
+      "venue-maps",
+      "groups",
+      "categories",
+      "overall/:action(manage|assign)",
+      "groups/:id/:action(manage|assign)",
+      "categories/:key/:action(manage|assign)",
+      "algorithm",
+      "export",
+      "backup",
+      "public-api",
+      "settings",
+      "accounts",
+      "response-status",
+    ];
+    return pages.map((page) => ({
+      source: "/" + page,
+      destination: "/admin/" + page.replace(/\(manage\|assign\)/g, ""),
+      permanent: true,
+    }));
+  },
   async headers() {
     return [
       {

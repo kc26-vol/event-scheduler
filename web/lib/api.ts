@@ -1,3 +1,5 @@
+import { eventDateTime, activityTimestamp } from "./event-time";
+import type { DutySlot } from "./duty-timeline";
 import { cookie, currentAccount, digest } from "./accounts";
 import { accountRoute, directoryRoute } from "./account-routes";
 import { checkStaging, stagingMailbox, stagingOrigin } from "./staging-sync";
@@ -18,7 +20,7 @@ import {
   type Bindings,
 } from "./db";
 import { resources, readonlySettings, bodyOf } from "./resources";
-import { preferenceRoute } from "./shift-preferences";
+import { memberTodoCount, preferenceRoute } from "./shift-preferences";
 import { previewPreferences } from "./shift-preview";
 import { publishing } from "./publish";
 import { mailCampaignRoute } from "./mail-campaigns";
@@ -141,6 +143,30 @@ async function dispatch(
       });
     }
     check(prefix === "api", "Not found", 404);
+    if (area === "todo-count" && !parts.length) {
+      check(req.method === "GET", "Method not allowed", 405);
+      if (account.previewMode)
+        return await previewPreferences(req, env.DB, account.previewMode, true);
+      return Response.json(await memberTodoCount(env.DB, account.staff_id));
+    }
+    if (area === "attendance" && !parts.length) {
+      check(req.method === "GET", "Method not allowed", 405);
+      const { rows } = await snapshot(env.DB);
+      // This shared calendar needs everyone's attendance windows. Use the
+      // member projection for the rest, including the linked session details.
+      const shared = participantRows(rows, null);
+      return Response.json(view({ ...shared, staff_availabilities: rows.staff_availabilities }));
+    }
+    if (area === "my-duties" && !parts.length && req.method === "GET") {
+      if (!account.staff_id) return Response.json([]);
+      const { results } = await env.DB.prepare(
+        `SELECT title,start_time,end_time FROM sessions s WHERE required_staff=-1 OR
+         EXISTS(SELECT 1 FROM assignments a WHERE a.session_id=s.id AND a.staff_id=?) ORDER BY s.id`,
+      ).bind(account.staff_id).all<DutySlot>();
+      return Response.json(results.map(s => ({
+        ...s, start_time: eventDateTime(s.start_time), end_time: eventDateTime(s.end_time),
+      })).sort((a,b) => activityTimestamp(a.start_time) - activityTimestamp(b.start_time)));
+    }
     if (area === "speaker-portrait")
       return await speakerPortrait(req, env, parts, ctx);
     if (area === "mail-campaigns")
@@ -171,19 +197,19 @@ async function dispatch(
       req.method === "GET"
     ) {
       const { rows } = await snapshot(env.DB);
+      const fetchedAt = { "X-Schedule-Fetched-At": new Date().toISOString() };
       if (area === "offline") {
         const headers = {
+          ...fetchedAt,
           "X-Offline-Scope": digest("offline:" + cookie(req, "es_session")),
         };
         return Response.json(view(participantRows(rows, null, false)), {
           headers,
         });
       }
-      return Response.json(
-        admin
-          ? view(rows, "event", { includeAdminAssignmentConstraints: true })
-          : view(participantRows(rows, account.staff_id)),
-      );
+      return Response.json(admin
+        ? view(rows, "event", { includeAdminAssignmentConstraints: true })
+        : view(participantRows(rows, account.staff_id)), { headers: fetchedAt });
     }
     if (!admin)
       check(

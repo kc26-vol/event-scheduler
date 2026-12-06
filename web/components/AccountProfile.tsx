@@ -52,6 +52,7 @@ export default function AccountProfile({
       title={title}
       heading="プロフィール設定"
       admin={admin}
+      preview={!!previewMode}
       online={online}
     >
       {(admin || previewMode) && (

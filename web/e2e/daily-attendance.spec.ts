@@ -13,16 +13,20 @@ async function openNavigation(page: Page, isMobile: boolean) {
 }
 
 test(
-  "staff cannot open the daily attendance calendar from navigation or by its URL",
+  "members can open the shared attendance calendar from the menu and by date",
   { tag: projects },
   async ({ page, isMobile }) => {
     const nav = await openNavigation(page, isMobile);
     await expect(nav.getByRole("link", { name: "メンバー一覧" })).toBeVisible();
-    await expect(nav.locator(`a[href="${path}"]`)).toHaveCount(0);
-    await page.goto(path);
+    await nav.getByRole("link", { name: "メンバー稼働状況" }).click();
+    await expect(page).toHaveURL(/\/attendance$/);
+    await page.goto(path + "?date=2026-12-07");
     await expect(
-      page.getByRole("heading", { name: "日別の在席状況" }),
-    ).toHaveCount(0);
+      page.getByRole("heading", { name: "メンバー稼働状況" }),
+    ).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue("2026-12-07");
+    await expect(page.getByRole("table", { name: "メンバー稼働状況カレンダー" })).toBeVisible();
+    expect((await page.request.get("/api/response-status")).status()).toBe(403);
   },
 );
 
@@ -106,11 +110,11 @@ test.describe("administrator", () => {
 
       await page.goto(path + "?date=" + targetDate);
       await expect(
-        page.getByRole("heading", { name: "日別の在席状況", level: 1 }),
+        page.getByRole("heading", { name: "メンバー稼働状況", level: 1 }),
       ).toBeVisible();
 
       const table = page.getByRole("table", {
-        name: "日別の在席・稼働カレンダー",
+        name: "メンバー稼働状況カレンダー",
       });
       await expect(table).toBeVisible();
 
