@@ -452,10 +452,9 @@ export function buildDailyAttendance(
       });
     }
 
-    // Unique volunteer participating on this day: either has available hours or an individual shift.
-    const participating = windows.length > 0 || individualShifts.length > 0;
     const unansweredWithShift =
       availability === "unanswered" && individualShifts.length > 0;
+    const participating = availability === "available" || unansweredWithShift;
 
     const allHandsForStaff: StaffDailyAttendance["shifts"] = [];
     if (participating) {

@@ -95,9 +95,11 @@ test.describe("administrator", () => {
           ...st,
           availabilities: byId.get(st.id) ?? [],
         }));
-        // Assign staff 1 to session 3 (10:30–11:20 チームで進める開発).
+        // The second assignment predates the member's absence response.
         base.assignments = [
           { id: 501, session_id: 3, staff_id: 1, role: "session" },
+          { id: 502, session_id: 3, staff_id: 4, role: "session" },
+          { id: 503, session_id: 3, staff_id: 5, role: "session" },
         ];
         await route.fulfill({ json: base });
       });
@@ -112,11 +114,11 @@ test.describe("administrator", () => {
       });
       await expect(table).toBeVisible();
 
-      // Top-left header cell shows unique participating volunteers (bento count = 3: 花子, 太郎, 春).
+      // Three available volunteers and one unanswered volunteer with a shift.
       const bentoCell = table
         .getByRole("columnheader")
         .filter({ hasText: "当日参加（弁当数）" });
-      await expect(bentoCell).toContainText("3人");
+      await expect(bentoCell).toContainText("4人");
       await expect(bentoCell).toContainText("終日 1");
       await expect(bentoCell).toContainText("遅刻 1");
       await expect(bentoCell).toContainText("中抜け 1");
@@ -130,9 +132,17 @@ test.describe("administrator", () => {
       await expect(row("検証 太郎")).toContainText("13:00 IN");
       await expect(row("検証 春")).toContainText("10:00 IN");
       await expect(row("検証 春")).toContainText("15:30 OUT");
-      // Absent (海) and unanswered (葵) are hidden by default under 当日参加のみ.
+      // Absent (海) is excluded, while unanswered (葵) still has a duty.
       await expect(row("検証 海")).toHaveCount(0);
-      await expect(row("検証 葵")).toHaveCount(0);
+      await expect(row("検証 葵")).toBeVisible();
+      const filter = page.getByRole("combobox", { name: "表示対象" });
+      await filter.selectOption("absent_or_unanswered");
+      await expect(filter.locator("option:checked")).toHaveText(
+        "不参加・未回答（2人）",
+      );
+      await expect(table.locator("tbody tr")).toHaveCount(2);
+      await expect(row("検証 海")).toBeVisible();
+      await expect(row("検証 葵")).toBeVisible();
 
       // Click the free count button for 10:30–11:00 (花子 is busy on チームで進める開発, so 2 are free: 太郎 & 春).
       await table

@@ -17,7 +17,7 @@ test("the local sync masks and atomically replaces staging while issuing only au
   await prod.DB.batch([
     prod.DB.prepare("INSERT INTO rooms(id,name,capacity) VALUES(1,'Hall',50)"),
     prod.DB.prepare(
-      "INSERT INTO staffs(id,name,photo,emergency_contact) VALUES(5,'Volunteer','/uploads/photo.png','Alt@original.test or other@unlisted.example')",
+      "INSERT INTO staffs(id,name,photo,emergency_contact) VALUES(5,'Volunteer','/uploads/photo.png','Alt@original.test or other@unlisted.example、desk@例え.jp・窓口@例え.テスト')",
     ),
     prod.DB.prepare(
       "INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id) VALUES(3,'Talk','','2030-09-10T09:00','2030-09-10T10:00',1)",
@@ -77,6 +77,18 @@ test("the local sync masks and atomically replaces staging while issuing only au
     /STAGING_MAILBOX/,
   );
   assert.deepEqual(calls, []);
+  // An unfamiliar address syntax must not reach the destination.
+  await prod.DB.prepare("UPDATE sessions SET notes=? WHERE id=3")
+    .bind("desk@例え．jp")
+    .run();
+  await assert.rejects(
+    run(async (url, init) => {
+      assert.equal(init?.method, "GET");
+      return mockFetch(url, init);
+    }),
+    /unrecognized email address/,
+  );
+  await prod.DB.prepare("UPDATE sessions SET notes='' WHERE id=3").run();
   let directoryReads = 0;
   await assert.rejects(
     run(async (url, init) => {
@@ -167,7 +179,7 @@ test("the local sync masks and atomically replaces staging while issuing only au
   ).first<{ photo: string; emergency_contact: string }>();
   assert.match(
     staff!.emergency_contact,
-    /^tester\+test-9-1@example\.test or tester\+test-contact-[0-9a-f]+@example\.test$/,
+    /^tester\+test-9-1@example\.test or tester\+test-contact-[0-9a-f]+@example\.test、tester\+test-contact-[0-9a-f]+@example\.test・tester\+test-contact-[0-9a-f]+@example\.test$/,
   );
   assert.equal(
     await (await stage.STORAGE.get(staff!.photo.slice(1)))!.text(),

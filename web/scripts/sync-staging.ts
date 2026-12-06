@@ -61,16 +61,24 @@ function maskArchive(
     .sort((a, b) => b.length - a.length)
     .map((address) => address.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   // Also mask contact addresses typed into notes, descriptions or profile fields.
+  const addressInText =
+    /[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+/u;
+  // If we see an address-like domain the matcher cannot safely mask (for example
+  // a quoted local part or a Unicode dot separator), stop before posting the ZIP.
+  const unresolvedAt =
+    /(?<=[^\s<(@])@(?=[\p{L}\p{M}\p{N}_-]+[.。．｡][\p{L}\p{N}]|\[)/u;
   const pattern = new RegExp(
-    [...known, /[\w.!#$%&'*+/=?^_`{|}~-]+@[\w-]+(?:\.[\w-]+)+/.source].join(
-      "|",
-    ),
-    "gi",
+    [...known, addressInText.source, unresolvedAt.source].join("|"),
+    "giu",
   );
   const data = JSON.parse(strFromU8(files["data.json"]), (_, value) =>
     typeof value !== "string" || !value.includes("@")
       ? value
       : value.replace(pattern, (match) => {
+          if (match === "@")
+            throw Error(
+              "An unrecognized email address remains in the event text. Staging was not updated.",
+            );
           const email = match.toLowerCase();
           return (
             addresses.get(email) ??

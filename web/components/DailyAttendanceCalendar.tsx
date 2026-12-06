@@ -178,7 +178,8 @@ export default function DailyAttendanceCalendar({
     if (filter === "irregular") return row.presence.hasIrregularHours;
     if (filter === "slot_present") return Boolean(slotCheck?.present);
     if (filter === "slot_free") return Boolean(slotCheck?.free);
-    if (filter === "absent_or_unanswered") return !row.participating;
+    if (filter === "absent_or_unanswered")
+      return row.availability !== "available";
     return true;
   });
 
