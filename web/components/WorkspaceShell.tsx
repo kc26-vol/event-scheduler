@@ -1,10 +1,13 @@
 "use client";
 
 import { useState, useEffect, type ReactNode } from "react";
+import { monitorWorkspaceConnection } from "@/lib/workspace-connection";
 import { participantPage } from "@/lib/visibility";
 import { AccountSidebarDuty } from "./SidebarDuty";
 import { api, todoChanged } from "./client";
 import { Dialog } from "./Dialog";
+import { MemberPreviewProvider } from "./MemberPreview";
+import type { Schedule } from "@/lib/db";
 import WorkspaceIcon, { type WorkspaceSymbol } from "./WorkspaceIcon";
 
 export const sessionAdminPages = [
@@ -42,56 +45,6 @@ export const workspaceLinks = [
   ["/response-status", "シフト回答状況", "shifts"],
   ["/help", "ヘルプ", "help"],
 ] as const satisfies readonly (readonly [string, string, WorkspaceSymbol])[];
-
-export function monitorWorkspaceConnection(
-  setOnline: (connected: boolean) => void,
-  refresh?: () => void,
-) {
-  let probe: AbortController | undefined;
-  let deadline: number | undefined;
-  function cancelProbe() {
-    window.clearTimeout(deadline);
-    probe?.abort();
-    probe = undefined;
-  }
-  function disconnect() {
-    cancelProbe();
-    setOnline(false);
-  }
-  async function checkConnection() {
-    if (!navigator.onLine) return disconnect();
-    if (probe) return;
-    const current = new AbortController();
-    probe = current;
-    deadline = window.setTimeout(disconnect, 60000);
-    let reachable = false;
-    try {
-      reachable = (
-        await fetch("/api/health", {
-          cache: "no-store",
-          signal: current.signal,
-        })
-      ).ok;
-    } catch {}
-    if (probe !== current) return;
-    window.clearTimeout(deadline);
-    probe = undefined;
-    const connected = navigator.onLine && reachable;
-    setOnline(connected);
-    if (connected) refresh?.();
-  }
-
-  setOnline(navigator.onLine);
-  const interval = window.setInterval(checkConnection, 30000);
-  window.addEventListener("online", checkConnection);
-  window.addEventListener("offline", disconnect);
-  return () => {
-    cancelProbe();
-    window.clearInterval(interval);
-    window.removeEventListener("online", checkConnection);
-    window.removeEventListener("offline", disconnect);
-  };
-}
 
 export function useWorkspaceConnection(refresh?: () => void) {
   const [online, setOnline] = useState(true);
@@ -142,6 +95,9 @@ export function WorkspaceShell({
   online,
   offlineShell = false,
   preview = false,
+  identity,
+  memberSchedule,
+  ownStaffId,
   sidebarDuty,
   lastSync,
   children,
@@ -154,6 +110,9 @@ export function WorkspaceShell({
   online: boolean;
   offlineShell?: boolean;
   preview?: boolean;
+  identity?: ReactNode;
+  memberSchedule?: Schedule;
+  ownStaffId?: number | null;
   sidebarDuty?: ReactNode;
   lastSync?: string;
   children: ReactNode;
@@ -222,7 +181,7 @@ export function WorkspaceShell({
       </a>
     </nav>
   );
-  return (
+  const shell = (
     <div className="shell">
       <header className="workspace-header">
         <div className="brandbar">
@@ -257,6 +216,7 @@ export function WorkspaceShell({
         </div>
         <div className="workspace-toolbar">
           <h1>{heading}</h1>
+          {identity && <div className="workspace-identity">{identity}</div>}
           {onRefresh && (
             <button
               type="button"
@@ -313,5 +273,14 @@ export function WorkspaceShell({
       )}
       <main>{children}</main>
     </div>
+  );
+  return (
+    <MemberPreviewProvider
+      data={memberSchedule}
+      ownStaffId={ownStaffId}
+      offline={offlineShell || !online}
+    >
+      {shell}
+    </MemberPreviewProvider>
   );
 }

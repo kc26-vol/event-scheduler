@@ -66,6 +66,24 @@ function put(
   );
 }
 
+test("member previews use the shared projection even for administrators", async (t) => {
+  const { env, admin, bob } = await setup(t);
+  await env.DB.prepare(`UPDATE staffs SET headline='案内係', github_url='https://github.com/private-link',
+    github_visible=0 WHERE id=1`).run();
+  const url = "/api/workspace?view=members";
+  assert.equal((await request(env, url)).status, 401);
+  const responses = await Promise.all([admin, bob].map(async (cookie) => {
+    const res = await request(env, url, "GET", undefined, cookie);
+    assert.equal(res.status, 200);
+    return res.json();
+  }));
+  assert.deepEqual(responses[0], responses[1]);
+  const shared = JSON.stringify(responses[0]);
+  assert.match(shared, /案内係/);
+  assert.doesNotMatch(shared, /phone-private|private-link|blockedSessions|assignmentSettings/);
+  assert.match(await (await request(env, "/api/workspace", "GET", undefined, admin)).text(), /phone-private/);
+});
+
 test("members edit their own profile and share only member-facing details", async (t) => {
   const { env, alice, bob, admin, unlinked } = await setup(t);
   assert.equal((await request(env, endpoint)).status, 401);

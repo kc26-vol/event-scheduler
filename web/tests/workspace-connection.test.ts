@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { monitorWorkspaceConnection } from "../components/WorkspaceShell";
+import { monitorWorkspaceConnection } from "../lib/workspace-connection";
 
 test("slow health checks keep the current state and cannot override a later offline event", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });

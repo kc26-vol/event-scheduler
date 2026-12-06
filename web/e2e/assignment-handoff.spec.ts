@@ -97,8 +97,11 @@ test(
         home.getByRole("heading", { name: "自分の担当" }),
       ).toBeVisible();
       await expect(noDuties).toHaveCount(0);
-      await expect(duty).toContainText("2026-12-09");
-      await expect(duty).toContainText("14:00 – 14:50");
+      await expect(
+        duties.getByRole("button", { name: /12\/9/ }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(duty).toContainText("14:00");
+      await expect(duty).toContainText("14:50");
       await expect(
         duty.getByRole("link", { name: "メインホール" }),
       ).toBeVisible();

@@ -1,0 +1,136 @@
+.timeline {
+  --gutter: clamp(0.6rem, 1.8vw, 1.15rem);
+  max-width: 60rem;
+  min-width: 0;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+
+.timeline > h2 {
+  margin: 0;
+  padding: 0.85rem var(--gutter) 0.4rem;
+}
+
+.toolbar {
+  position: sticky;
+  top: var(--header-height, 0px);
+  z-index: 2;
+  padding: 0.38rem var(--gutter) 0.2rem;
+  border-bottom: 1px solid var(--outline);
+  background: var(--surface);
+}
+
+.days {
+  display: flex;
+  gap: 0.45rem;
+  overflow-x: auto;
+  padding: 0.2rem;
+  margin-inline: -0.2rem;
+  scrollbar-width: thin;
+}
+
+.days button {
+  display: grid;
+  flex: none;
+  min-width: 5rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  background: #f7f8fa;
+  color: var(--muted);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.days small {
+  color: inherit;
+  margin-top: 0.1rem;
+  font-size: 0.68rem;
+  font-weight: 500;
+}
+
+.days button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 2.3rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.summary button {
+  padding: 0.22rem 0.7rem;
+  border-radius: 99px;
+  border: 1px solid var(--outline);
+  background: var(--surface);
+  color: var(--primary-ink);
+  font-size: 0.78rem;
+  min-height: 1.9rem;
+}
+
+.rows {
+  padding: 0.25rem var(--gutter) 0.75rem;
+}
+
+.filters {
+  color: var(--muted);
+  font-size: 0.77rem;
+}
+
+.filters summary {
+  width: fit-content;
+  padding-block: 0.25rem;
+  cursor: pointer;
+}
+
+.filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.3rem 0.75rem 0.35rem 0;
+}
+
+.filters input[type="search"] {
+  max-width: min(13rem, 57vw);
+}
+
+.rows h3 {
+  margin: 0.9rem 0 0.35rem;
+  font-size: 0.92rem;
+}
+
+.gap {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0.55rem 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.gap::before,
+.gap::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--outline-strong);
+}
+
+.notice {
+  margin: 0.5rem 0;
+  padding: 0.6rem var(--gutter);
+  border-radius: 7px;
+  background: var(--surface-tint);
+  color: var(--muted);
+}
+
+.timeline > .notice {
+  margin: 0 var(--gutter) var(--gutter);
+}
