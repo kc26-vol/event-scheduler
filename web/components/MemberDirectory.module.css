@@ -265,10 +265,19 @@
 .contacts a:hover {
   background: var(--primary-soft);
 }
-.memberDialog {
+.memberDialog[open] {
   width: min(92vw, 44rem);
+}
+.memberDialog[open]:has(> .profile) {
   padding: 0;
-  overflow: auto;
+}
+.memberDialog .profileName {
+  flex: 1 1 8rem;
+}
+.memberDialog .largePortrait {
+  width: 3.25rem;
+  height: 3.25rem;
+  font-size: 1.35rem;
 }
 .profile[data-variant="dialog"] {
   border: 0;
@@ -367,9 +376,10 @@
   font-size: 0.8rem;
   color: var(--muted);
 }
-.dialogFooter {
-  margin-top: 1.15rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--outline);
-  font-size: 0.88rem;
+.profileLink {
+  display: inline-block;
+  padding-block: 0.3rem;
+  color: var(--primary-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
 }

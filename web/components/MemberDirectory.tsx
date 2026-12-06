@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, type MouseEvent } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { activityTimestamp } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
 import type { Session, Staff } from "@/lib/types";
 import { Dialog } from "./Dialog";
+import { useDutyClock } from "./SidebarDuty";
 import { VenueLabel } from "./VenueLabel";
 import { sessionsFor, shortTime } from "./client";
 import styles from "./MemberDirectory.module.css";
@@ -48,36 +49,49 @@ function searchableName(name: string) {
 
 const upcomingLimit = 5;
 
-function upcomingSessions(data: Schedule, member: Pick<Staff, "id">) {
+function memberDuties(data: Schedule, member: Member, now: number) {
   const staff = data.staffs.find((s) => s.id === member.id);
-  if (!staff) return { total: 0, items: [] as Session[], upcomingOnly: false };
-  const all = [...sessionsFor(data, staff)].sort(
+  const all = sessionsFor(data, staff).sort(
     (a, b) =>
       activityTimestamp(a.start_time) - activityTimestamp(b.start_time) ||
       a.id - b.id,
   );
-  const now = Date.now();
-  const future = all.filter((s) => activityTimestamp(s.end_time) >= now);
-  if (future.length > 0) {
-    return {
-      total: all.length,
-      items: future.slice(0, upcomingLimit),
-      upcomingOnly: future.length < all.length,
-    };
-  }
   return {
-    total: all.length,
-    items: all.slice(0, upcomingLimit),
-    upcomingOnly: false,
+    all,
+    upcoming: all.filter(
+      (session) => activityTimestamp(session.end_time) > now,
+    ),
   };
 }
 
-function MemberProfileBody({
+export function MemberDialog({
+  title,
+  close,
+  children,
+}: {
+  title: string;
+  close: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog
+      title={title}
+      close={close}
+      dismissOnBackdrop
+      className={styles.memberDialog}
+    >
+      {children}
+    </Dialog>
+  );
+}
+
+export function MemberProfileBody({
   member,
   ownStaffId,
   data,
   onOpenSession,
   variant = "page",
+  offline = false,
   onClose,
 }: {
   member: Member;
@@ -85,10 +99,19 @@ function MemberProfileBody({
   data?: Schedule;
   onOpenSession?: (session: Session) => void;
   variant?: "page" | "dialog";
+  offline?: boolean;
   onClose?: () => void;
 }) {
   const links = member.social_links;
-  const schedule = data ? upcomingSessions(data, member) : null;
+  const now = useDutyClock() || Date.now();
+  const schedule = data ? memberDuties(data, member, now) : null;
+  const showUpcoming =
+    variant === "dialog" || Boolean(schedule?.upcoming.length);
+  const items =
+    (showUpcoming ? schedule?.upcoming : schedule?.all)?.slice(
+      0,
+      upcomingLimit,
+    ) ?? [];
   return (
     <article className={styles.profile} data-variant={variant}>
       <div className={styles.identity}>
@@ -98,9 +121,14 @@ function MemberProfileBody({
           {member.headline?.trim() && (
             <p className={styles.headline}>{member.headline}</p>
           )}
+          {variant === "dialog" && !offline && (
+            <a className={styles.profileLink} href={`/members/${member.id}`}>
+              プロフィール詳細を見る
+            </a>
+          )}
         </div>
         <div className={styles.profileActions}>
-          {member.id === ownStaffId && (
+          {!offline && member.id === ownStaffId && (
             <a className={styles.edit} href="/profile">
               プロフィールを編集
             </a>
@@ -116,16 +144,18 @@ function MemberProfileBody({
         <section className={styles.scheduleSection} aria-label="直近の担当予定">
           <div className={styles.sectionHeader}>
             <h3>
-              {schedule.upcomingOnly ? "直近の担当予定" : "担当予定"}
-              {schedule.total > 0 && <small>（全{schedule.total}件）</small>}
+              {showUpcoming ? "直近の担当予定" : "担当予定"}
+              {schedule.all.length > 0 && (
+                <small>（担当総数{schedule.all.length}件）</small>
+              )}
             </h3>
             <a href={`/staff-detail?staff=${member.id}&date=all`}>
               担当表をすべて見る <span aria-hidden="true">→</span>
             </a>
           </div>
-          {schedule.items.length > 0 ? (
+          {items.length > 0 ? (
             <ul className={styles.shiftList}>
-              {schedule.items.map((session) => (
+              {items.map((session) => (
                 <li key={session.id} className={styles.shiftItem}>
                   <span className={styles.shiftWhen}>
                     <time dateTime={session.start_time}>
@@ -157,7 +187,13 @@ function MemberProfileBody({
                       </a>
                     )}
                     <div className={styles.shiftMeta}>
-                      {session.room && <VenueLabel room={session.room} compact />}
+                      {activityTimestamp(session.start_time) <= now &&
+                        now < activityTimestamp(session.end_time) && (
+                          <strong>進行中</strong>
+                        )}
+                      {session.room && (
+                        <VenueLabel room={session.room} compact />
+                      )}
                       {session.required_staff === -1 && <small>全員参加</small>}
                     </div>
                   </div>
@@ -166,7 +202,9 @@ function MemberProfileBody({
             </ul>
           ) : (
             <p className={styles.placeholder}>
-              現在割り当てられている担当予定はありません。
+              {schedule.all.length
+                ? "これ以降の担当予定はありません。"
+                : "現在割り当てられている担当予定はありません。"}
             </p>
           )}
         </section>
@@ -176,7 +214,11 @@ function MemberProfileBody({
         {member.bio?.trim() ? (
           <p>{member.bio}</p>
         ) : (
-          <p className={styles.placeholder}>自己紹介はまだありません。</p>
+          <p className={styles.placeholder}>
+            {offline
+              ? "自己紹介はオンラインで確認できます。"
+              : "自己紹介はまだありません。"}
+          </p>
         )}
       </div>
       {links && (links.github || links.linkedin || links.slack) && (
@@ -201,13 +243,6 @@ function MemberProfileBody({
           )}
         </section>
       )}
-      {variant === "dialog" && (
-        <div className={styles.dialogFooter}>
-          <a href={`/members/${member.id}`}>
-            個別ページで開く <span aria-hidden="true">→</span>
-          </a>
-        </div>
-      )}
     </article>
   );
 }
@@ -217,26 +252,25 @@ export function MemberDirectory({
   ownStaffId,
   data,
   onOpenSession,
+  offline = false,
 }: {
   members: Member[];
   ownStaffId: number | null;
   data?: Schedule;
   onOpenSession?: (session: Session) => void;
+  offline?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const selectedParam = useSearchParams().get("member");
   const selectedMember = selectedParam
-    ? members.find((member) => String(member.id) === selectedParam) ?? null
+    ? (members.find((member) => String(member.id) === selectedParam) ?? null)
     : null;
   const query = searchableName(search);
   const matching = members.filter((member) =>
     searchableName(member.name).includes(query),
   );
 
-  function openMember(
-    event: MouseEvent<HTMLAnchorElement>,
-    member: Member,
-  ) {
+  function openMember(event: MouseEvent<HTMLAnchorElement>, member: Member) {
     if (
       event.metaKey ||
       event.ctrlKey ||
@@ -342,11 +376,9 @@ export function MemberDirectory({
         </div>
       )}
       {selectedMember && (
-        <Dialog
+        <MemberDialog
           title={selectedMember.name.trim() || "メンバー詳細"}
           close={closeMember}
-          dismissOnBackdrop
-          className={styles.memberDialog}
         >
           <MemberProfileBody
             member={selectedMember}
@@ -354,9 +386,10 @@ export function MemberDirectory({
             data={data}
             onOpenSession={onOpenSession}
             variant="dialog"
+            offline={offline}
             onClose={closeMember}
           />
-        </Dialog>
+        </MemberDialog>
       )}
     </div>
   );

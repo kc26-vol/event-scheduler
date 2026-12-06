@@ -207,6 +207,8 @@ async function dispatch(
           headers,
         });
       }
+      if (new URL(req.url).searchParams.get("view") === "members")
+        return Response.json(view(participantRows(rows, null)), { headers: fetchedAt });
       return Response.json(admin
         ? view(rows, "event", { includeAdminAssignmentConstraints: true })
         : view(participantRows(rows, account.staff_id)), { headers: fetchedAt });

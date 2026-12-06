@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { DutyTimeline } from "./DutyTimeline";
+import { PersonalDutyTimeline } from "./PersonalDutyTimeline";
 import { SidebarDuty, useDutyClock } from "./SidebarDuty";
 import { VenueLabel } from "./VenueLabel";
 import { useEffect, useState, useCallback, useRef } from "react";
@@ -252,9 +253,12 @@ export default function Workspace({
       onRefresh={() => task(load, "更新しました")}
       admin={admin}
       online={online}
+      memberSchedule={data}
+      ownStaffId={previewMode ? null : staffId}
       offlineShell={offlineShell}
       preview={!!previewMode && !offlineShell}
       lastSync={savedAt}
+      identity={path === "/" && own ? <StaffChip staff={own} /> : undefined}
       sidebarDuty={<SidebarDuty sessions={ownSessions} now={now} />}
     >
       {((admin && (adminArea || path === "/")) || previewMode) &&
@@ -320,6 +324,7 @@ export default function Workspace({
           />
         ) : (
           <MemberDirectory
+            offline={offlineShell || !online}
             members={data.staffs}
             ownStaffId={previewMode ? null : staffId}
             data={data}
@@ -382,16 +387,13 @@ export default function Workspace({
           {!data.maps.length && <p>会場地図はまだ登録されていません。</p>}
         </section>
       ) : path === "/" ? (
-        <DutyTimeline
-          className={homeStyles.duties}
+        <PersonalDutyTimeline
           data={data}
           sessions={ownSessions}
-          heading="自分の担当"
           emptyMessage={offlineShell || !online ? "保存されている担当はありません。" : "自分の担当はまだありません。"}
           now={now}
           open={setDetail}
           staffId={staffId}
-          autoFocus
         />
       ) : personal || roster ? (
         <>

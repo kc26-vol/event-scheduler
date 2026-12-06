@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { Staff } from "@/lib/types";
+import { useMemberPreview } from "./MemberPreview";
 import styles from "./StaffChip.module.css";
 
 export function StaffChip({
@@ -21,9 +22,30 @@ export function StaffChip({
   removeLabel?: string;
   removeDisabled?: boolean;
 }) {
+  const preview = useMemberPreview();
   const [failedPhoto, setFailedPhoto] = useState("");
   const photo = staff.photo || "";
   const target = href ?? `/members/${staff.id}`;
+  const profileLink =
+    target === `/members/${staff.id}` && preview
+      ? {
+          "aria-haspopup": "dialog" as const,
+          onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
+            if (
+              event.defaultPrevented ||
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            event.preventDefault();
+            event.currentTarget.focus({ preventScroll: true });
+            preview(staff);
+          },
+        }
+      : {};
   const content = (
     <>
       <span className={styles.icon} aria-hidden="true">
@@ -46,7 +68,7 @@ export function StaffChip({
   if (onRemove) {
     return (
       <span className={styles.chip} data-warning={warning || undefined}>
-        <a className={styles.link} href={target}>
+        <a className={styles.link} href={target} {...profileLink}>
           {content}
         </a>
         <button
@@ -67,6 +89,7 @@ export function StaffChip({
     <a
       className={styles.chip}
       href={target}
+      {...profileLink}
       data-warning={warning || undefined}
     >
       {content}

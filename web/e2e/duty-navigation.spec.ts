@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import type { Schedule } from "../lib/db";
 import { test, expect } from "./fixture";
 
@@ -13,42 +14,222 @@ test(
   },
 );
 
+async function loadPersonalDuties(page: Page) {
+  await page.route("**/api/workspace", async (route) => {
+    const response = await route.fetch();
+    const data: Schedule = await response.json();
+    data.staffs.push({ ...data.staffs[0], id: 6, name: "検証 灯", photo: "" });
+    const assignments = [
+      [1, 1],
+      [2, 1],
+      [3, 1],
+      [3, 2],
+      [3, 3],
+      [3, 4],
+      [3, 5],
+      [3, 6],
+      [4, 4],
+    ];
+    data.assignments = assignments.map(([session_id, staff_id], i) => ({
+      id: i + 1,
+      session_id,
+      staff_id,
+      role: "session",
+    }));
+    // The final duty reaches this member through an all-hands event.
+    data.sessions.find((s) => s.id === 5)!.required_staff = -1;
+    await route.fulfill({ response, json: data });
+  });
+}
+
 test(
-  "personal duties follow the event clock and room links preserve the selected shift",
+  "personal duties follow the event clock without overriding a manually selected day",
   { tag: ["@desktop", "@mobile"] },
   async ({ page }) => {
+    await loadPersonalDuties(page);
+    const time = new Date("2026-12-07T09:59:50+09:00");
+    await page.clock.install({ time });
+    await page.clock.setSystemTime(time);
+    await page.goto("/");
+    const home = page.getByRole("region", { name: "自分の担当", exact: true });
+    const days = home.getByRole("navigation", { name: "担当日" });
+    const current = home.locator('article[data-duty="2"]');
+    const next = home.locator('article[data-duty="3"]');
+    await expect(days.getByRole("button", { name: /12\/7/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(current).toHaveAttribute("data-state", "current");
+    await expect(current).toContainText("進行中");
+    await expect(current).toBeInViewport();
+    await expect(next).toHaveAttribute("data-state", "next");
+    await expect(home.getByText("空き 30分")).toBeVisible();
+    await expect(home.getByText(/2件.*計.*1時間50分/)).toBeVisible();
+
+    const lastDay = days.getByRole("button", { name: /12\/9/ });
+    await lastDay.click();
+    await page.clock.fastForward(30_000);
+    await expect(lastDay).toHaveAttribute("aria-pressed", "true");
+    await expect(home.locator('article[data-duty="5"]')).toContainText(
+      "全員参加",
+    );
+    await expect(current).toHaveCount(0);
+    await home.getByRole("button", { name: "現在位置へ" }).click();
+    await expect(current).toHaveAttribute("data-state", "past");
+    await expect(next).toContainText("あと30分");
+    await expect(next).toBeInViewport();
+    await next.getByRole("link", { name: "交流ルーム" }).click();
+    await expect(page).toHaveURL(/roster\?from=3$/);
+    await expect(page.locator('[data-duty="3"]')).toContainText("自分の担当");
+  },
+);
+
+test(
+  "home centers the current duty beneath the pinned day bar only on entry",
+  { tag: ["@desktop", "@mobile"] },
+  async ({ page }) => {
+    let revisedTitle = false;
     await page.route("**/api/workspace", async (route) => {
       const response = await route.fetch();
       const data: Schedule = await response.json();
-      data.assignments = [1, 2, 3, 5].map((session_id, i) => ({
-        id: i + 1,
-        session_id,
+      const slotTime = (slot: number) =>
+        `2026-12-07T${String(8 + Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
+      data.sessions = Array.from({ length: 24 }, (_, i) => ({
+        ...data.sessions[0],
+        id: 100 + i,
+        title:
+          revisedTitle && i === 11 ? "再取得した担当" : `検証担当 ${i + 1}`,
+        start_time: slotTime(i),
+        end_time: slotTime(i + 1),
+        required_staff: 1,
+      }));
+      data.assignments = data.sessions.map(({ id }) => ({
+        id,
+        session_id: id,
         staff_id: 1,
         role: "session",
       }));
       await route.fulfill({ response, json: data });
     });
-    await page.clock.install({ time: new Date("2026-12-07T09:59:50+09:00") });
-    await page.clock.setSystemTime(new Date("2026-12-07T09:59:50+09:00"));
+    const time = new Date("2026-12-07T13:29:50+09:00");
+    await page.clock.install({ time });
+    await page.clock.setSystemTime(time);
     await page.goto("/");
-    const before = page
-      .getByRole("article")
-      .filter({ hasText: "コミュニティ活動の始め方" });
-    const next = page
-      .getByRole("article")
-      .filter({ hasText: "チームで進める開発" });
-    await expect(before).toContainText("進行中");
-    await expect(next).toContainText("次");
-    await expect(page.getByText("空き 30分")).toBeVisible();
-    await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue(
-      "2026-12-07",
+    const home = page.getByRole("region", { name: "自分の担当", exact: true });
+    const current = home.locator('article[data-duty="110"]');
+    const following = home.locator('article[data-duty="111"]');
+    const bar = home.getByRole("navigation", { name: "担当日" }).locator("..");
+    await expect(current).toHaveAttribute("data-state", "current");
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(0);
+    await expect
+      .poll(async () => {
+        const row = await current.boundingBox();
+        const toolbar = await bar.boundingBox();
+        if (!row || !toolbar) return Infinity;
+        const viewportHeight = await page.evaluate(() => window.innerHeight);
+        const center = (toolbar.y + toolbar.height + viewportHeight) / 2;
+        return Math.abs(row.y + row.height / 2 - center);
+      })
+      .toBeLessThan(12);
+
+    const manualPosition = await page.evaluate(() => {
+      window.scrollBy({ top: -window.innerHeight, behavior: "instant" });
+      return window.scrollY;
+    });
+    await expect(current).not.toBeInViewport();
+    await page.clock.fastForward(30_000);
+    await expect(following).toHaveAttribute("data-state", "current");
+    expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
+      manualPosition,
+      0,
     );
-    await page.clock.fastForward(30000);
-    await expect(before).not.toContainText("進行中");
-    await expect(next).toContainText("あと30分");
-    await next.locator('a[href*="/roster"]').click();
-    await expect(page).toHaveURL(/roster\?from=3$/);
-    await expect(page.locator('[data-duty="3"]')).toContainText("自分の担当");
+
+    revisedTitle = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(following).toContainText("再取得した担当");
+    expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
+      manualPosition,
+      0,
+    );
+  },
+);
+
+test(
+  "opening home between duty days selects the next all-hands duty, then shows the final day after it ends",
+  { tag: ["@desktop", "@mobile"] },
+  async ({ page }) => {
+    await loadPersonalDuties(page);
+    await page.clock.setFixedTime(new Date("2026-12-08T09:00:00+09:00"));
+    await page.goto("/");
+    const home = page.getByRole("region", { name: "自分の担当", exact: true });
+    const lastDay = home.getByRole("button", { name: /12\/9/ });
+    const finalDuty = home.locator('article[data-duty="5"]');
+    await expect(lastDay).toHaveAttribute("aria-pressed", "true");
+    await expect(finalDuty).toHaveAttribute("data-state", "next");
+    await expect(finalDuty).toContainText("全員参加");
+    await expect(finalDuty).toBeInViewport();
+    await page.clock.setFixedTime(new Date("2026-12-10T09:00:00+09:00"));
+    await page.reload();
+    await expect(lastDay).toHaveAttribute("aria-pressed", "true");
+    await expect(finalDuty).toHaveAttribute("data-state", "past");
+    await expect(home.getByText("これ以降の担当はありません。")).toBeVisible();
+    await expect(home.getByRole("button", { name: "現在位置へ" })).toHaveCount(
+      0,
+    );
+  },
+);
+
+test(
+  "co-worker chips preview the chosen member and restore the duty row on close",
+  { tag: ["@desktop", "@mobile", "@webkit"] },
+  async ({ page }) => {
+    await loadPersonalDuties(page);
+    await page.clock.setFixedTime(new Date("2026-12-07T10:15:00+09:00"));
+    await page.goto("/");
+    const home = page.getByRole("region", { name: "自分の担当", exact: true });
+    const row = home.locator('article[data-duty="3"]');
+    const team = row.getByRole("group", { name: "一緒に入るメンバー" });
+    await expect(team).toContainText("w/");
+    await expect(team.getByRole("link", { name: /検証 花子/ })).toHaveCount(0);
+    await expect(team.getByRole("link")).toHaveCount(4);
+    await team.getByRole("button", { name: "ほか1人" }).click();
+    await expect(team.getByRole("link")).toHaveCount(5);
+    const withPhoto = team.getByRole("link", { name: /検証 海/ });
+    const fallback = team.getByRole("link", { name: /検証 太郎/ });
+    await expect(withPhoto.locator("img")).toHaveAttribute(
+      "src",
+      "/uploads/e2e-avatar.png",
+    );
+    await expect(fallback.locator('[aria-hidden="true"]')).toHaveText("検");
+
+    await withPhoto.scrollIntoViewIfNeeded();
+    await withPhoto.focus();
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    await withPhoto.click();
+    const member = page.getByRole("dialog", { name: "検証 海", exact: true });
+    await expect(member).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(
+      member.getByRole("region", { name: "直近の担当予定" }),
+    ).toContainText("オープンソースの交流会");
+    await member.getByRole("button", { name: "閉じる" }).click();
+    await expect(member).toHaveCount(0);
+    await expect(withPhoto).toBeFocused();
+    await expect(row).toBeInViewport();
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeCloseTo(scrollBefore, 0);
+
+    await fallback.click();
+    const other = page.getByRole("dialog", { name: "検証 太郎", exact: true });
+    await expect(other).toContainText("会場の案内を担当します。");
+    await other.getByRole("link", { name: "プロフィール詳細を見る" }).click();
+    await expect(page).toHaveURL(/\/members\/2$/);
+    await expect(
+      page.getByRole("heading", { name: "検証 太郎", exact: true }),
+    ).toBeVisible();
   },
 );
 

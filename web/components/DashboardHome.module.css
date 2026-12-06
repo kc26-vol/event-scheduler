@@ -5,7 +5,6 @@
   margin-bottom: 1.4rem;
 }
 
-.duties,
 .todoCard {
   min-width: 0;
   margin: 0;
@@ -13,22 +12,6 @@
   border-radius: 14px;
   background: var(--surface);
   box-shadow: var(--card-shadow);
-}
-
-.duties {
-  padding: clamp(1rem, 2.1vw, 1.55rem);
-}
-
-.duties > h2 {
-  margin: 0 0 0.75rem;
-}
-
-.duties > p:last-child {
-  margin-bottom: 0;
-  color: var(--muted);
-}
-
-.todoCard {
   width: min(100%, 52rem);
   --gutter: clamp(1rem, 2.1vw, 1.55rem);
   padding: 0 var(--gutter);
