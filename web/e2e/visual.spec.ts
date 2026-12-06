@@ -20,7 +20,10 @@ test(
   async ({ page, isMobile }) => {
     await page.goto("/");
     const todos = page.getByRole("region", { name: "TODO一覧", exact: true });
-    await expect(page.getByRole("heading", { name: "活動日程" })).toBeVisible();
+    const duties = page.getByRole("region", { name: "自分の担当", exact: true });
+    await expect(duties.getByRole("heading", { name: "自分の担当" })).toBeVisible();
+    await expect(duties.getByText("自分の担当はまだありません。", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /活動日程|ボランティア活動予定/ })).toHaveCount(0);
     await expect(todos).toHaveCount(0);
     if (isMobile)
       await page.getByRole("button", { name: "メニュー", exact: true }).click();
@@ -81,6 +84,26 @@ test(
       await expect(page).toHaveURL(/\/shift-preferences\?section=availability$/);
       await page.setViewportSize(viewport);
     }
+  },
+);
+
+test(
+  "an empty event calendar shows the waiting state in the TODO list and the preference editor",
+  { tag: "@desktop" },
+  async ({ page }) => {
+    await page.route("**/api/workspace", async (route) => {
+      const response = await route.fetch();
+      const schedule = await response.json();
+      await route.fulfill({ response, json: { ...schedule, eventDays: [], sessions: [] } });
+    });
+    await page.goto("/todos");
+    const shifts = page.getByRole("region", { name: "セッション希望", exact: true });
+    await expect(shifts.getByText("開催日はまだ登録されていません。")).toBeVisible();
+    await expect(shifts.getByRole("link")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /プロフィール画像/ })).toBeVisible();
+    await page.goto("/shift-preferences?section=availability");
+    await expect(page.getByText("開催日はまだ登録されていません。")).toBeVisible();
+    await expect(page.getByRole("group", { name: "日ごとの活動希望" })).toHaveCount(0);
   },
 );
 

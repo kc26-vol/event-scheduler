@@ -1780,6 +1780,11 @@ try {
         .getByRole("option", { name: "Crew" })
         .waitFor({ state: "attached" });
       assert.equal(await page.locator('a[href="/todos"]').count(), 0);
+      const legacySchedule = await page.goto(url + "/?staff=" + who.id);
+      assert.equal(legacySchedule?.fromServiceWorker(), true);
+      const selectedStaff = page.getByRole("combobox", { name: "表示するスタッフ" });
+      await selectedStaff.locator("option:checked").filter({ hasText: "Crew" }).waitFor({ state: "attached" });
+      assert.equal(await selectedStaff.inputValue(), String(who.id));
       console.log(
         "Chrome email sign-in, legacy registration links, staff-only access, timetable and first offline staff-page visit passed.",
       );

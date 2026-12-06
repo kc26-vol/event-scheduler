@@ -18,9 +18,35 @@ test.beforeEach(async ({ page }) => {
 });
 
 test(
+  "the timetable opens on the event-local day and its room links keep the day being viewed",
+  { tag: ["@desktop", "@mobile"] },
+  async ({ page }) => {
+    await page.goto("/schedule");
+    const day = page.getByRole("combobox", { name: "日程" });
+    await expect(page.getByRole("heading", { name: "ボランティア活動予定" })).toBeVisible();
+    await expect(day).toHaveValue(""); // The fixture starts before the event.
+    await page.clock.setFixedTime(new Date("2026-12-06T15:05:00Z"));
+    await page.reload();
+    await expect(day).toHaveValue("2026-12-07");
+    await expect(page.getByRole("button", { name: /チームで進める開発/ })).toContainText("未配置");
+    await expect(page.getByRole("button", { name: /コミュニティ活動の始め方/ })).toContainText("検証 花子");
+    await day.selectOption("2026-12-08");
+    await expect(page.getByRole("button", { name: /オープンソースの交流会/ })).toContainText("配置不要");
+
+    await day.selectOption("2026-12-09");
+    await page.getByRole("link", { name: "メインホール", exact: true }).click();
+    await expect(page).toHaveURL(/\/rooms\/1\/roster\?date=2026-12-09$/);
+    await expect(day).toHaveValue("2026-12-09");
+    await expect(page.locator("article[data-duty]")).toHaveCount(1);
+    await expect(page.locator("article[data-duty]")).toContainText("次の活動につなげる");
+  },
+);
+
+test(
   "shared timetable filters survive reload and preserve a staff member's day without duties",
   { tag: ["@desktop", "@mobile"] },
   async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-12-07T09:00:00+09:00"));
     await page.goto("/schedule?staff=1&date=2026-12-07#grid");
     const day = page.getByRole("combobox", { name: "日程" });
     const staff = page.getByRole("combobox", { name: "スタッフで強調表示" });
@@ -38,6 +64,7 @@ test(
     await expect(page.locator("article[data-duty]")).toHaveCount(0);
     await page.goBack();
     await page.getByRole("button", { name: "絞り込みを解除" }).click();
+    await page.reload();
     await expect(day).toHaveValue("");
     await expect(staff).toHaveValue("0");
     await staff.selectOption("1");

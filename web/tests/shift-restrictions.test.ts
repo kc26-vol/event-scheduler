@@ -195,6 +195,67 @@ test("invalid dates and day-scoped bulk deletion never remove assignments", asyn
   );
 });
 
+test("bulk unassignment only clears the confirmed group, category or overall day", async (t) => {
+  const { env, admin, staff } = await setup(t);
+  const db = env.DB;
+  await db.batch([
+    db.prepare("INSERT INTO session_groups(id,label) VALUES(1,'Program')"),
+    db.prepare("UPDATE sessions SET group_id=1 WHERE id IN (1,2)"),
+    db.prepare(
+      "UPDATE sessions SET start_time='2026-08-02T13:00',end_time='2026-08-02T14:00' WHERE id=2",
+    ),
+    db.prepare("UPDATE sessions SET category='tech' WHERE id IN (2,3)"),
+    db.prepare("UPDATE sessions SET category='overall' WHERE id=4"),
+    db.prepare(
+      "INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id,category) VALUES(5,'Day two','','2026-08-02T14:00','2026-08-02T15:00',1,'overall')",
+    ),
+    db.prepare(
+      "INSERT INTO assignments(id,session_id,staff_id) SELECT id,id,1 FROM sessions",
+    ),
+  ]);
+  const path = "/api/assignments/clear";
+  const remaining = async () =>
+    (
+      await db
+        .prepare("SELECT id FROM assignments ORDER BY id")
+        .all<{ id: number }>()
+    ).results.map((row) => row.id);
+  const group = { group_id: 1, assignment_ids: [1, 2] };
+  assert.equal((await staff(path, "POST", group)).status, 403);
+  assert.equal(
+    (await admin(path, "POST", { assignment_ids: [1] })).status,
+    400,
+  );
+  // A changed selection, including an ID from another group, cannot partially clear the group.
+  assert.equal(
+    (await admin(path, "POST", { ...group, assignment_ids: [1, 3] })).status,
+    409,
+  );
+  assert.equal(
+    (await admin(path, "POST", { ...group, assignment_ids: [1] })).status,
+    409,
+  );
+  assert.deepEqual(await remaining(), [1, 2, 3, 4, 5]);
+  assert.equal((await admin(path, "POST", group)).status, 204);
+  assert.deepEqual(await remaining(), [3, 4, 5]);
+  assert.equal(
+    (await admin(path, "POST", { category: "tech", assignment_ids: [3] }))
+      .status,
+    204,
+  );
+  const overall = { category: "overall", assignment_ids: [4] };
+  assert.equal((await admin(path, "POST", overall)).status, 400);
+  assert.equal(
+    (await admin(path + "?target_date=2026-08-02", "POST", overall)).status,
+    409,
+  );
+  assert.equal(
+    (await admin(path + "?target_date=2026-08-01", "POST", overall)).status,
+    204,
+  );
+  assert.deepEqual(await remaining(), [5]);
+});
+
 test("a simultaneous assignment and exclusion cannot both be saved", async (t) => {
   const { env, admin } = await setup(t);
   const [assignment, exclusion] = await Promise.all([

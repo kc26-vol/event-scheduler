@@ -77,13 +77,13 @@ test(
       );
       const original = await volunteerAnswers(staff.request);
       const home = await staff.newPage();
-      const duty = home.getByRole("article").filter({
+      const duties = home.getByRole("region", { name: "自分の担当", exact: true });
+      const duty = duties.getByRole("article").filter({
         has: home.getByRole("button", { name: shiftTitle, exact: true }),
       });
-      // Wait for the schedule before asserting the absence of a duty.
-      const agenda = home.getByRole("heading", { name: "活動日程" });
+      const noDuties = duties.getByText("自分の担当はまだありません。", { exact: true });
       await home.goto("/");
-      await expect(agenda).toBeVisible();
+      await expect(noDuties).toBeVisible();
       await expect(duty).toHaveCount(0);
 
       info.annotations.push({ type: cleanupTag });
@@ -96,6 +96,7 @@ test(
       await expect(
         home.getByRole("heading", { name: "自分の担当" }),
       ).toBeVisible();
+      await expect(noDuties).toHaveCount(0);
       await expect(duty).toContainText("2026-12-09");
       await expect(duty).toContainText("14:00 – 14:50");
       await expect(
@@ -109,7 +110,7 @@ test(
       ).toBeVisible();
       await expect(remove).toHaveCount(0);
       await home.reload();
-      await expect(agenda).toBeVisible();
+      await expect(noDuties).toBeVisible();
       await expect(duty).toHaveCount(0);
       expect(await volunteerAnswers(staff.request)).toEqual(original);
     } finally {

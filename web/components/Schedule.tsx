@@ -283,7 +283,7 @@ export function Timetable({
                   <th scope="col">開始</th>
                   {rooms.map((r) => (
                     <th scope="col" key={r.id}>
-                      <a href={"/rooms/" + r.id + "/roster"} title={r.name}>
+                      <a href={`/rooms/${r.id}/roster?date=${day}`} title={r.name}>
                         <VenueLabel room={r} />
                       </a>
                     </th>
@@ -340,7 +340,10 @@ export function Timetable({
                                     <span>{session.title}</span>
                                     <small>
                                       ～{shortTime(session.end_time)}　
-                                      {team(data, session) || category?.label}
+                                      {team(data, session) ||
+                                        [session.required_staff === 0 ? "配置不要" : "未配置", category?.label]
+                                          .filter(Boolean)
+                                          .join(" · ")}
                                     </small>
                                   </button>
                                 )}

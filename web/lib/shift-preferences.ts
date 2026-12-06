@@ -127,7 +127,7 @@ const timeRanges = `SELECT json_group_array(json_array(d.id,d.event_date,d.answe
 export async function memberTodoCount(db: D1Database, staffId: number | null) {
   if (staffId === null) return 0;
   const row = await db.prepare(`WITH ${staffPreferenceHoursCtes}
-    SELECT st.bio,st.photo,CASE WHEN ${staffOpen} THEN
+    SELECT st.bio,st.photo,CASE WHEN ${staffOpen} AND EXISTS (SELECT 1 FROM event_days) THEN
       (NOT ${completedAvailabilitySql("st.id")}) +
       (SELECT count(*) FROM event_days d WHERE
         EXISTS (SELECT 1 FROM sessions s WHERE s.event_date=d.date AND ${requestableSessionSql})

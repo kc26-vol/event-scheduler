@@ -95,7 +95,7 @@ export default function StaffDirectoryAdmin({
                   <th scope="row">
                     <a
                       className={styles.identity}
-                      href={"/staffs/" + person.id}
+                      href={"/staff-detail?staff=" + person.id}
                       aria-label={person.name + "の担当表"}
                       title={person.name + "の担当表"}
                     >
@@ -185,7 +185,7 @@ export default function StaffDirectoryAdmin({
                 編集
               </button>
             )}
-            <a className="button light" href={"/staffs/" + actions.id}>
+            <a className="button light" href={"/staff-detail?staff=" + actions.id}>
               担当表を開く
             </a>
             {actions.name !== "全体" && (

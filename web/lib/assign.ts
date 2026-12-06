@@ -51,6 +51,26 @@ export function isWithinAvailability(
 }
 
 type Pair = { session_id: number; staff_id: number; role: string };
+export type AssignmentScope = { group_id: number } | { category: string };
+
+export function scopedAssignmentIds(
+  data: Schedule,
+  scope: AssignmentScope,
+  date: string | null,
+) {
+  const sessions = data.sessions.filter(
+    (s) =>
+      (!date || s.start_time.startsWith(date)) &&
+      ("group_id" in scope
+        ? s.group_id === scope.group_id
+        : s.category === scope.category),
+  );
+  const sessionIds = new Set(sessions.map((s) => s.id));
+  return data.assignments
+    .filter((a) => sessionIds.has(a.session_id))
+    .map((a) => a.id);
+}
+
 type Options = {
   target_date?: string;
   session_ids?: number[];

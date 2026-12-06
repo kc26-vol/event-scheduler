@@ -12,6 +12,8 @@ import { englishLabel } from "@/lib/english-label";
 import {
   isWithinAvailability,
   manualCandidates,
+  scopedAssignmentIds,
+  type AssignmentScope,
   type ManualCandidate,
   type plan,
 } from "@/lib/assign";
@@ -23,6 +25,8 @@ type Props = {
   path: string;
   data: Schedule;
   sessions?: Session[];
+  scope?: AssignmentScope;
+  selectedDay?: string;
   task: Task;
   admin: boolean;
 };
@@ -122,7 +126,8 @@ export default function Operations(props: Props) {
       const v = form(e);
       act(() => fn(v));
     };
-  const day = dates.includes(date) ? date : (dates[0] ?? "");
+  const day =
+    props.selectedDay ?? (dates.includes(date) ? date : (dates[0] ?? ""));
   const daySessions = targetSessions.filter((s) =>
     s.start_time.startsWith(day),
   );
@@ -144,6 +149,18 @@ export default function Operations(props: Props) {
       : candidateSet.confirmed
     : [];
   const targetDateQuery = "?target_date=" + encodeURIComponent(day);
+  const scope = props.scope;
+  const clearDay =
+    scope && "category" in scope && scope.category === "overall" ? day : null;
+  const clearIds = scope ? scopedAssignmentIds(data, scope, clearDay) : [];
+  const scopeName = !scope
+    ? ""
+    : "group_id" in scope
+      ? data.groups.find((g) => g.id === scope.group_id)?.label
+      : clearDay
+        ? "全体活動"
+        : (data.categories.find((c) => c.key === scope.category)?.label ??
+          scope.category);
   return (
     <section className="operations">
       {failure && <p role="alert">{failure}</p>}
@@ -156,10 +173,14 @@ export default function Operations(props: Props) {
           </p>
           <form
             onSubmit={onForm(async (b) => {
-              const ids = daySessions
-                .filter((s) => subset === null || subset.includes(s.id))
-                .map((s) => s.id);
-              if (!ids.length) throw Error("セッションがありません");
+              const ids =
+                subset === null
+                  ? undefined
+                  : daySessions
+                      .filter((s) => subset.includes(s.id))
+                      .map((s) => s.id);
+              if (!day || ids?.length === 0)
+                throw Error("セッションがありません");
               const r = await api<ReturnType<typeof plan>["report"]>(
                 "/api/assignments/auto-assign",
                 "POST",
@@ -183,22 +204,24 @@ export default function Operations(props: Props) {
               );
             })}
           >
-            <label>
-              対象日
-              <select
-                required
-                value={day}
-                onChange={(e) => {
-                  setDate(e.target.value);
-                  setSelection(null);
-                  setSubset(null);
-                }}
-              >
-                {dates.map((d) => (
-                  <option key={d}>{d}</option>
-                ))}
-              </select>
-            </label>
+            {props.selectedDay === undefined && (
+              <label>
+                対象日
+                <select
+                  required
+                  value={day}
+                  onChange={(e) => {
+                    setDate(e.target.value);
+                    setSelection(null);
+                    setSubset(null);
+                  }}
+                >
+                  {dates.map((d) => (
+                    <option key={d}>{d}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               <input
                 type="checkbox"
@@ -232,6 +255,9 @@ export default function Operations(props: Props) {
               <input name="fill_only" type="checkbox" defaultChecked />
               現在の配置を維持して不足分を補う
             </label>
+            {scope && subset === null && (
+              <p>対象日の全カテゴリを自動配置します。</p>
+            )}
             <button
               disabled={
                 !day ||
@@ -242,6 +268,36 @@ export default function Operations(props: Props) {
               自動配置を実行
             </button>
           </form>
+          {scope && scopeName && (
+            <button
+              type="button"
+              className="light"
+              disabled={!clearIds.length}
+              onClick={() => {
+                if (
+                  confirm(
+                    `${scopeName}（${clearDay ?? "全日程"}）のスタッフ配置${clearIds.length}件をすべて解除しますか？`,
+                  )
+                ) {
+                  void act(
+                    () =>
+                      api(
+                        "/api/assignments/clear" +
+                          (clearDay ? targetDateQuery : ""),
+                        "POST",
+                        {
+                          ...scope,
+                          assignment_ids: clearIds,
+                        },
+                      ),
+                    "配置を一括解除しました",
+                  );
+                }
+              }}
+            >
+              {scopeName}（{clearDay ?? "全日程"}）の配置を一括解除
+            </button>
+          )}
           <button
             className="light"
             onClick={() =>
@@ -464,55 +520,6 @@ export default function Operations(props: Props) {
             </label>
             <button>復元</button>
           </form>
-          <h2>connpass テンプレート</h2>
-          <div className="actions">
-            <button
-              className="light"
-              onClick={() =>
-                show(
-                  data.sessions
-                    .map(
-                      (s) =>
-                        "| " +
-                        s.start_time.slice(0, 10) +
-                        " " +
-                        shortTime(s.start_time) +
-                        " | " +
-                        s.title +
-                        " | " +
-                        s.speaker +
-                        " | " +
-                        (s.room?.name || "") +
-                        " |",
-                    )
-                    .join("\n"),
-                )
-              }
-            >
-              タイムテーブル
-            </button>
-            <button
-              className="light"
-              onClick={() =>
-                show(
-                  data.sessions
-                    .filter((s) => s.speaker)
-                    .map(
-                      (s) =>
-                        "### " +
-                        s.speaker +
-                        "\n" +
-                        s.speaker_org +
-                        "\n" +
-                        s.speaker_profile,
-                    )
-                    .join("\n\n"),
-                )
-              }
-            >
-              登壇者一覧
-            </button>
-          </div>
           <h2>データの初期化</h2>
           <form
             onSubmit={onForm(async (b) => {

@@ -18,7 +18,7 @@ export default async function Page({
   const path = "/" + (adminArea ? segments.slice(1) : segments).join("/");
   if (
     adminArea
-      ? !/^\/(|sessions(?:\/[1-9]\d*)?|staffing|volunteer-shifts|staffs|attendance|rooms|venue-maps|groups|categories|(?:groups\/\d+|categories\/[\w-]+|overall)\/(?:manage|assign)|algorithm|settings|backup|export|public-api)$/.test(
+      ? !/^\/(|sessions(?:\/[1-9]\d*)?|staffing|volunteer-shifts|staffs(?:\/[1-9]\d*)?|attendance|rooms|venue-maps|groups|categories|(?:groups\/\d+|categories\/[\w-]+|overall)\/(?:manage|assign)|algorithm|settings|backup|export|public-api)$/.test(
           path,
         )
       : !participantPage(path)
@@ -46,19 +46,23 @@ export default async function Page({
   if (adminArea && account.previewMode) return <ResumeAdministration />;
   if (adminArea && !admin) notFound();
   if (adminArea && path === "/") redirect("/admin/sessions");
-  // Session permalinks were shared by volunteer and administrative views.
-  // Keep an administrator's existing editing and requester tools on old links.
+  const legacyStaffSchedule =
+    !adminArea && path === "/" &&
+    typeof query.staff === "string" && /^[1-9]\d*$/.test(query.staff);
+  // Shared staff and session bookmarks lead administrators to the editor.
+  // The legacy home query always selected a person's read-only duty schedule.
   if (
-    admin &&
-    !adminArea &&
-    (path === "/attendance" || /^\/sessions\/[1-9]\d*$/.test(path))
+    legacyStaffSchedule ||
+    (admin && !adminArea &&
+      (path === "/attendance" || /^\/(?:sessions|staffs)\/[1-9]\d*$/.test(path)))
   ) {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
       if (typeof value === "string") search.append(key, value);
       else value?.forEach((item) => search.append(key, item));
     }
-    redirect("/admin" + path + (search.size ? "?" + search : ""));
+    const target = legacyStaffSchedule ? "/staff-detail" : "/admin" + path;
+    redirect(target + (search.size ? "?" + search : ""));
   }
   return (
     <Workspace

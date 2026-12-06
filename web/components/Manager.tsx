@@ -12,7 +12,7 @@ import CompactSessionTable from "./CompactSessionTable";
 import { CategoryDialog } from "./CategoryDialog";
 import StaffDirectoryAdmin from "./StaffDirectoryAdmin";
 import styles from "./CompactSessionTable.module.css";
-import { sessionKind, type Session } from "@/lib/types";
+import { sessionKind, type Session, type Staff } from "@/lib/types";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import type { Schedule } from "@/lib/db";
@@ -89,14 +89,29 @@ const defaults: Record<string, unknown> = {
 type Editor = Record<string, any>;
 const dynamicCats = [...BUILTIN_CATEGORIES.map((c) => c.key), "overall"];
 
+function editableValues(resource: string, row?: Editor): Editor {
+  const values: Editor = { ...defaults, ...row };
+  if (resource === "staffs") {
+    values.english_level = englishAnswer({
+      english_level: row?.english_level,
+      english_ok: row?.english_ok,
+    });
+    if (row?.skills)
+      values.skills = row.skills.map((s: { skill: string }) => s.skill).join(",");
+  }
+  return values;
+}
+
 export default function Manager({
   path,
+  initialStaff,
   data,
   task,
   feedback,
   clearFeedback,
 }: {
   path: string;
+  initialStaff?: Staff;
   data: Schedule;
   task: Task;
   feedback: ReactNode;
@@ -116,7 +131,9 @@ export default function Manager({
     "venue-maps": data.maps,
     sessions: data.sessions,
   };
-  const [edit, setEdit] = useState<Editor | null>(null),
+  const [edit, setEdit] = useState<Editor | null>(() =>
+      initialStaff ? editableValues("staffs", initialStaff) : null,
+    ),
     [query, setQuery] = useState(""),
     [pending, setPending] = useState(0),
     [extraSession, setExtraSession] = useState<Editor | null>(null),
@@ -127,7 +144,7 @@ export default function Manager({
     [sessionWritten, setSessionWritten] = useState(false);
   const preferencesId = useSearchParams().get("preferences");
   const staffPreferences =
-    resource === "staffs"
+    resource === "staffs" && !initialStaff
       ? data.staffs.find((person) => String(person.id) === preferencesId)
       : undefined;
   const extra: Editor | null = staffPreferences ?? extraSession;
@@ -173,20 +190,11 @@ export default function Manager({
     clearFeedback();
     sessionSaving.current = false;
     setSessionWritten(false);
-    const initial: Editor = { ...defaults, ...r };
-    if (resource === "staffs")
-      initial.english_level = englishAnswer({
-        english_level: r?.english_level,
-        english_ok: r?.english_ok,
-      });
+    const initial = editableValues(resource, r);
     if (!r && parts.length > 1) {
       if (parts[0] === "groups") initial.group_id = Number(parts[1]);
       else initial.category = parts[0] === "overall" ? "overall" : parts[1];
     }
-    if (r?.skills)
-      initial.skills = r.skills
-        .map((s: { skill: string }) => s.skill)
-        .join(",");
     setActionsRow(null);
     setEdit(initial);
     setExtraSession(null);
@@ -194,6 +202,7 @@ export default function Manager({
   function closeDialog() {
     if (busy) return;
     clearFeedback();
+    if (initialStaff) return window.location.replace("/admin/staffs");
     setEdit(null);
     setExtraSession(null);
     if (staffPreferences) {
@@ -277,7 +286,10 @@ export default function Manager({
     });
     // An acknowledged write stays locked even when the following workspace read failed.
     if (!wroteSession) sessionSaving.current = false;
-    if (good) setEdit(null);
+    if (good) {
+      if (initialStaff) window.location.replace("/admin/staffs");
+      else setEdit(null);
+    }
   }
   async function reloadSavedSession() {
     if (busy) return;

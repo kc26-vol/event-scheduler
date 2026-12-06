@@ -119,7 +119,7 @@ function MemberProfileBody({
               {schedule.upcomingOnly ? "直近の担当予定" : "担当予定"}
               {schedule.total > 0 && <small>（全{schedule.total}件）</small>}
             </h3>
-            <a href={`/staffs/${member.id}`}>
+            <a href={`/staff-detail?staff=${member.id}&date=all`}>
               担当表をすべて見る <span aria-hidden="true">→</span>
             </a>
           </div>

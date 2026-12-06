@@ -531,7 +531,7 @@ export default function DailyAttendanceCalendar({
                       <div className={styles.personHeader}>
                         <StaffChip
                           staff={row.staff}
-                          href={"/staffs/" + row.staff.id}
+                          href={`/staff-detail?staff=${row.staff.id}&date=${activeDate}`}
                         />
                         <StatusBadges row={row} />
                       </div>

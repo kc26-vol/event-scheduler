@@ -109,6 +109,23 @@ test(
   },
 );
 
+test(
+  "old shared staff links keep the requested member and date in the read-only schedule",
+  { tag: "@desktop" },
+  async ({ page }) => {
+    await page.goto("/?staff=2&date=2026-12-07#day");
+    await expect(page).toHaveURL(/\/staff-detail\?staff=2&date=2026-12-07#day$/);
+    await expect(page.getByRole("combobox", { name: "表示するスタッフ" })).toHaveValue("2");
+    await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue("2026-12-07");
+    await page.goto("/staffs/2");
+    await expect(page).toHaveURL(/\/staffs\/2$/);
+    await expect(page.getByRole("heading", { name: "担当一覧" })).toBeVisible();
+    await page.goto("/admin/staffs/2");
+    await expect(page.getByRole("dialog", { name: "編集" })).toHaveCount(0);
+    await expect(page.getByRole("table", { name: "スタッフ一覧" })).toHaveCount(0);
+  },
+);
+
 test.describe("existing admin bookmarks", () => {
   test.use({ storageState: ".e2e/admin.json" });
   test(
@@ -165,6 +182,70 @@ test.describe("existing admin bookmarks", () => {
 
 test.describe("partial automatic assignment", () => {
   test.use({ storageState: ".e2e/admin.json" });
+  test(
+    "a scoped page uses one date for the list and daily allocation, with a confirmed all-dates group clear",
+    { tag: "@desktop" },
+    async ({ page }) => {
+      await page.route("**/api/workspace", async (route) => {
+        const response = await route.fetch();
+        const data: Schedule = await response.json();
+        data.sessions.find((s) => s.id === 5)!.group_id = 2;
+        data.assignments = [3, 4, 5].map((session_id) => ({
+          id: session_id,
+          session_id,
+          staff_id: 1,
+          role: "session",
+        }));
+        await route.fulfill({ response, json: data });
+      });
+      await page.goto("/admin/groups/2/assign");
+      const date = page.getByRole("combobox", { name: "対象日" });
+      await expect(
+        page.getByRole("combobox", { name: "日程", exact: true }),
+      ).toHaveCount(0);
+      await date.selectOption("2026-12-09");
+      await expect(
+        page.getByRole("button", { name: "次の活動につなげる", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "チームで進める開発", exact: true }),
+      ).toHaveCount(0);
+      const autoPath = "/api/assignments/auto-assign";
+      await page.route("**" + autoPath, (route) =>
+        route.fulfill({
+          json: {
+            fully_assigned: 1,
+            total_sessions: 1,
+            assigned_slots: 1,
+            required_slots: 1,
+            understaffed: [],
+          },
+        }),
+      );
+      const auto = page.waitForRequest((r) => r.url().endsWith(autoPath));
+      await page.getByRole("button", { name: "自動配置を実行" }).click();
+      expect((await auto).postDataJSON()).toEqual({
+        target_date: "2026-12-09",
+        fill_only: true,
+      });
+      const clearPath = "/api/assignments/clear";
+      const clearRequests: unknown[] = [];
+      await page.route("**" + clearPath, (route) => {
+        clearRequests.push(route.request().postDataJSON());
+        return route.fulfill({ status: 204 });
+      });
+      const clear = page.getByRole("button", {
+        name: /全日程.*配置を一括解除/,
+      });
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await clear.click();
+      expect(clearRequests).toEqual([]);
+      page.once("dialog", (dialog) => dialog.accept());
+      await clear.click();
+      await expect(page.getByText("配置を一括解除しました")).toBeVisible();
+      expect(clearRequests).toEqual([{ group_id: 2, assignment_ids: [3, 5] }]);
+    },
+  );
   test(
     "sends only the checked sessions and resets the scope when changing days",
     { tag: "@desktop" },

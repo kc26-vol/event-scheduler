@@ -18,6 +18,8 @@ export function DutyTimeline({
   data,
   sessions,
   heading,
+  className = "",
+  emptyMessage = "担当はありません。",
   now,
   open,
   staffId,
@@ -29,6 +31,8 @@ export function DutyTimeline({
   data: Schedule;
   sessions: Session[];
   heading: string;
+  className?: string;
+  emptyMessage?: string;
   now: number;
   open: (s: Session) => void;
   staffId: number | null;
@@ -99,10 +103,10 @@ export function DutyTimeline({
     })
     .filter((group) => group.count > 0 || group.date === day);
   return (
-    <section className="duty-timeline" ref={list}>
+    <section className={`duty-timeline ${className}`.trim()} aria-label={heading} ref={list}>
       <h2>{heading}</h2>
       {!days.length ? (
-        <p>担当はありません。</p>
+        <p>{emptyMessage}</p>
       ) : (
         <>
           <div className="filters">
