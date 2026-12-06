@@ -120,6 +120,7 @@
   --person-col: 13.5rem;
   --slot-col: 3.35rem;
   --row-border: #d6e1ee;
+  isolation: isolate;
   overflow: auto;
   max-width: 100%;
   max-height: min(74svh, 48rem);
@@ -384,6 +385,7 @@
 
 .timelineTd {
   position: relative;
+  z-index: 0;
   height: 3.45rem;
   padding: 0 !important;
   background-color: #f8fafd;
@@ -398,6 +400,8 @@
 
 .track {
   position: relative;
+  z-index: 0;
+  isolation: isolate;
   width: 100%;
   height: 3.45rem;
   overflow: hidden;
