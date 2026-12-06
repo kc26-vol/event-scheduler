@@ -212,10 +212,18 @@ function preview(
     JSON.parse(r.operations),
     JSON.parse(r.planned_assignments),
   );
+  // Older revisions recorded the field diff and impact, without slot snapshots.
+  const stored = JSON.parse(r.review) as ChangeGroup[];
+  const withSlots = new Set(stored.filter((g) => g.slot).map((g) => g.key));
+  const comparable = plan.review.map((group) => {
+    if (withSlots.has(group.key)) return group;
+    const { slot, ...originalFields } = group;
+    return originalFields;
+  });
   return {
     ...plan,
     version: state.version,
-    changed: JSON.stringify(plan.review) !== r.review,
+    changed: JSON.stringify(comparable) !== r.review,
   };
 }
 export async function reviewProposal(

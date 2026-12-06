@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import type { reviewProposal, adminProposalList } from "@/lib/change-sets";
-import type { ChangeGroup } from "@/lib/change-plan";
+import { reviewBatches, type SlotGroup } from "@/lib/review-ranges";
+import { Group, SlotDiff, StaffDiff } from "./ReviewDiff";
 import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
 import styles from "./ChangeReview.module.css";
 type Detail = Awaited<ReturnType<typeof reviewProposal>>;
@@ -13,58 +14,6 @@ const dateTime = (s: string) =>
     timeStyle: "short",
     timeZone: "Asia/Tokyo",
   }).format(new Date(s.replace(" ", "T") + "Z"));
-function Group({
-  group,
-  current,
-}: {
-  group: ChangeGroup;
-  current?: ChangeGroup;
-}) {
-  return (
-    <section className={styles.group}>
-      <header>
-        <div>
-          <h3>{group.title}</h3>
-          <small>{group.context}</small>
-        </div>
-        {group.shortage && <strong className={styles.warning}>人員不足</strong>}
-      </header>
-      <table>
-        <caption className={styles.sr}>{group.title}の変更内容</caption>
-        <thead>
-          <tr>
-            <th>項目</th>
-            <th>変更前</th>
-            {current && <th>現在</th>}
-            <th>適用後</th>
-          </tr>
-        </thead>
-        <tbody>
-          {group.fields.map((f, i) => (
-            <tr key={i}>
-              <th scope="row">{f.label}</th>
-              <td data-label="変更前">{f.before ?? "—"}</td>
-              {current && (
-                <td data-label="現在">{current.fields[i]?.before ?? "—"}</td>
-              )}
-              <td data-label="適用後">{f.after ?? "解除・未設定"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {group.impact.length > 0 && (
-        <div className={styles.impact}>
-          <b>影響</b>
-          <ul>
-            {group.impact.map((v, i) => (
-              <li key={i}>{v}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </section>
-  );
-}
 export default function ChangeReview({
   title,
   detail: d,
@@ -77,7 +26,8 @@ export default function ChangeReview({
   const online = useWorkspaceConnection(),
     [busy, setBusy] = useState(false),
     [err, setErr] = useState(""),
-    [shortages, filter] = useState(false);
+    [shortages, filter] = useState(false),
+    [mode, setMode] = useState<"slots" | "staff" | "fields">("slots");
   const heading = d ? "変更案の確認" : "変更案";
   async function apply() {
     if (!d || busy) return;
@@ -104,6 +54,12 @@ export default function ChangeReview({
     }
   }
   const short = d?.groups.filter((g) => g.shortage).length ?? 0;
+  const visible = d?.groups.filter((g) => !shortages || g.shortage) ?? [];
+  const batches = reviewBatches(visible);
+  const hasSnapshots = d?.groups.some((g) => g.slot) && !d.conflict;
+  const slotBatches = batches.filter((batch): batch is SlotGroup[] =>
+    batch.every((g) => g.slot),
+  );
   return (
     <WorkspaceShell
       path={base}
@@ -143,6 +99,7 @@ export default function ChangeReview({
                     ? "旧版"
                     : "確認待ち"}
               </div>
+              <small>提案名</small>
               <h2>{d.summary}</h2>
               <p>
                 作成　{d.author} · {dateTime(d.created)}
@@ -179,15 +136,47 @@ export default function ChangeReview({
                 </label>
               )}
             </div>
-            {d.groups
-              .filter((g) => !shortages || g.shortage)
-              .map((g) => (
+            <h2>変更データの差分</h2>
+            <div className={styles.legend}>
+              <span className={styles.removed}>− 外れる値</span>
+              <span className={styles.added}>＋ 入る値</span>
+              <span>通常色は継続</span>
+            </div>
+            {hasSnapshots && (
+              <div
+                className={styles.modes}
+                aria-label="差分の表示形式"
+                role="group"
+              >
+                {(["slots", "staff", "fields"] as const).map((value, i) => (
+                  <button
+                    type="button"
+                    key={value}
+                    aria-pressed={mode === value}
+                    onClick={() => setMode(value)}
+                  >
+                    {["持ち場別", "担当者別", "項目別"][i]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {hasSnapshots && mode === "staff" && (
+              <StaffDiff batches={slotBatches} />
+            )}
+            {batches.map((batch) => {
+              const g = batch[0];
+              if (hasSnapshots && g.slot && mode !== "fields") {
+                if (mode === "staff") return null;
+                return <SlotDiff key={g.key} groups={batch as SlotGroup[]} />;
+              }
+              return batch.map((group) => (
                 <Group
-                  key={g.key}
-                  group={g}
-                  current={d.current.find((c) => c.key === g.key)}
+                  key={group.key}
+                  group={group}
+                  current={d.current.find((c) => c.key === group.key)}
                 />
-              ))}
+              ));
+            })}
             {d.groups.some(
               (g) =>
                 g.key.startsWith("sessions/") || g.key.startsWith("rooms/"),

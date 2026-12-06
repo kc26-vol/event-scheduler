@@ -210,7 +210,25 @@ test("ChatGPT OAuth, staging, immutable reviews and browser-only atomic Apply", 
   assert.equal((await apply(2, "")).status, 401);
   const details = () =>
     reviewProposal(env, 1, digest(admin.slice("es_session=".length)), id, 2);
-  assert.equal((await details()).groups[0].shortage, false);
+  const reviewed = (await details()).groups;
+  assert.equal(reviewed[0].shortage, false);
+  assert.deepEqual(
+    reviewed[0].slot?.before?.roster.map((p) => p.id),
+    [1],
+  );
+  assert.deepEqual(
+    reviewed[0].slot?.after.roster.map((p) => p.id),
+    [2],
+  );
+  // Replay an already-staged revision saved before roster snapshots existed.
+  const legacyReview = reviewed.map(({ slot, ...fields }) => fields);
+  await db
+    .prepare(
+      "UPDATE change_set_revisions SET review=? WHERE proposal=? AND revision=2",
+    )
+    .bind(JSON.stringify(legacyReview), id)
+    .run();
+  assert.equal((await details()).conflict, "");
   await db.prepare("UPDATE sessions SET required_staff=4 WHERE id=1").run();
   assert.ok((await details()).conflict);
   assert.equal((await apply(2)).status, 409);

@@ -126,7 +126,14 @@ export type ChangeField = {
   before: string | null;
   after: string | null;
 };
+export type ReviewSlot = {
+  start: string;
+  end: string;
+  room: string | null;
+  roster: { id: number; name: string; role: string }[];
+};
 export type ChangeGroup = {
+  slot?: { before: ReviewSlot | null; after: ReviewSlot };
   key: string;
   title: string;
   context: string;
@@ -196,6 +203,24 @@ function assignee(source: State["rows"], session: Row, staffId: number) {
   if (!assignment) return null;
   const name = source.staffs.find((s) => s.id === staffId)?.name;
   return name + " (#" + staffId + ") · " + (assignment.role ?? "担当");
+}
+function reviewSlot(source: State["rows"], session: Row): ReviewSlot {
+  const roster = source.assignments
+    .filter((a) => a.session_id === session.id)
+    .map((a) => ({
+      id: Number(a.staff_id),
+      name: String(
+        source.staffs.find((s) => s.id === a.staff_id)?.name ?? a.staff_id,
+      ),
+      role: String(a.role ?? "担当"),
+    }))
+    .sort((a, b) => a.id - b.id);
+  return {
+    start: eventDateTime(String(session.start_time)),
+    end: eventDateTime(String(session.end_time)),
+    room: display("room_id", session.room_id, source),
+    roster,
+  };
 }
 function fieldValue(
   source: State["rows"],
@@ -545,6 +570,10 @@ export function changePlan(
         .filter((s) => s.room_id === after.id)
         .map((s) => s.start_time + " " + s.title + " (#" + s.id + ")");
     if (table === "sessions") {
+      group.slot = {
+        before: before ? reviewSlot(initial, before) : null,
+        after: reviewSlot(rows, after),
+      };
       const s = data.sessions.find((s) => s.id === after.id)!;
       group.context +=
         " · " +
