@@ -1,5 +1,6 @@
 import { cookie, currentAccount, digest } from "./accounts";
 import { accountRoute, directoryRoute } from "./account-routes";
+import { checkStaging, stagingMailbox, stagingOrigin } from "./staging-sync";
 import { responseStatus } from "./response-status";
 import { speakerPortrait } from "./speaker-portrait";
 import { notificationPreferences } from "./notification-preferences";
@@ -184,6 +185,44 @@ async function dispatch(
         "管理者権限が必要です",
         403,
       );
+    if (area === "staging-sync" && !route) {
+      checkStaging(env);
+      check(
+        new URL(req.url).origin === stagingOrigin && admin,
+        "Not found",
+        404,
+      );
+      const mailbox = await stagingMailbox(env);
+      if (req.method === "GET") {
+        const revision = await env.DB.prepare(
+          "SELECT version FROM scheduler_revision WHERE id=1",
+        ).first<number>("version");
+        return Response.json({ target: "staging", revision, mailbox });
+      }
+      check(req.method === "POST", "Method not allowed", 405);
+      const form = await req.formData();
+      check(
+        form.get("mailbox") === mailbox,
+        "テスト用メールアドレスが変わりました",
+        409,
+      );
+      const revision = form.get("revision"),
+        directory = form.get("directory");
+      check(
+        typeof revision === "string" &&
+          /^\d+$/.test(revision) &&
+          Number.isSafeInteger(Number(revision)) &&
+          typeof directory === "string",
+        "同期データを確認してください",
+      );
+      return Response.json(
+        await restore(env, form.get("file") as File, Number(revision), {
+          mailbox,
+          sessionHash: digest(cookie(req, "es_session")),
+          directory: JSON.parse(directory),
+        }),
+      );
+    }
     if (!route && area === "response-status") {
       check(req.method === "GET", "Method not allowed", 405);
       return Response.json(await responseStatus(req, env.DB, account.id));
