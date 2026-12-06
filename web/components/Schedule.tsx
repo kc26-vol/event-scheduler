@@ -56,49 +56,43 @@ export function Handoff({
     before: boolean,
   ) {
     if (!items.length) return null;
-    const list = (
-      <ul className={handoff.list} role="list" aria-label={label}>
-        {items.map(({ s: item, gap }) => (
-          <li key={item.id} className={handoff.item}>
-            <div className={handoff.shift}>
-              <strong className={handoff.title}>{item.title}</strong>
-              <span className={handoff.time}>
-                <time dateTime={item.start_time}>
-                  {shortTime(item.start_time)}
-                </time>
-                {"–"}
-                <time dateTime={item.end_time}>{shortTime(item.end_time)}</time>
-                {gap > 0 && (
-                  <small>
-                    {Math.round(gap / 60000)}分{before ? "前" : "後"}
-                  </small>
-                )}
-              </span>
-            </div>
-            <div className={handoff.members}>
-              {item.required_staff === -1 ? (
-                <span>全員参加</span>
-              ) : (
-                staffFor(data, item).map((st) => (
-                  <StaffChip key={st.id} staff={st} />
-                ))
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
-    );
-    return before ? (
-      <div className={handoff.group}>
-        <strong className={handoff.label}>{label}</strong>
-        {list}
-      </div>
-    ) : (
+    return (
       <details className={handoff.group}>
         <summary className={handoff.toggle}>
           {label} <small>（{items.length}件）</small>
         </summary>
-        {list}
+        <ul className={handoff.list} role="list" aria-label={label}>
+          {items.map(({ s: item, gap }) => (
+            <li key={item.id} className={handoff.item}>
+              <div className={handoff.shift}>
+                <strong className={handoff.title}>{item.title}</strong>
+                <span className={handoff.time}>
+                  <time dateTime={item.start_time}>
+                    {shortTime(item.start_time)}
+                  </time>
+                  {"–"}
+                  <time dateTime={item.end_time}>
+                    {shortTime(item.end_time)}
+                  </time>
+                  {gap > 0 && (
+                    <small>
+                      {Math.round(gap / 60000)}分{before ? "前" : "後"}
+                    </small>
+                  )}
+                </span>
+              </div>
+              <div className={handoff.members}>
+                {item.required_staff === -1 ? (
+                  <span>全員参加</span>
+                ) : (
+                  staffFor(data, item).map((st) => (
+                    <StaffChip key={st.id} staff={st} />
+                  ))
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
       </details>
     );
   }

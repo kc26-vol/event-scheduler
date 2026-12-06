@@ -3,21 +3,20 @@
   border-top: 1px solid var(--outline);
 }
 
-.label {
-  display: block;
-  padding-top: 0.5rem;
-}
-
-.label,
 .toggle {
   font-size: 0.875rem;
   font-weight: 750;
-}
-
-.toggle {
   cursor: pointer;
   padding-block: 0.75rem;
   line-height: 1.25rem;
+}
+
+.group:not([open]) > .toggle {
+  padding-block: 0.25rem;
+}
+
+.group:not([open]) + .group {
+  margin-top: 0;
 }
 
 .toggle small {
