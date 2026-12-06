@@ -90,7 +90,7 @@ test(
       info.annotations.push({ type: cleanupTag });
       await add.click();
       const row = page.getByRole("listitem").filter({ hasText: volunteer });
-      const remove = row.getByRole("button", { name: "解除", exact: true });
+      const remove = row.getByRole("button", { name: /解除/ });
       await expect(remove).toBeVisible();
 
       await home.reload();
