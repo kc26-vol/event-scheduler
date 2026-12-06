@@ -265,3 +265,111 @@
 .contacts a:hover {
   background: var(--primary-soft);
 }
+.memberDialog {
+  width: min(92vw, 44rem);
+  padding: 0;
+  overflow: auto;
+}
+.profile[data-variant="dialog"] {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.profileActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+.scheduleSection {
+  margin-top: 1.15rem;
+}
+.sectionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.sectionHeader h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--primary-ink);
+}
+.sectionHeader h3 small {
+  margin-inline-start: 0.35rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.sectionHeader a {
+  font-size: 0.85rem;
+}
+.shiftList {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shiftItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.85rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  background: var(--surface-tint);
+}
+.shiftWhen {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  flex: none;
+  font-size: 0.84rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.shiftWhen strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.shiftMain {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+.shiftTitleButton,
+.shiftTitleLink {
+  display: inline;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary-ink);
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.shiftTitleButton:hover,
+.shiftTitleLink:hover {
+  text-decoration: underline;
+}
+.shiftMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.dialogFooter {
+  margin-top: 1.15rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--outline);
+  font-size: 0.88rem;
+}

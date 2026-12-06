@@ -11,11 +11,29 @@
   background: var(--surface);
   box-shadow: 0 3px 14px #213d6510;
 }
+.headerBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+.heading {
+  min-width: 0;
+  flex: 1 1 16rem;
+}
 .heading h2 {
-  margin: 0 0 1rem;
+  margin: 0;
   font-size: clamp(1.24rem, 2.5vw, 1.65rem);
   line-height: 1.4;
   letter-spacing: -0.02em;
+}
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  gap: 0.45rem;
 }
 .track {
   width: fit-content;
@@ -176,6 +194,52 @@
   margin-block-start: 0.4rem;
   align-items: center;
   gap: 0.4rem;
+}
+.emptyStaff {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.assignControls {
+  margin-top: 0.8rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--outline);
+}
+.assignNote {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.assignForm {
+  display: grid;
+  gap: 0.55rem;
+}
+.assignRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.assignSelect {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.assignSelect span {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+.unansweredToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.unansweredToggle input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
 }
 .handoff:empty {
   display: none;

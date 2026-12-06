@@ -16,6 +16,7 @@ export type StaffDayResponse = {
 export type StaffResponse = {
   id: number;
   name: string;
+  photo?: string;
   availabilityComplete: boolean;
   availabilitySubmitted: boolean;
   days: StaffDayResponse[];
@@ -60,7 +61,7 @@ export async function responseStatus(
       db.prepare(
         `SELECT date,date IN (${sessionDates}) AS hasSessions FROM event_days ORDER BY date`,
       ),
-      db.prepare(`SELECT st.id,st.name,sub.staff_id IS NOT NULL AS availabilitySubmitted,
+      db.prepare(`SELECT st.id,st.name,st.photo,sub.staff_id IS NOT NULL AS availabilitySubmitted,
       ${completedAvailabilitySql("st.id")} AS availabilityComplete FROM staffs st
       LEFT JOIN staff_availability_submissions sub ON sub.staff_id=st.id ORDER BY st.name,st.id`),
       db.prepare(answers),
@@ -69,6 +70,7 @@ export async function responseStatus(
   const staff: StaffResponse[] = people.results.map((row) => ({
     id: Number(row.id),
     name: String(row.name),
+    photo: String(row.photo ?? ""),
     availabilitySubmitted: Boolean(row.availabilitySubmitted),
     availabilityComplete: Boolean(row.availabilityComplete),
     days: [],

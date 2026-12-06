@@ -6,7 +6,9 @@ import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import { requiredEnglishStaff } from "@/lib/english-level";
 import { sessionKind, type Session } from "@/lib/types";
 import CompactSessionTable from "./CompactSessionTable";
+import tableStyles from "./CompactSessionTable.module.css";
 import { Dialog } from "./Dialog";
+import { SessionDetail } from "./SessionDetail";
 import { api, ApiError, type Task } from "./client";
 import styles from "./StaffingManager.module.css";
 import { CategoryDialog } from "./CategoryDialog";
@@ -57,11 +59,19 @@ export default function StaffingManager({
     return rows.filter((s) => requested.has(String(s.id))).map((s) => s.id);
   });
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [detailId, setDetailId] = useState<number | null>(null);
+  const [actionsRow, setActionsRow] = useState<Session | null>(null);
+  const detailRow =
+    detailId === null
+      ? null
+      : (data.sessions.find((s) => s.id === detailId) ?? null);
   const assigned = new Map<number, number>();
   for (const a of data.assignments)
     assigned.set(a.session_id, (assigned.get(a.session_id) ?? 0) + 1);
   function open(next: Editor) {
     clearFeedback();
+    setDetailId(null);
+    setActionsRow(null);
     setEditor(next);
   }
   function close() {
@@ -74,10 +84,10 @@ export default function StaffingManager({
   }
   return (
     <section>
-      {!editor && feedback}
+      {!editor && !detailRow && !actionsRow && feedback}
       <p className={styles.intro}>
         {volunteer
-          ? "受付・誘導などの運営に必要な日時、会場、人数を登録します。"
+          ? "受付・誘導などの運営に必要な日時、会場、人数を登録します。枠名をクリックするとアサイン状況の確認・編集ができます。"
           : "各セッションに必要なスタッフの人数を設定します。複数行を選ぶと、同じ人数をまとめて設定できます。"}
       </p>
       <CompactSessionTable
@@ -87,13 +97,10 @@ export default function StaffingManager({
         categories={data.categories}
         selectedIds={selected}
         onSelectionChange={setSelected}
-        onOpen={(s) =>
-          open(
-            volunteer
-              ? { type: "shift", session: s }
-              : { type: "capacity", targets: [s] },
-          )
-        }
+        onOpen={(s) => {
+          clearFeedback();
+          setDetailId(s.id);
+        }}
         extraColumn={{
           label: "必要人数",
           render: (s) => (
@@ -161,7 +168,141 @@ export default function StaffingManager({
             </>
           );
         }}
+        rowAction={
+          volunteer
+            ? (row) => (
+                <button
+                  type="button"
+                  className={tableStyles.moreButton}
+                  aria-label={row.title + "のその他の操作"}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    clearFeedback();
+                    setActionsRow(row);
+                  }}
+                >
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <circle cx="4" cy="10" r="1.5" />
+                    <circle cx="10" cy="10" r="1.5" />
+                    <circle cx="16" cy="10" r="1.5" />
+                  </svg>
+                </button>
+              )
+            : undefined
+        }
       />
+      {detailRow && (
+        <Dialog
+          close={() => {
+            clearFeedback();
+            setDetailId(null);
+          }}
+          title={detailRow.title}
+          dismissOnBackdrop
+        >
+          {feedback}
+          <SessionDetail
+            data={data}
+            session={detailRow}
+            admin
+            variant="dialog"
+            task={task}
+            headerActions={
+              <>
+                {volunteer && (
+                  <button
+                    type="button"
+                    onClick={() => open({ type: "shift", session: detailRow })}
+                  >
+                    枠を編集
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={volunteer ? "light" : undefined}
+                  onClick={() =>
+                    open({ type: "capacity", targets: [detailRow] })
+                  }
+                >
+                  必要人数を設定
+                </button>
+                <button
+                  type="button"
+                  className="light"
+                  onClick={() => {
+                    clearFeedback();
+                    setDetailId(null);
+                  }}
+                >
+                  閉じる
+                </button>
+              </>
+            }
+          />
+        </Dialog>
+      )}
+      {actionsRow && (
+        <Dialog
+          title={actionsRow.title + "の操作"}
+          close={() => setActionsRow(null)}
+          dismissOnBackdrop
+        >
+          <h2>{actionsRow.title}</h2>
+          <div className="actions">
+            <button
+              type="button"
+              onClick={() => open({ type: "shift", session: actionsRow })}
+            >
+              枠を編集
+            </button>
+            <button
+              type="button"
+              className="light"
+              onClick={() => open({ type: "capacity", targets: [actionsRow] })}
+            >
+              必要人数を設定
+            </button>
+            <a className="button light" href={"/sessions/" + actionsRow.id}>
+              詳細を開く
+            </a>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    "「" +
+                      actionsRow.title +
+                      "」を削除しますか？ この枠の希望・配置も削除されます。",
+                  )
+                )
+                  return;
+                const id = actionsRow.id;
+                setActionsRow(null);
+                void task(
+                  () => api("/api/sessions/" + id, "DELETE"),
+                  "運営シフト枠を削除しました",
+                );
+              }}
+            >
+              削除
+            </button>
+            <button
+              type="button"
+              className="light"
+              onClick={() => setActionsRow(null)}
+            >
+              閉じる
+            </button>
+          </div>
+        </Dialog>
+      )}
       {editor?.type === "capacity" && (
         <CapacityDialog
           targets={editor.targets}

@@ -11,6 +11,7 @@ import { eventDayLabel, type ActivityDay } from "@/lib/activity-days";
 import type { Session } from "@/lib/types";
 import { shortTime, staffFor } from "./client";
 import styles from "./VolunteerSchedule.module.css";
+import { StaffChip } from "./StaffChip";
 import { VenueLabel } from "./VenueLabel";
 
 function team(data: Schedule, session: Session) {
@@ -42,18 +43,41 @@ export function Handoff({
             activityTimestamp(session.end_time),
       }))
       .filter(({ gap }) => gap >= 0 && gap <= 600000);
+    if (!gaps.length) return [];
     const min = Math.min(...gaps.map(({ gap }) => gap));
-    return gaps
-      .filter(({ gap }) => gap === min)
-      .map(({ s }) => s.title + "（" + team(data, s) + "）")
-      .join(" / ");
+    return gaps.filter(({ gap }) => gap === min).map(({ s }) => s);
   }
   const before = nearest(true),
     after = nearest(false);
+  function renderRow(label: string, items: Session[]) {
+    if (!items.length) return null;
+    return (
+      <div className="chips" style={{ alignItems: "center", margin: "0.45rem 0" }}>
+        <span>{label}</span>
+        {items.map((item) => {
+          const members = staffFor(data, item);
+          return (
+            <span
+              key={item.id}
+              className="chips"
+              style={{ alignItems: "center" }}
+            >
+              <span>{item.title}</span>
+              {item.required_staff === -1 ? (
+                <small>（全員）</small>
+              ) : (
+                members.map((st) => <StaffChip key={st.id} staff={st} />)
+              )}
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <>
-      {before && <p>前の担当　{before}</p>}
-      {after && <p>次の担当　{after}</p>}
+      {renderRow("前の担当", before)}
+      {renderRow("次の担当", after)}
     </>
   );
 }

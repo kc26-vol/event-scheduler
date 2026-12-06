@@ -11,6 +11,7 @@ import {
 } from "@/lib/daily-presence";
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
+import { StaffChip } from "./StaffChip";
 import styles from "./DailyAttendanceCalendar.module.css";
 
 const tokyoToday = () =>
@@ -528,12 +529,10 @@ export default function DailyAttendanceCalendar({
                   <tr key={row.staff.id}>
                     <th scope="row" className={styles.personCell}>
                       <div className={styles.personHeader}>
-                        <a
-                          className={styles.personLink}
+                        <StaffChip
+                          staff={row.staff}
                           href={"/staffs/" + row.staff.id}
-                        >
-                          {row.staff.name}
-                        </a>
+                        />
                         <StatusBadges row={row} />
                       </div>
                       {windowSummary && (

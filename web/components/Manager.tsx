@@ -286,7 +286,7 @@ export default function Manager({
   }
   return (
     <section>
-      {!edit && !extra && !actionsRow && !categoryTargets && feedback}
+      {!edit && !extra && !actionsRow && !detailRow && !categoryTargets && feedback}
       {resource === "sessions" ? (
         <CompactSessionTable
           key={path}
@@ -474,33 +474,43 @@ export default function Manager({
       )}
       {detailRow && (
         <Dialog
-          close={() => setDetailId(null)}
+          close={() => {
+            clearFeedback();
+            setDetailId(null);
+          }}
           title={detailRow.title}
           dismissOnBackdrop
         >
-          <div className="right actions">
-            <button
-              type="button"
-              onClick={() => {
-                setDetailId(null);
-                start(detailRow);
-              }}
-            >
-              編集
-            </button>
-            <button
-              type="button"
-              className="light"
-              onClick={() => setDetailId(null)}
-            >
-              閉じる
-            </button>
-          </div>
+          {feedback}
           <SessionDetail
             data={data}
             session={detailRow}
             admin
             variant="dialog"
+            task={task}
+            headerActions={
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailId(null);
+                    start(detailRow);
+                  }}
+                >
+                  編集
+                </button>
+                <button
+                  type="button"
+                  className="light"
+                  onClick={() => {
+                    clearFeedback();
+                    setDetailId(null);
+                  }}
+                >
+                  閉じる
+                </button>
+              </>
+            }
           />
         </Dialog>
       )}
@@ -508,6 +518,7 @@ export default function Manager({
         <Dialog
           title={actionsRow.title + "の操作"}
           close={() => setActionsRow(null)}
+          dismissOnBackdrop
         >
           <h2>{actionsRow.title}</h2>
           <div className="actions">

@@ -17,6 +17,7 @@ import {
 } from "@/lib/assign";
 import { EventDaySettings } from "./EventDaySettings";
 import { PreferenceWindowSettings } from "./ShiftPreferences";
+import { StaffChip } from "./StaffChip";
 
 type Props = {
   path: string;
@@ -267,27 +268,26 @@ export default function Operations(props: Props) {
                     const st = data.staffs.find(
                       (item) => item.id === a.staff_id,
                     );
-                    const outOfHours =
-                      st &&
-                      !isWithinAvailability(
-                        st.availabilities,
-                        session.start_time,
-                        session.end_time,
-                      );
+                    if (!st) return null;
+                    const outOfHours = !isWithinAvailability(
+                      st.availabilities,
+                      session.start_time,
+                      session.end_time,
+                    );
+                    const noteParts = [
+                      props.admin
+                        ? "英語 " + englishLabel(englishAnswer(st))
+                        : "",
+                      outOfHours ? "活動可能時間外" : "",
+                    ].filter(Boolean);
                     return (
                       <li key={a.id}>
-                        <span>
-                          {assignmentName(st, props.admin)}
-                          {outOfHours && (
-                            <span className="manual-assign-warning">
-                              活動可能時間外
-                            </span>
-                          )}
-                        </span>{" "}
-                        <button
-                          className="light"
-                          onClick={() =>
-                            act(
+                        <StaffChip
+                          staff={st}
+                          note={noteParts.join(" · ") || undefined}
+                          warning={outOfHours}
+                          onRemove={() =>
+                            void act(
                               () =>
                                 api(
                                   "/api/assignments/" + a.id + targetDateQuery,
@@ -296,9 +296,7 @@ export default function Operations(props: Props) {
                               "配置を解除しました",
                             )
                           }
-                        >
-                          解除
-                        </button>
+                        />
                       </li>
                     );
                   })}

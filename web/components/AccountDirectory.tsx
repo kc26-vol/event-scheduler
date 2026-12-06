@@ -6,6 +6,7 @@ import { Dialog } from "./Dialog";
 import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
 import NotificationPreferences from "./NotificationPreferences";
 import AccountNotice from "./AccountNotice";
+import { StaffChip } from "./StaffChip";
 import styles from "./AccountDirectory.module.css";
 import directory from "./StaffDirectoryAdmin.module.css";
 
@@ -18,7 +19,7 @@ type Member = {
   registered: boolean;
   staff_id: number | null;
 };
-type Staff = { id: number; name: string };
+type Staff = { id: number; name: string; photo?: string };
 type DirectoryEditor = "new" | { id: number; panel: "settings" | "emails" };
 
 export default function AccountDirectory({
@@ -56,6 +57,9 @@ export default function AccountDirectory({
       : null;
   const editorTitle = selected ? selected.email + " の編集" : "登録対象の追加";
   const changingEmails = edit && edit !== "new" && edit.panel === "emails";
+  const staffById = new Map<number | null, Staff>(
+    staff.map((person) => [person.id, person]),
+  );
   const names = new Map<number | null, string>(
     staff.map((person) => [person.id, person.name]),
   );
@@ -375,7 +379,8 @@ export default function AccountDirectory({
                 <tbody>
                   {matching.map((row) => {
                     const role = row.role === "admin" ? "管理者" : "スタッフ";
-                    const name = names.get(row.staff_id) ?? "スタッフ未設定";
+                    const linkedStaff = staffById.get(row.staff_id);
+                    const name = linkedStaff?.name ?? "スタッフ未設定";
                     const others = row.emails.filter((email) => email !== row.email).length;
                     const address = (
                       <span className={styles.address}>
@@ -389,7 +394,11 @@ export default function AccountDirectory({
                         <tr>
                           <th scope="row">
                             <div className={styles.identity}>
-                              <span className={styles.clip} title={name}>{name}</span>
+                              {linkedStaff ? (
+                                <StaffChip staff={linkedStaff} />
+                              ) : (
+                                <span className={styles.clip} title={name}>{name}</span>
+                              )}
                               {row.id === self && <small>自分</small>}
                               <small className={styles.mobileOnly}>{role}</small>
                             </div>
