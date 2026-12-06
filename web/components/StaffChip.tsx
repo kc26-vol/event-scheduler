@@ -1,9 +1,12 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import type { Staff } from "@/lib/types";
-import { useMemberPreview } from "./MemberPreview";
 import styles from "./StaffChip.module.css";
+
+export const MemberPreviewContext = createContext<
+  ((person: Pick<Staff, "id" | "name">) => void) | null
+>(null);
 
 export function StaffChip({
   staff,
@@ -22,7 +25,7 @@ export function StaffChip({
   removeLabel?: string;
   removeDisabled?: boolean;
 }) {
-  const preview = useMemberPreview();
+  const preview = useContext(MemberPreviewContext);
   const [failedPhoto, setFailedPhoto] = useState("");
   const photo = staff.photo || "";
   const target = href ?? `/members/${staff.id}`;

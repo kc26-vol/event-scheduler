@@ -21,6 +21,7 @@ async function loadPersonalDuties(page: Page) {
     data.staffs.push({ ...data.staffs[0], id: 6, name: "検証 灯", photo: "" });
     const assignments = [
       [1, 1],
+      [1, 4],
       [2, 1],
       [3, 1],
       [3, 2],
@@ -30,6 +31,21 @@ async function loadPersonalDuties(page: Page) {
       [3, 6],
       [4, 4],
     ];
+    const memberShift = data.sessions.find((s) => s.id === 4)!;
+    for (const [id, hour] of [
+      [6, 10],
+      [7, 12],
+      [8, 14],
+    ]) {
+      data.sessions.push({
+        ...memberShift,
+        id,
+        title: `配信担当 ${hour}時`,
+        start_time: `2026-12-10T${hour}:00`,
+        end_time: `2026-12-10T${hour}:50`,
+      });
+      assignments.push([id, 4]);
+    }
     data.assignments = assignments.map(([session_id, staff_id], i) => ({
       id: i + 1,
       session_id,
@@ -211,9 +227,13 @@ test(
     const member = page.getByRole("dialog", { name: "検証 海", exact: true });
     await expect(member).toBeVisible();
     await expect(page).toHaveURL((url) => url.pathname === "/");
+    const upcoming = member.getByRole("region", { name: "直近の担当予定" });
     await expect(
-      member.getByRole("region", { name: "直近の担当予定" }),
-    ).toContainText("オープンソースの交流会");
+      upcoming.getByRole("link", {
+        name: "オープンソースの交流会",
+        exact: true,
+      }),
+    ).toHaveAttribute("href", "/sessions/4");
     await member.getByRole("button", { name: "閉じる" }).click();
     await expect(member).toHaveCount(0);
     await expect(withPhoto).toBeFocused();
@@ -222,14 +242,80 @@ test(
       .poll(() => page.evaluate(() => window.scrollY))
       .toBeCloseTo(scrollBefore, 0);
 
-    await fallback.click();
+    await withPhoto.click();
+    const memberTeam = upcoming
+      .locator('article[data-duty="3"]')
+      .getByRole("group", { name: "一緒に入るメンバー" });
+    await memberTeam.getByRole("button", { name: "ほか1人" }).click();
+    const otherChip = memberTeam.getByRole("link", {
+      name: "検証 太郎",
+      exact: true,
+    });
+    await otherChip.click();
     const other = page.getByRole("dialog", { name: "検証 太郎", exact: true });
     await expect(other).toContainText("会場の案内を担当します。");
+    await other.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(otherChip).toBeFocused();
+    await otherChip.click();
     await other.getByRole("link", { name: "プロフィール詳細を見る" }).click();
     await expect(page).toHaveURL(/\/members\/2$/);
     await expect(
       page.getByRole("heading", { name: "検証 太郎", exact: true }),
     ).toBeVisible();
+  },
+);
+
+test(
+  "member duty cards show the five nearest shifts for the selected person and open session details",
+  { tag: ["@desktop", "@mobile"] },
+  async ({ page }) => {
+    await loadPersonalDuties(page);
+    await page.clock.setFixedTime(new Date("2026-12-07T10:45:00+09:00"));
+    await page.goto("/members");
+    await page
+      .getByRole("list", { name: "メンバー一覧" })
+      .getByRole("link", { name: "検証 海", exact: true })
+      .click();
+    const member = page.getByRole("dialog", { name: "検証 海", exact: true });
+    const upcoming = member.getByRole("region", { name: "直近の担当予定" });
+    const cards = upcoming.locator("article[data-duty]");
+    await expect(cards).toHaveCount(5);
+    expect(
+      await cards.evaluateAll((rows) =>
+        rows.map((row) => row.getAttribute("data-duty")),
+      ),
+    ).toEqual(["3", "4", "5", "6", "7"]);
+    const dates = upcoming.getByRole("heading").locator("time");
+    await expect(dates).toHaveCount(4);
+    expect(
+      await dates.evaluateAll((times) =>
+        times.map((time) => time.getAttribute("datetime")),
+      ),
+    ).toEqual(["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"]);
+    for (const date of await dates.all()) await expect(date).toBeVisible();
+
+    const current = upcoming.locator('article[data-duty="3"]');
+    await expect(current).toHaveAttribute("data-state", "current");
+    await expect(current.getByText("進行中", { exact: true })).toBeVisible();
+    const team = current.getByRole("group", { name: "一緒に入るメンバー" });
+    await team.getByRole("button", { name: "ほか1人" }).click();
+    await expect(team.getByRole("link")).toHaveCount(5);
+    await expect(team.getByRole("link", { name: /検証 花子/ })).toBeVisible();
+    await expect(team.getByRole("link", { name: /検証 海/ })).toHaveCount(0);
+    const next = upcoming.locator('article[data-duty="4"]');
+    await expect(next).toHaveAttribute("data-state", "next");
+    await expect(next.getByText("次", { exact: true })).toBeVisible();
+    await expect(upcoming.locator('article[data-duty="5"]')).toContainText(
+      "全員参加",
+    );
+
+    const title = "オープンソースの交流会";
+    await next.getByRole("button", { name: title, exact: true }).click();
+    await expect(
+      page.getByRole("dialog", { name: title, exact: true }),
+    ).toBeVisible();
+    await expect(member).toHaveCount(0);
+    await expect(page).toHaveURL((url) => url.pathname === "/members");
   },
 );
 
@@ -295,15 +381,23 @@ test(
   { tag: "@desktop" },
   async ({ page }) => {
     await page.goto("/?staff=2&date=2026-12-07#day");
-    await expect(page).toHaveURL(/\/staff-detail\?staff=2&date=2026-12-07#day$/);
-    await expect(page.getByRole("combobox", { name: "表示するスタッフ" })).toHaveValue("2");
-    await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue("2026-12-07");
+    await expect(page).toHaveURL(
+      /\/staff-detail\?staff=2&date=2026-12-07#day$/,
+    );
+    await expect(
+      page.getByRole("combobox", { name: "表示するスタッフ" }),
+    ).toHaveValue("2");
+    await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue(
+      "2026-12-07",
+    );
     await page.goto("/staffs/2");
     await expect(page).toHaveURL(/\/staffs\/2$/);
     await expect(page.getByRole("heading", { name: "担当一覧" })).toBeVisible();
     await page.goto("/admin/staffs/2");
     await expect(page.getByRole("dialog", { name: "編集" })).toHaveCount(0);
-    await expect(page.getByRole("table", { name: "スタッフ一覧" })).toHaveCount(0);
+    await expect(page.getByRole("table", { name: "スタッフ一覧" })).toHaveCount(
+      0,
+    );
   },
 );
 

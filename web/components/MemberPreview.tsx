@@ -1,23 +1,13 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { Schedule } from "@/lib/db";
 import type { Staff } from "@/lib/types";
 import { api } from "./client";
+import { MemberPreviewContext } from "./StaffChip";
 import { MemberDialog, MemberProfileBody } from "./MemberDirectory";
 
 type Person = Pick<Staff, "id" | "name">;
-const MemberPreviewContext = createContext<((person: Person) => void) | null>(
-  null,
-);
-export const useMemberPreview = () => useContext(MemberPreviewContext);
-
 export function MemberPreviewProvider({
   children,
   data,
@@ -29,16 +19,19 @@ export function MemberPreviewProvider({
   ownStaffId?: number | null;
   offline?: boolean;
 }) {
-  const [person, setPerson] = useState<Person | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
   const [shared, setShared] = useState<Schedule>();
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
   const schedule = data ?? shared;
-  const member =
-    person && schedule?.staffs.find((staff) => staff.id === person.id);
 
   function open({ id, name }: Person) {
-    setPerson({ id, name });
+    setPeople((previous) => {
+      const index = previous.findIndex((person) => person.id === id);
+      return index < 0
+        ? [...previous, { id, name }]
+        : previous.slice(0, index + 1);
+    });
     if (schedule || pending.current) return;
     pending.current = true;
     setFailed(false);
@@ -48,50 +41,57 @@ export function MemberPreviewProvider({
         pending.current = false;
       });
   }
-  const close = () => setPerson(null);
+  const close = () => setPeople((previous) => previous.slice(0, -1));
 
   return (
     <MemberPreviewContext.Provider value={open}>
       {children}
-      {person && (
-        <MemberDialog title={person.name || "メンバー詳細"} close={close}>
-          {member ? (
-            <MemberProfileBody
-              member={member}
-              ownStaffId={ownStaffId}
-              data={schedule}
-              variant="dialog"
-              offline={offline}
-              onClose={close}
-            />
-          ) : (
-            <>
-              <button type="button" className="light" onClick={close}>
-                閉じる
-              </button>
-              <p role="status">
-                {failed
-                  ? "プロフィールを読み込めませんでした。"
-                  : schedule
-                    ? "このメンバーは見つかりませんでした。"
-                    : "プロフィールを読み込み中…"}
-              </p>
-              {failed && (
-                <button
-                  type="button"
-                  className="light"
-                  onClick={() => open(person)}
-                >
-                  再読み込み
+      {people.map((person) => {
+        const member = schedule?.staffs.find((staff) => staff.id === person.id);
+        return (
+          <MemberDialog
+            key={person.id}
+            title={person.name || "メンバー詳細"}
+            close={close}
+          >
+            {member ? (
+              <MemberProfileBody
+                member={member}
+                ownStaffId={ownStaffId}
+                data={schedule}
+                variant="dialog"
+                offline={offline}
+                onClose={close}
+              />
+            ) : (
+              <>
+                <button type="button" className="light" onClick={close}>
+                  閉じる
                 </button>
-              )}
-              {!offline && (
-                <a href={`/members/${person.id}`}>プロフィール詳細を見る</a>
-              )}
-            </>
-          )}
-        </MemberDialog>
-      )}
+                <p role="status">
+                  {failed
+                    ? "プロフィールを読み込めませんでした。"
+                    : schedule
+                      ? "このメンバーは見つかりませんでした。"
+                      : "プロフィールを読み込み中…"}
+                </p>
+                {failed && (
+                  <button
+                    type="button"
+                    className="light"
+                    onClick={() => open(person)}
+                  >
+                    再読み込み
+                  </button>
+                )}
+                {!offline && (
+                  <a href={`/members/${person.id}`}>プロフィール詳細を見る</a>
+                )}
+              </>
+            )}
+          </MemberDialog>
+        );
+      })}
     </MemberPreviewContext.Provider>
   );
 }

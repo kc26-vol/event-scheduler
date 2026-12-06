@@ -2,13 +2,15 @@
 
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
+import { dutiesByDay, dutyPosition } from "@/lib/duty-timeline";
+import { eventDayLabel } from "@/lib/activity-days";
 import { activityTimestamp } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
 import type { Session, Staff } from "@/lib/types";
 import { Dialog } from "./Dialog";
 import { useDutyClock } from "./SidebarDuty";
-import { VenueLabel } from "./VenueLabel";
-import { sessionsFor, shortTime } from "./client";
+import { DutyCard } from "./DutyCard";
+import { sessionsFor } from "./client";
 import styles from "./MemberDirectory.module.css";
 
 type Member = Pick<
@@ -112,6 +114,12 @@ export function MemberProfileBody({
       0,
       upcomingLimit,
     ) ?? [];
+  const next = dutyPosition(items, now).next;
+  const days = dutiesByDay(items);
+  function openSession(session: Session) {
+    onClose?.();
+    onOpenSession?.(session);
+  }
   return (
     <article className={styles.profile} data-variant={variant}>
       <div className={styles.identity}>
@@ -153,53 +161,28 @@ export function MemberProfileBody({
               担当表をすべて見る <span aria-hidden="true">→</span>
             </a>
           </div>
-          {items.length > 0 ? (
-            <ul className={styles.shiftList}>
-              {items.map((session) => (
-                <li key={session.id} className={styles.shiftItem}>
-                  <span className={styles.shiftWhen}>
-                    <time dateTime={session.start_time}>
-                      {session.start_time.slice(5, 10).replace("-", "/")}
-                    </time>
-                    <strong>
-                      {shortTime(session.start_time)}–
-                      {shortTime(session.end_time)}
-                    </strong>
-                  </span>
-                  <div className={styles.shiftMain}>
-                    {onOpenSession ? (
-                      <button
-                        type="button"
-                        className={styles.shiftTitleButton}
-                        onClick={() => {
-                          onClose?.();
-                          onOpenSession(session);
-                        }}
-                      >
-                        {session.title}
-                      </button>
-                    ) : (
-                      <a
-                        className={styles.shiftTitleLink}
-                        href={`/sessions/${session.id}`}
-                      >
-                        {session.title}
-                      </a>
-                    )}
-                    <div className={styles.shiftMeta}>
-                      {activityTimestamp(session.start_time) <= now &&
-                        now < activityTimestamp(session.end_time) && (
-                          <strong>進行中</strong>
-                        )}
-                      {session.room && (
-                        <VenueLabel room={session.room} compact />
-                      )}
-                      {session.required_staff === -1 && <small>全員参加</small>}
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
+          {data && items.length > 0 ? (
+            Array.from(days, ([day, shifts]) => (
+              <div key={day} className={styles.shiftDay}>
+                <h4>
+                  <time dateTime={day}>{eventDayLabel(day)}</time>
+                </h4>
+                <ul>
+                  {shifts.map((session) => (
+                    <li key={session.id}>
+                      <DutyCard
+                        data={data}
+                        session={session}
+                        subjectStaffId={member.id}
+                        now={now}
+                        next={session.id === next?.id}
+                        onOpenSession={onOpenSession ? openSession : undefined}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
           ) : (
             <p className={styles.placeholder}>
               {schedule.all.length

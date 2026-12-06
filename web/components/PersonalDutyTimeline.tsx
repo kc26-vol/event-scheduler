@@ -1,23 +1,14 @@
-import {
-  Fragment,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import {
   dailyDuties,
+  dutyDay,
+  dutiesByDay,
   durationLabel,
   dutyPosition,
-  untilDuty,
 } from "@/lib/duty-timeline";
-import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
-import { sessionKind, type Session } from "@/lib/types";
-import { shortTime, staffFor } from "./client";
-import { Handoff } from "./Schedule";
-import { StaffChip } from "./StaffChip";
-import { VenueLabel } from "./VenueLabel";
+import type { Session } from "@/lib/types";
+import { DutyCard } from "./DutyCard";
 import styles from "./PersonalDutyTimeline.module.css";
 
 const dayFormatter = new Intl.DateTimeFormat("ja-JP", {
@@ -26,131 +17,6 @@ const dayFormatter = new Intl.DateTimeFormat("ja-JP", {
   weekday: "short",
   timeZone: "Asia/Tokyo",
 });
-
-function dayOf(session: Session) {
-  return eventDateTime(session.start_time).slice(0, 10);
-}
-
-function ShiftRow({
-  session,
-  data,
-  staffId,
-  now,
-  next,
-  open,
-}: {
-  session: Session;
-  data: Schedule;
-  staffId: number | null;
-  now: number;
-  next: boolean;
-  open: (session: Session) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const start = activityTimestamp(session.start_time);
-  const end = activityTimestamp(session.end_time);
-  const state =
-    end <= now ? "past" : start <= now ? "current" : next ? "next" : "future";
-  const status = { current: "進行中", next: "次", past: "終了", future: "" }[
-    state
-  ];
-  const volunteer = sessionKind(session) === "volunteer";
-  const category = data.categories.find((c) => c.key === session.category);
-  const allHands = session.required_staff === -1;
-  const kind =
-    session.category === "overall"
-      ? "全体活動"
-      : category && category.key !== "general"
-        ? category.label
-        : volunteer
-          ? "運営シフト枠"
-          : "セッション";
-  const color =
-    category &&
-    /^#[\da-f]{6}$/i.test(category.color) &&
-    category.key !== "general"
-      ? category.color
-      : undefined;
-  const team = allHands
-    ? []
-    : staffFor(data, session).filter((member) => member.id !== staffId);
-
-  return (
-    <article
-      className={styles.slot}
-      data-duty={session.id}
-      data-state={state}
-      data-kind={
-        session.category === "overall"
-          ? "overall"
-          : volunteer
-            ? "volunteer"
-            : "program"
-      }
-      style={color ? ({ "--accent": color } as CSSProperties) : undefined}
-    >
-      <div className={styles.time}>
-        <time dateTime={session.start_time}>
-          {shortTime(eventDateTime(session.start_time))}
-        </time>
-        <span className={styles.connector} aria-hidden="true" />
-        <time dateTime={session.end_time}>
-          {shortTime(eventDateTime(session.end_time))}
-        </time>
-        {status && <span className={styles.status}>{status}</span>}
-      </div>
-      <div className={styles.info}>
-        <div className={styles.tags}>
-          <span className={styles.kind}>{kind}</span>
-          {next && <span>{untilDuty(session, now)}</span>}
-        </div>
-        <button
-          type="button"
-          className={styles.title}
-          onClick={() => open(session)}
-        >
-          {session.title}
-        </button>
-        <div className={styles.meta}>
-          {session.room && (
-            <a href={`/rooms/${session.room_id}/roster?from=${session.id}`}>
-              <VenueLabel room={session.room} />
-            </a>
-          )}
-          {session.room && <span aria-hidden="true">·</span>}
-          <span>
-            {durationLabel(Math.max(0, Math.round((end - start) / 60000)))}
-          </span>
-        </div>
-        {allHands && <p className={styles.allHands}>全員参加</p>}
-        {team.length > 0 && (
-          <div
-            className={styles.team}
-            role="group"
-            aria-label="一緒に入るメンバー"
-          >
-            <span aria-hidden="true">w/</span>
-            {(expanded ? team : team.slice(0, 4)).map((member) => (
-              <StaffChip key={member.id} staff={member} />
-            ))}
-            {team.length > 4 && (
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}
-              >
-                {expanded ? "閉じる" : `ほか${team.length - 4}人`}
-              </button>
-            )}
-          </div>
-        )}
-        <div className={styles.handoff}>
-          <Handoff data={data} session={session} />
-        </div>
-      </div>
-    </article>
-  );
-}
 
 export function PersonalDutyTimeline({
   data,
@@ -168,18 +34,12 @@ export function PersonalDutyTimeline({
   staffId: number | null;
 }) {
   const { anchor, next } = dutyPosition(sessions, now);
-  const byDay = new Map<string, Session[]>();
-  for (const session of sessions) {
-    const date = dayOf(session);
-    const existing = byDay.get(date);
-    if (existing) existing.push(session);
-    else byDay.set(date, [session]);
-  }
+  const byDay = dutiesByDay(sessions);
 
   const [choice, setChoice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [jump, setJump] = useState(0);
-  const defaultDay = anchor ? dayOf(anchor) : [...byDay.keys()].at(-1);
+  const defaultDay = anchor ? dutyDay(anchor) : [...byDay.keys()].at(-1);
   const day =
     choice === "all" || (choice && byDay.has(choice)) ? choice : defaultDay;
   const section = useRef<HTMLElement>(null);
@@ -304,7 +164,7 @@ export function PersonalDutyTimeline({
                   type="button"
                   onClick={() => {
                     setSearch("");
-                    setChoice(dayOf(anchor));
+                    setChoice(dutyDay(anchor));
                     setJump((n) => n + 1);
                   }}
                 >
@@ -347,13 +207,13 @@ export function PersonalDutyTimeline({
                     {!query && gap >= 15 && (
                       <p className={styles.gap}>空き {durationLabel(gap)}</p>
                     )}
-                    <ShiftRow
+                    <DutyCard
                       data={data}
                       session={session}
-                      staffId={staffId}
+                      subjectStaffId={staffId}
                       now={now}
                       next={session.id === next?.id}
-                      open={open}
+                      onOpenSession={open}
                     />
                   </Fragment>
                 ))}

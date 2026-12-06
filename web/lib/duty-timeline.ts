@@ -1,7 +1,22 @@
-import { activityTimestamp } from "./event-time";
+import { activityTimestamp, eventDateTime } from "./event-time";
 import type { Session } from "./types";
 
 export type DutySlot = Pick<Session, "title" | "start_time" | "end_time">;
+
+export function dutyDay(session: DutySlot) {
+  return eventDateTime(session.start_time).slice(0, 10);
+}
+
+export function dutiesByDay(sessions: Session[]) {
+  const days = new Map<string, Session[]>();
+  for (const session of sessions) {
+    const day = dutyDay(session);
+    const group = days.get(day);
+    if (group) group.push(session);
+    else days.set(day, [session]);
+  }
+  return days;
+}
 
 export function dutyPosition<T extends DutySlot>(sessions: T[], now: number) {
   // Schedule rows are in event-local start order, including all-hands sessions.
