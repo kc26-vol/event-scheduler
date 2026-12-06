@@ -67,6 +67,9 @@ export const empty: Schedule = {
   assignments: [],
 };
 export const shortTime = (s: string) => s.slice(11, 16);
+export function formatMemberName(name: string) {
+  return name.trim().replace(/[ \u3000]+/gu, " ");
+}
 export function staffFor(d: Schedule, s: Session) {
   const ids = new Set(
     d.assignments.filter((a) => a.session_id === s.id).map((a) => a.staff_id),

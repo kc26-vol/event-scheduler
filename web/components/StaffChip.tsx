@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { Staff } from "@/lib/types";
+import { formatMemberName } from "./client";
 import styles from "./StaffChip.module.css";
 
 export const MemberPreviewContext = createContext<
@@ -28,6 +29,7 @@ export function StaffChip({
   const preview = useContext(MemberPreviewContext);
   const [failedPhoto, setFailedPhoto] = useState("");
   const photo = staff.photo || "";
+  const name = formatMemberName(staff.name);
   const target = href ?? `/members/${staff.id}`;
   const profileLink =
     target === `/members/${staff.id}` && preview
@@ -60,10 +62,10 @@ export function StaffChip({
             onError={() => setFailedPhoto(photo)}
           />
         ) : (
-          Array.from(staff.name.trim())[0] || "？"
+          Array.from(name)[0] || "？"
         )}
       </span>
-      <span className={styles.name}>{staff.name}</span>
+      <span className={styles.name}>{name}</span>
       {note && <small className={styles.note}>{note}</small>}
     </>
   );
@@ -77,8 +79,8 @@ export function StaffChip({
         <button
           type="button"
           className={styles.remove}
-          aria-label={removeLabel ?? `${staff.name}の配置を解除`}
-          title={removeLabel ?? `${staff.name}の配置を解除`}
+          aria-label={removeLabel ?? `${name}の配置を解除`}
+          title={removeLabel ?? `${name}の配置を解除`}
           disabled={removeDisabled}
           onClick={onRemove}
         >

@@ -10,7 +10,7 @@ import type { Session, Staff } from "@/lib/types";
 import { Dialog } from "./Dialog";
 import { useDutyClock } from "./SidebarDuty";
 import { DutyCard } from "./DutyCard";
-import { sessionsFor } from "./client";
+import { formatMemberName, sessionsFor } from "./client";
 import styles from "./MemberDirectory.module.css";
 
 type Member = Pick<
@@ -77,7 +77,7 @@ export function MemberDialog({
 }) {
   return (
     <Dialog
-      title={title}
+      title={formatMemberName(title)}
       close={close}
       dismissOnBackdrop
       className={styles.memberDialog}
@@ -125,7 +125,7 @@ export function MemberProfileBody({
       <div className={styles.identity}>
         <MemberAvatar member={member} large />
         <div className={styles.profileName}>
-          <h2>{member.name.trim() || "名前未登録"}</h2>
+          <h2>{formatMemberName(member.name) || "名前未登録"}</h2>
           {member.headline?.trim() && (
             <p className={styles.headline}>{member.headline}</p>
           )}
@@ -323,7 +323,7 @@ export function MemberDirectory({
                     className={styles.name}
                     id={`member-name-${member.id}`}
                   >
-                    {member.name.trim() || "名前未登録"}
+                    {formatMemberName(member.name) || "名前未登録"}
                     {member.id === ownStaffId && <small>自分</small>}
                   </strong>
                   <span className={styles.chevron} aria-hidden="true" />
