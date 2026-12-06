@@ -7,6 +7,7 @@ import ProviderButton from "./ProviderButton";
 import styles from "./AccountProfile.module.css";
 import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
 import NotificationPreferences from "./NotificationPreferences";
+import { ShiftPushControl } from "./ShiftPushControl";
 import MemberProfileEditor from "./MemberProfileEditor";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 
@@ -22,6 +23,7 @@ export default function AccountProfile({
   canSwitchView,
   previewMode,
   accountId,
+  staffId,
   emails,
   linked,
   firebase,
@@ -34,6 +36,7 @@ export default function AccountProfile({
   canSwitchView: boolean;
   previewMode: "staff" | "shift" | null;
   accountId: number;
+  staffId: number | null;
   emails: string[];
   linked: string[];
   firebase?: FirebaseWebConfig;
@@ -61,6 +64,11 @@ export default function AccountProfile({
           canSwitchView={canSwitchView}
           previewMode={previewMode}
         />
+      )}
+      {!previewMode && online && staffId !== null && (
+        <div id="shift-notifications" tabIndex={-1} className={styles.shiftNotifications}>
+          <ShiftPushControl key={staffId} staffId={staffId} profile />
+        </div>
       )}
       <MemberProfileEditor isAdmin={admin} />
       {!previewMode && <NotificationPreferences />}

@@ -3,7 +3,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem 0.75rem;
-  padding: 0 var(--gutter) 0.55rem;
+  padding: 0 var(--gutter, 0px) 0.55rem;
   color: var(--muted);
   font-size: 0.85rem;
 }
@@ -14,4 +14,134 @@
 
 .control p {
   margin: 0;
+}
+
+.banner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin: 0.25rem var(--gutter) 0.75rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--surface-tint);
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.intro {
+  grid-row: span 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+}
+
+.intro h3 {
+  margin: 0 0 0.2rem;
+  font-size: 1rem;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.banner p {
+  margin: 0;
+}
+
+.banner > [role="status"] {
+  grid-column: 1 / -1;
+}
+
+.banner > [role="status"]:empty,
+.control > [role="status"]:empty {
+  position: absolute;
+  padding: 0;
+}
+
+.enable {
+  min-height: 2.75rem;
+}
+
+.decline {
+  min-height: 2.75rem;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.decline:hover {
+  text-decoration: underline;
+}
+
+.profileTitle, .profileDescription {
+  flex-basis: 100%;
+}
+
+.installHelp {
+  flex-basis: 100%;
+}
+
+.installHelp summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--primary-ink);
+}
+
+.profileTitle {
+  margin-bottom: 0;
+  color: var(--text);
+}
+
+.dialog[open] {
+  width: min(26rem, 94vw);
+}
+
+.dialog h2 {
+  margin: 0;
+  text-wrap: balance;
+}
+
+.dialogActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+}
+
+@media (max-width: 40rem) {
+  .banner {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .intro {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 0.2rem 0.4rem;
+    margin-bottom: 0.4rem;
+  }
+
+  .intro > div {
+    display: contents;
+  }
+
+  .intro p {
+    grid-column: 1 / -1;
+  }
+
+  .icon {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
 }

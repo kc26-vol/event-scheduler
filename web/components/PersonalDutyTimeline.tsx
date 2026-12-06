@@ -154,8 +154,8 @@ export function PersonalDutyTimeline({
 
   return (
     <section ref={section} className={styles.timeline} aria-label="自分の担当">
-      <h2>自分の担当</h2>
-      {canSetNotifications && <ShiftPushControl key={staffId} />}
+      <h2 id="personal-duty-heading" tabIndex={-1}>自分の担当</h2>
+      {canSetNotifications && staffId !== null && <ShiftPushControl key={staffId} staffId={staffId} />}
       {!sessions.length ? (
         <p className={styles.notice}>{emptyMessage}</p>
       ) : (
