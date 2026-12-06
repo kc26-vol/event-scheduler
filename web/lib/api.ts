@@ -68,6 +68,12 @@ async function dispatch(
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ) {
   try {
+    if (path.length === 1 && path[0] === "mcp")
+      return await (await import("./mcp")).mcp(req, env);
+    if (path[0] === "oauth" || path[0] === ".well-known")
+      return await (
+        await import("./mcp-auth")
+      ).mcpOAuth(req, env, "/" + path.join("/"));
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
       const origin = req.headers.get("origin");
       const url = new URL(req.url);
@@ -229,6 +235,35 @@ async function dispatch(
     }
     if (area === "accounts")
       return await directoryRoute(req, env, account, parts);
+    if (area === "change-sets") {
+      check(admin && !account.previewMode, "管理者権限が必要です", 403);
+      check(
+        req.method === "POST" &&
+          req.headers.get("Origin") === new URL(env.APP_ORIGIN!).origin,
+        "管理画面から適用してください",
+        403,
+      );
+      const [id, segment, revision, action] = parts;
+      check(
+        parts.length === 4 &&
+          segment === "revisions" &&
+          /^[1-9]\d*$/.test(revision) &&
+          action === "apply",
+        "Not found",
+        404,
+      );
+      return Response.json(
+        await (
+          await import("./change-sets")
+        ).applyProposal(
+          env,
+          account.id,
+          digest(cookie(req, "es_session")),
+          id,
+          Number(revision),
+        ),
+      );
+    }
     if (area === "public-api") return await publishing(req, env, parts);
     const db = env.DB,
       ok = () => Response.json({ status: "ok" });

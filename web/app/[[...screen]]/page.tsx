@@ -29,6 +29,7 @@ export default async function Page({
     env,
   );
   if (!account) redirect("/login");
+  if (path === "/" && hdr.get("cookie")?.includes("es_review_return=")) redirect("/oauth/resume");
   const offlineShell = (await searchParams).offline === "1";
   const admin = account.role === "admin" && !offlineShell;
   if (!admin && !participantPage(path)) notFound();

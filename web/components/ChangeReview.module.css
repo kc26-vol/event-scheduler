@@ -1,0 +1,157 @@
+.page {
+  max-width: 60rem;
+  width: 100%;
+  margin: 0 auto;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  color: #172f50;
+}
+.page h2,
+.page h3,
+.page p {
+  margin: 0;
+}
+.summary {
+  padding: 1.3rem 0;
+  border-bottom: 1px solid #ccd6dd;
+}
+.summary h2 {
+  font-size: clamp(1.4rem, 3vw, 2rem);
+  overflow-wrap: anywhere;
+}
+.summary p,
+.meta,
+.group small,
+.item span {
+  color: #435a6a;
+  font-size: 0.9rem;
+}
+.meta {
+  font-weight: 650;
+  margin-bottom: 0.45rem;
+}
+.controls,
+.group header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+.controls {
+  padding: 1.2rem 0;
+}
+.group,
+.item,
+.actions {
+  background: #fff;
+  border: 1px solid #c7d4dc;
+  border-radius: 0.65rem;
+  margin-bottom: 1rem;
+}
+.group {
+  overflow: hidden;
+}
+.group header,
+.impact,
+.actions {
+  padding: 1rem;
+}
+.group header {
+  background: #f2f6f8;
+}
+.group table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+.group td,
+.group th {
+  padding: 0.65rem 0.85rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border-bottom: 1px solid #d7dfe5;
+}
+.group thead {
+  color: #506574;
+}
+.group td:last-child {
+  font-weight: 650;
+}
+.impact ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.4rem;
+}
+.warning,
+.notice {
+  color: #7d4100;
+}
+.page .notice {
+  padding: 1rem;
+  margin-top: 1rem;
+  background: #fff4db;
+}
+.actions button {
+  margin-top: 0.8rem;
+  background: #194b75;
+  color: white;
+  padding: 0.7rem 1.2rem;
+  border-radius: 0.4rem;
+}
+.actions button:disabled {
+  opacity: 0.55;
+}
+.item {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.85rem 1rem;
+  color: inherit;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 620px) {
+  .group thead {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .group table,
+  .group tbody,
+  .group tr,
+  .group th,
+  .group td {
+    display: block;
+  }
+  .group td,
+  .group th {
+    border-bottom: 0;
+  }
+  .group td {
+    padding: 0.3rem 0.8rem;
+  }
+  .group td::before {
+    content: attr(data-label);
+    display: inline-block;
+    min-width: 4rem;
+    font-weight: 400;
+    color: #506574;
+  }
+  .group tr {
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid #d7dfe5;
+  }
+  .controls label {
+    display: block;
+  }
+  .actions button {
+    width: 100%;
+  }
+}

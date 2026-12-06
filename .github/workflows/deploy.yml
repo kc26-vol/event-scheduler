@@ -56,6 +56,7 @@ jobs:
       - run: tar -xzf "$RUNNER_TEMP/worker-bundle.tgz"
       - name: Prepare Worker secrets
         env:
+          MCP_CLIENT_SECRET: ${{ secrets.MCP_CLIENT_SECRET }}
           LINE_CHANNEL_ID: ${{ vars.LINE_CHANNEL_ID }}
           LINE_CHANNEL_SECRET: ${{ secrets.LINE_CHANNEL_SECRET }}
           OAUTH_GITHUB_CLIENT_ID: ${{ vars.OAUTH_GITHUB_CLIENT_ID }}

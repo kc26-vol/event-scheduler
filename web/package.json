@@ -15,13 +15,15 @@
     "deploy": "opennextjs-cloudflare deploy"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@opennextjs/cloudflare": "1.20.18",
     "exceljs": "4.4.0",
     "fflate": "0.8.3",
     "firebase": "13.4.0",
     "next": "16.4.6",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261125.1",

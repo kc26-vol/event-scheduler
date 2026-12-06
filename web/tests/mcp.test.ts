@@ -1,0 +1,317 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { handle } from "../lib/api";
+import { digest } from "../lib/accounts";
+import { reviewProposal } from "../lib/change-sets";
+import { scheduler, loginFixture, origin, request } from "./scheduler-fixture";
+
+test("ChatGPT OAuth, staging, immutable reviews and browser-only atomic Apply", async (t) => {
+  const env = { ...(await scheduler(t)), MCP_CLIENT_SECRET: "fixture-secret" };
+  const db = env.DB;
+  await db.batch([
+    db.prepare(
+      "INSERT INTO login_accounts(email,role) VALUES('admin@example.test','admin'),('staff@example.test','staff')",
+    ),
+    db.prepare("INSERT INTO rooms(name,capacity) VALUES('受付',5)"),
+    db.prepare(
+      "INSERT INTO staffs(name,role) VALUES('山田','session'),('田中','session')",
+    ),
+    db.prepare(
+      "INSERT INTO sessions(title,speaker,room_id,start_time,end_time,required_staff) VALUES('受付','',1,'2030-06-12T13:00','2030-06-12T14:00',2)",
+    ),
+    db.prepare("INSERT INTO assignments(session_id,staff_id) VALUES(1,1)"),
+  ]);
+  const admin = await loginFixture(db, "admin@example.test"),
+    staff = await loginFixture(db, "staff@example.test");
+  const call = (path: string, options: RequestInit = {}) =>
+    handle(
+      new Request(origin + path, options),
+      env,
+      path.split("?")[0].split("/").filter(Boolean),
+    );
+  async function rpc(method: string, params: unknown, access = "") {
+    const response = await call("/mcp", {
+      method: "POST",
+      headers: {
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        ...(access && { authorization: "Bearer " + access }),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    return { response, body: (await response.json()) as any };
+  }
+  const invoke = (name: string, args: unknown, bearer: string) =>
+    rpc("tools/call", { name, arguments: args }, bearer);
+  assert.equal(
+    (
+      await rpc("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      })
+    ).body.result.serverInfo.name,
+    "event-scheduler",
+  );
+  const listing = (await rpc("tools/list", {})).body.result.tools;
+  assert.ok(
+    listing.some(
+      (t: any) =>
+        t.name === "stage_change_set" &&
+        t.outputSchema.required.includes("review_url"),
+    ),
+  );
+  assert.ok(listing.every((t: any) => !t.name.includes("apply")));
+  assert.equal(
+    (await invoke("get_event_catalog", {}, "")).response.status,
+    401,
+  );
+  const resource = origin + "/mcp";
+  assert.equal(
+    (
+      (await (
+        await call("/.well-known/oauth-protected-resource/mcp")
+      ).json()) as any
+    ).resource,
+    resource,
+  );
+  const metadata = (await (
+    await call("/.well-known/oauth-authorization-server")
+  ).json()) as any;
+  const redirect = "https://chatgpt.com/connector_platform_oauth_redirect",
+    verifier = "x".repeat(43);
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id: "event-scheduler-chatgpt",
+    redirect_uri: redirect,
+    resource,
+    state: "test-state",
+    code_challenge_method: "S256",
+    scope: "schedule:stage",
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+  });
+  const auth = "/oauth/authorize?" + query;
+  assert.equal((await call(auth)).status, 303);
+  assert.equal((await call(auth, { headers: { cookie: staff } })).status, 403);
+  assert.equal((await call(auth, { headers: { cookie: admin } })).status, 200);
+  const consent = await call(auth, {
+    method: "POST",
+    headers: { cookie: admin, origin },
+    body: new URLSearchParams(),
+  });
+  const callback = new URL(consent.headers.get("location")!);
+  assert.equal(callback.searchParams.get("iss"), metadata.issuer);
+  const tokens = (params: Record<string, string>) =>
+    call("/oauth/token", {
+      method: "POST",
+      body: new URLSearchParams({
+        client_id: "event-scheduler-chatgpt",
+        client_secret: "fixture-secret",
+        resource,
+        ...params,
+      }),
+    });
+  const exchange = {
+    grant_type: "authorization_code",
+    code: callback.searchParams.get("code")!,
+    redirect_uri: redirect,
+    code_verifier: verifier,
+  };
+  assert.equal((await tokens({ ...exchange, code_verifier: "x" })).status, 400);
+  const issued = (await (await tokens(exchange)).json()) as any;
+  assert.equal((await tokens(exchange)).status, 400);
+  const rotated = (await (
+    await tokens({
+      grant_type: "refresh_token",
+      refresh_token: issued.refresh_token,
+    })
+  ).json()) as any;
+  const access = rotated.access_token;
+  assert.equal(
+    (await invoke("get_event_catalog", {}, issued.access_token)).response
+      .status,
+    401,
+  );
+  const add = {
+    request_id: randomUUID(),
+    title: "午後受付の交代",
+    operations: [
+      {
+        type: "reschedule_session",
+        session_id: 1,
+        start_time: "2030-06-12T13:30",
+        end_time: "2030-06-12T14:30",
+        room_id: 1,
+      },
+      { type: "remove_assignment", session_id: 1, staff_id: 1 },
+      { type: "add_assignment", session_id: 1, staff_id: 2 },
+    ],
+  };
+  const staged = (await invoke("stage_change_set", add, access)).body.result;
+  assert.ok(!staged.isError, JSON.stringify(staged));
+  const first = staged.structuredContent,
+    id = first.change_set_id;
+  assert.ok(staged.content[0].text.includes(first.review_url));
+  assert.equal(first.status, "pending_review");
+  assert.equal(
+    (await invoke("stage_change_set", add, access)).body.result
+      .structuredContent.change_set_id,
+    id,
+  );
+  const assignee = () =>
+    db.prepare("SELECT staff_id FROM assignments").first("staff_id");
+  assert.equal(await assignee(), 1);
+  for (const op of [
+    { type: "set_event_day", date: "2030-06-12", meeting_place: "入口" },
+    { type: "create_room", name: "別室", capacity: 20, floor: 2 },
+    { type: "edit_room", room_id: 1, name: "受付A" },
+    {
+      type: "create_session",
+      kind: "program",
+      title: "発表",
+      start_time: "2030-06-13T10:00",
+      end_time: "2030-06-13T11:00",
+      room_id: 1,
+      required_staff: 0,
+    },
+    { type: "edit_session", session_id: 1, title: "受付当番" },
+  ]) {
+    const res = await invoke(
+      "stage_change_set",
+      { request_id: randomUUID(), title: op.type, operations: [op] },
+      access,
+    );
+    assert.ok(!res.body.result.isError, JSON.stringify(res.body));
+  }
+  const revised = {
+    ...add,
+    request_id: randomUUID(),
+    change_set_id: id,
+    expected_revision: 1,
+    operations: [
+      ...add.operations,
+      { type: "set_required_staff", session_id: 1, required_staff: 1 },
+    ],
+  };
+  const second = (await invoke("stage_change_set", revised, access)).body.result
+    .structuredContent;
+  assert.equal(second.revision, 2);
+  const apply = (v: number, identity = admin) =>
+    request(
+      env,
+      "/api/change-sets/" + id + "/revisions/" + v + "/apply",
+      "POST",
+      {},
+      identity,
+    );
+  assert.equal((await apply(1)).status, 409);
+  assert.equal((await apply(2, staff)).status, 403);
+  assert.equal((await apply(2, "")).status, 401);
+  const details = () =>
+    reviewProposal(env, 1, digest(admin.slice("es_session=".length)), id, 2);
+  assert.equal((await details()).groups[0].shortage, false);
+  await db.prepare("UPDATE sessions SET required_staff=4 WHERE id=1").run();
+  assert.ok((await details()).conflict);
+  assert.equal((await apply(2)).status, 409);
+  assert.equal(await assignee(), 1);
+  await db.prepare("UPDATE sessions SET required_staff=2 WHERE id=1").run();
+  assert.equal((await apply(2)).status, 200);
+  assert.equal(await assignee(), 2);
+  assert.equal(
+    await db
+      .prepare("SELECT start_time FROM sessions WHERE id=1")
+      .first("start_time"),
+    "2030-06-12T13:30",
+  );
+  assert.equal((await apply(2)).status, 200);
+  assert.equal(
+    (await invoke("get_change_set", { change_set_id: id }, access)).body.result
+      .structuredContent.status,
+    "applied",
+  );
+  await db.prepare("UPDATE staffs SET role='general'").run();
+  await db.prepare("UPDATE staffs SET english_ok=1 WHERE id=2").run();
+  const named = (await invoke("list_staff", { query: "山田" }, access)).body
+    .result.structuredContent.staff[0];
+  const slotProposal = (
+    await invoke(
+      "stage_change_set",
+      {
+        title: "翌日の受付を2人配置",
+        request_id: randomUUID(),
+        operations: [
+          {
+            type: "create_session",
+            kind: "volunteer",
+            title: "新設受付",
+            required_english_staff: 1,
+            required_staff: 2,
+            start_time: "2030-06-13T09:00",
+            end_time: "2030-06-13T10:00",
+            room_id: 1,
+            staff_ids: [named.staff_id],
+            auto_fill: true,
+          },
+        ],
+      },
+      access,
+    )
+  ).body.result;
+  assert.ok(!slotProposal.isError, JSON.stringify(slotProposal));
+  const created = slotProposal.structuredContent;
+  const stagedSlot = (
+    await invoke(
+      "get_change_set",
+      { change_set_id: created.change_set_id },
+      access,
+    )
+  ).body.result.structuredContent.groups.find(
+    (g: { title: string }) => g.title === "新設受付",
+  );
+  assert.deepEqual(
+    stagedSlot.fields
+      .filter((f: { label: string }) => f.label === "担当者")
+      .map((f: { after: string }) => f.after.split(" ")[0]),
+    ["山田", "田中"],
+  );
+  const countSlots = () =>
+    db
+      .prepare("SELECT COUNT(*) AS n FROM sessions WHERE title='新設受付'")
+      .first("n");
+  assert.equal(await countSlots(), 0);
+  const applyNew = () =>
+    request(
+      env,
+      "/api/change-sets/" + created.change_set_id + "/revisions/1/apply",
+      "POST",
+      {},
+      admin,
+    );
+  await db.prepare("UPDATE staffs SET english_ok=0 WHERE id=2").run();
+  assert.equal((await applyNew()).status, 409);
+  assert.equal(await countSlots(), 0);
+  await db.prepare("UPDATE staffs SET english_ok=1 WHERE id=2").run();
+  await db.prepare("UPDATE staffs SET max_hours=0 WHERE id=2").run();
+  assert.equal((await applyNew()).status, 409);
+  assert.equal(await countSlots(), 0);
+  await db.prepare("UPDATE staffs SET max_hours=8 WHERE id=2").run();
+  assert.equal((await applyNew()).status, 200);
+  assert.equal(await countSlots(), 1);
+  assert.deepEqual(
+    (
+      await db
+        .prepare(
+          "SELECT staff_id FROM assignments JOIN sessions ON sessions.id=session_id WHERE title='新設受付' ORDER BY staff_id",
+        )
+        .all()
+    ).results,
+    [{ staff_id: 1 }, { staff_id: 2 }],
+  );
+  await db.prepare("UPDATE login_accounts SET active=0 WHERE id=1").run();
+  assert.equal(
+    (await invoke("get_change_set", { change_set_id: id }, access)).response
+      .status,
+    401,
+  );
+});
