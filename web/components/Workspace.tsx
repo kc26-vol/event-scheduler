@@ -22,7 +22,7 @@ import StaffingManager from "./StaffingManager";
 import { SessionAdminNav } from "./SessionAdminNav";
 import { MyShiftPreferences, ShiftPreferenceSummary } from "./ShiftPreferences";
 import Operations from "./Operations";
-import { activityDays, eventDayLabel } from "@/lib/activity-days";
+import { activityDays } from "@/lib/activity-days";
 import { eventDateTime } from "@/lib/event-time";
 import {
   WorkspaceShell,
@@ -150,7 +150,7 @@ export default function Workspace({
             ? viewing?.name
             : "セッション");
   const volunteerDays =
-    path === "/schedule" || path === "/"
+    path === "/schedule"
       ? activityDays(data.sessions, data.eventDays).filter(
           (day) => day.volunteerHours || day.meetingPlace || day.notes,
         )
@@ -209,7 +209,6 @@ export default function Workspace({
   const query = search.trim().toLowerCase();
   const filtered = Boolean((date && !scopedAssign) || query || selectedStaff);
   const listedSessions = personal ? sessionsFor(data, viewing) : scoped;
-  const emptyHome = path === "/" && !listedSessions.length;
   const displayed = listedSessions.filter(
     (s) =>
       (!date || s.start_time.startsWith(date)) &&
@@ -266,53 +265,6 @@ export default function Workspace({
             previewMode={previewMode}
           />
         )}
-      {path === "/" && ready && ownSessions.length > 0 && (
-        <DutyTimeline
-          data={data}
-          sessions={ownSessions}
-          heading="自分の担当"
-          now={now}
-          open={setDetail}
-          staffId={staffId}
-          autoFocus
-        />
-      )}
-      {path === "/" && ready && !offlineShell && online && volunteerDays.length > 0 && (
-        <div className={homeStyles.overview}>
-          <section
-            className={homeStyles.agenda}
-            aria-labelledby="home-agenda"
-          >
-            <h2 id="home-agenda">活動日程</h2>
-            <ul>
-              {volunteerDays.map(
-                ({ date, label, volunteerHours, meetingPlace }) => (
-                  <li key={date}>
-                    <time dateTime={date} aria-label={eventDayLabel(date)}>
-                      <span>{Number(date.slice(5, 7))}月</span>
-                      <strong>{date.slice(8, 10)}</strong>
-                    </time>
-                    <div>
-                      <strong>{label}</strong>
-                      {volunteerHours ? (
-                        <p>
-                          <span>{volunteerHours.start} 集合</span>
-                          <span>{volunteerHours.end} 解散予定</span>
-                        </p>
-                      ) : meetingPlace ? (
-                        <p>集合場所　{meetingPlace}</p>
-                      ) : null}
-                    </div>
-                  </li>
-                ),
-              )}
-            </ul>
-            <a href="/schedule#volunteer-schedule">
-              全体スケジュールを見る <span aria-hidden="true">→</span>
-            </a>
-          </section>
-        </div>
-      )}
       {sessionAdmin && admin && <SessionAdminNav path={path} />}
       {(!ready || !management) && feedback}
       {!ready ? (
@@ -430,7 +382,17 @@ export default function Workspace({
           {!data.maps.length && <p>会場地図はまだ登録されていません。</p>}
         </section>
       ) : path === "/" ? (
-        emptyHome && <p>{offlineShell || !online ? "保存されている担当はありません。" : "自分の担当はまだありません。"}</p>
+        <DutyTimeline
+          className={homeStyles.duties}
+          data={data}
+          sessions={ownSessions}
+          heading="自分の担当"
+          emptyMessage={offlineShell || !online ? "保存されている担当はありません。" : "自分の担当はまだありません。"}
+          now={now}
+          open={setDetail}
+          staffId={staffId}
+          autoFocus
+        />
       ) : personal || roster ? (
         <>
           {path === "/staff-detail" && (

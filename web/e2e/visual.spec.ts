@@ -20,7 +20,10 @@ test(
   async ({ page, isMobile }) => {
     await page.goto("/");
     const todos = page.getByRole("region", { name: "TODO一覧", exact: true });
-    await expect(page.getByRole("heading", { name: "活動日程" })).toBeVisible();
+    const duties = page.getByRole("region", { name: "自分の担当", exact: true });
+    await expect(duties.getByRole("heading", { name: "自分の担当" })).toBeVisible();
+    await expect(duties.getByText("自分の担当はまだありません。", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /活動日程|ボランティア活動予定/ })).toHaveCount(0);
     await expect(todos).toHaveCount(0);
     if (isMobile)
       await page.getByRole("button", { name: "メニュー", exact: true }).click();

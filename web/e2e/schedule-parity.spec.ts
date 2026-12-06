@@ -23,6 +23,7 @@ test(
   async ({ page }) => {
     await page.goto("/schedule");
     const day = page.getByRole("combobox", { name: "日程" });
+    await expect(page.getByRole("heading", { name: "ボランティア活動予定" })).toBeVisible();
     await expect(day).toHaveValue(""); // The fixture starts before the event.
     await page.clock.setFixedTime(new Date("2026-12-06T15:05:00Z"));
     await page.reload();

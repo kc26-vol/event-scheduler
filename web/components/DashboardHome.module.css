@@ -5,14 +5,27 @@
   margin-bottom: 1.4rem;
 }
 
-.todoCard,
-.agenda {
+.duties,
+.todoCard {
   min-width: 0;
   margin: 0;
   border: 1px solid var(--outline);
   border-radius: 14px;
   background: var(--surface);
   box-shadow: var(--card-shadow);
+}
+
+.duties {
+  padding: clamp(1rem, 2.1vw, 1.55rem);
+}
+
+.duties > h2 {
+  margin: 0 0 0.75rem;
+}
+
+.duties > p:last-child {
+  margin-bottom: 0;
+  color: var(--muted);
 }
 
 .todoCard {
@@ -205,85 +218,6 @@
 .overview :global(.shift-task-list a[data-done="true"] .shift-task-state) {
   background: var(--success-soft);
   color: var(--success);
-}
-
-.agenda {
-  padding: 1.15rem clamp(1rem, 2vw, 1.4rem) 0.75rem;
-}
-
-.agenda h2 {
-  margin: 0 0 0.7rem;
-  font-size: 1.07rem;
-  color: var(--text);
-}
-
-.agenda ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.agenda li {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  padding: 0.6rem 0;
-  border-block-start: 1px solid var(--outline);
-}
-
-.agenda li > time {
-  display: grid;
-  place-content: center;
-  flex: none;
-  min-width: 2.7rem;
-  min-height: 2.8rem;
-  border-radius: 7px;
-  background: var(--primary-soft);
-  color: var(--primary-ink);
-  line-height: 1.1;
-  text-align: center;
-}
-
-.agenda li > time span {
-  font-size: 0.65rem;
-  font-weight: 650;
-}
-
-.agenda li > time strong {
-  font-size: 1.15rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.agenda li > div {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 0.9rem;
-}
-
-.agenda p {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.65rem;
-  margin: 0.12rem 0 0;
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-
-.agenda > a {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  min-height: 44px;
-  border-block-start: 1px solid var(--outline);
-  color: var(--primary-ink);
-  font-size: 0.84rem;
-  font-weight: 650;
-  text-decoration: none;
-}
-
-.agenda > a:hover {
-  text-decoration: underline;
 }
 
 @media (max-width: 36rem) {
