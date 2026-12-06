@@ -391,6 +391,7 @@ export default function Workspace({
           data={data}
           sessions={ownSessions}
           emptyMessage={offlineShell || !online ? "保存されている担当はありません。" : "自分の担当はまだありません。"}
+          canSetNotifications={staffId !== null && !previewMode && !offlineShell && online}
           now={now}
           open={setDetail}
           staffId={staffId}

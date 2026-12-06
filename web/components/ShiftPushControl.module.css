@@ -1,0 +1,17 @@
+.control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  padding: 0 var(--gutter) 0.55rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.control button {
+  min-height: 2.5rem;
+}
+
+.control p {
+  margin: 0;
+}

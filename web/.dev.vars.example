@@ -5,6 +5,11 @@ INITIAL_ADMIN_EMAIL=
 # Let a signed-in admin preview the local staff experience.
 DEVELOPMENT_ROLE_SWITCH=1
 AUTH_EMAIL_FROM=scheduler@example.test
+# Optional. Set a stable Web Push key pair to enable shift reminders on this origin.
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+# Defaults to mailto:<AUTH_EMAIL_FROM>.
+VAPID_SUBJECT=
 # External providers can be linked after email sign-in.
 FIREBASE_PROJECT_ID=
 FIREBASE_API_KEY=

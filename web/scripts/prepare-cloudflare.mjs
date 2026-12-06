@@ -34,6 +34,10 @@ function authBindings(env, defaultOrigin) {
       "APP_ORIGIN must be an HTTPS origin with no credentials, path, query or fragment.",
     );
   const vars = { APP_ORIGIN: origin.origin, AUTH_EMAIL_FROM };
+  if (env.VAPID_PUBLIC_KEY) {
+    vars.VAPID_PUBLIC_KEY = env.VAPID_PUBLIC_KEY;
+    if (env.VAPID_SUBJECT) vars.VAPID_SUBJECT = env.VAPID_SUBJECT;
+  }
   if (FIREBASE_PROJECT_ID)
     Object.assign(vars, {
       FIREBASE_PROJECT_ID,

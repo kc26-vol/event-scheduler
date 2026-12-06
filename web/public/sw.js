@@ -21,6 +21,93 @@ async function scope() {
   return /^[a-f0-9]{64}$/.test(marker?.value || "") ? marker.value : null;
 }
 
+// Browsers without the Cookie Store API can check the same marker with the
+// signed-in status endpoint. A failed check must not expose a previous login's
+// shift on the lock screen.
+async function reminderScopeMatches(expected) {
+  if (authRequests || typeof expected !== "string" || !/^[a-f0-9]{64}$/.test(expected)) return false;
+  const previous = generation;
+  let active;
+  try {
+    if (self.cookieStore?.get) {
+      active = await scope();
+    } else {
+      const response = await fetch("/api/shift-push", {
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+      });
+      if (response.ok) active = response.headers.get("X-Offline-Scope");
+    }
+  } catch {
+    return false;
+  }
+  return !authRequests && generation === previous && active === expected;
+}
+
+const reminderTag = "scheduler-duty-";
+async function showReminder(event) {
+  let duty;
+  try {
+    duty = event.data?.json();
+  } catch {
+    return;
+  }
+  if (
+    !duty || !Number.isSafeInteger(duty.sessionId) || duty.sessionId <= 0 ||
+    typeof duty.title !== "string" || !duty.title.trim() ||
+    typeof duty.room !== "string" || typeof duty.startTime !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(duty.startTime)
+  ) return;
+  const start = Date.parse(duty.startTime);
+  if (!Number.isFinite(start) || start <= Date.now()) return;
+  if (!(await reminderScopeMatches(duty.scope)) || start <= Date.now()) return;
+  const time = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(start);
+  const tag = reminderTag + duty.scope + "-" + duty.sessionId;
+  const previous = generation;
+  await self.registration.showNotification("まもなく担当のシフトです", {
+    body: [time + " 開始", duty.title.trim(), duty.room.trim()].filter(Boolean).join(" · "),
+    icon: "/icons/icon-192.png",
+    tag,
+    data: { sessionId: duty.sessionId, scope: duty.scope },
+  });
+  // A logout can finish while the browser is displaying the notification.
+  if (previous !== generation && !(await reminderScopeMatches(duty.scope))) {
+    const reminders = await self.registration.getNotifications({ tag });
+    for (const reminder of reminders) reminder.close();
+  }
+}
+
+async function openReminder(notification) {
+  const { sessionId, scope } = notification.data || {};
+  if (!Number.isSafeInteger(sessionId) || sessionId <= 0 ||
+      !(await reminderScopeMatches(scope))) return;
+  const target = new URL("/?duty=" + sessionId, self.location.origin);
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const home = windows.find((client) => client.url === target.href) ??
+    windows.find((client) => {
+      const url = new URL(client.url);
+      return url.origin === target.origin && url.pathname === "/" &&
+        (!url.search || /^\?duty=[1-9]\d*$/.test(url.search));
+    });
+  if (home) {
+    // Navigate even when the URL matches: the volunteer may have dismissed
+    // the details or selected another day since the previous reminder.
+    const page = await home.navigate(target.href).catch(() => null);
+    if (page) return page.focus();
+  }
+  return self.clients.openWindow(target.href);
+}
+
+async function closeReminders() {
+  const notifications = await self.registration?.getNotifications?.();
+  for (const entry of notifications || []) {
+    if (entry.tag.startsWith(reminderTag)) entry.close();
+  }
+}
+
 // Keep cache creation and deletion ordered across login and logout events.
 let cacheOperation = Promise.resolve();
 function changeCaches(operation) {
@@ -240,6 +327,11 @@ self.addEventListener("activate", (event) =>
 self.addEventListener("message", (event) => {
   if (event.data === "save-schedule") event.waitUntil(warm().catch(() => {}));
 });
+self.addEventListener("push", (event) => event.waitUntil(showReminder(event)));
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(openReminder(event.notification));
+});
 self.addEventListener("fetch", (event) => {
   const req = event.request,
     url = new URL(req.url),
@@ -250,7 +342,7 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         authRequests++;
         try {
-          await invalidate();
+          await Promise.all([invalidate(), closeReminders().catch(() => {})]);
           return await fetch(req);
         } finally {
           authRequests--;

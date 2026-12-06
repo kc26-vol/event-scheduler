@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createECDH } from "node:crypto";
 import { prepare } from "../scripts/prepare-cloudflare.mjs";
 import { seedAdminSQL, seedRemoteAdmin } from "../scripts/seed-admin.mjs";
 import { workerSecrets } from "../scripts/prepare-worker-secrets.mjs";
@@ -138,6 +139,31 @@ test("provision missing environment resources, then reuse their IDs on retry", a
   await assert.rejects(
     prepare("prod", account, "test", request as typeof fetch),
     /staging or production/,
+  );
+});
+
+test("deployment keeps the Web Push private key in secrets and rejects mismatched pairs", () => {
+  const key = createECDH("prime256v1");
+  key.setPrivateKey(Buffer.alloc(32, 1));
+  const pair = {
+    VAPID_PUBLIC_KEY: key.getPublicKey().toString("base64url"),
+    VAPID_PRIVATE_KEY: key.getPrivateKey().toString("base64url"),
+  };
+  assert.deepEqual(workerSecrets(pair), {
+    VAPID_PRIVATE_KEY: pair.VAPID_PRIVATE_KEY,
+  });
+  assert.throws(
+    () => workerSecrets({ VAPID_PUBLIC_KEY: pair.VAPID_PUBLIC_KEY }),
+    /together/,
+  );
+  key.setPrivateKey(Buffer.alloc(32, 2));
+  assert.throws(
+    () =>
+      workerSecrets({
+        ...pair,
+        VAPID_PUBLIC_KEY: key.getPublicKey().toString("base64url"),
+      }),
+    /matching/,
   );
 });
 
