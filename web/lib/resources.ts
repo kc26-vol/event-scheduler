@@ -22,6 +22,7 @@ import {
   conflicts,
   travelMinutes,
   overlapsAllHands,
+  isWithinAvailability,
 } from "./assign";
 import {
   getPreferenceWindow,
@@ -1083,6 +1084,11 @@ export async function resources(
         (r) => r.staff_id === st.id && r.session_id === s.id,
       ),
       "このスタッフには、このセッションの配置制限があります",
+      409,
+    );
+    check(
+      isWithinAvailability(st.availabilities, s.start_time, s.end_time),
+      "このスタッフの活動可能時間外です",
       409,
     );
     check(

@@ -2,19 +2,54 @@
 import { useState, useEffect, type FormEvent } from "react";
 import { api, shortTime, type Task } from "./client";
 import type { Schedule } from "@/lib/db";
-import type { Staff } from "@/lib/types";
+import type { Session, Staff } from "@/lib/types";
 import { englishAnswer } from "@/lib/english-level";
 import { englishLabel } from "@/lib/english-label";
-import type { plan } from "@/lib/assign";
+import {
+  isWithinAvailability,
+  manualCandidates,
+  type ManualCandidate,
+  type plan,
+} from "@/lib/assign";
 import { EventDaySettings } from "./EventDaySettings";
 import { PreferenceWindowSettings } from "./ShiftPreferences";
 
-type Props = { path: string; data: Schedule; task: Task; admin: boolean };
+type Props = {
+  path: string;
+  data: Schedule;
+  sessions?: Session[];
+  task: Task;
+  admin: boolean;
+};
 function assignmentName(staff: Staff | undefined, admin: boolean) {
   if (!staff) return "";
   return admin
     ? staff.name + "（英語 " + englishLabel(englishAnswer(staff)) + "）"
     : staff.name;
+}
+
+function formatHours(minutes: number) {
+  return String(Math.round((minutes / 60) * 10) / 10);
+}
+
+function candidateLabel(candidate: ManualCandidate, admin: boolean) {
+  const parts = [assignmentName(candidate.staff, admin)];
+  if (candidate.preferencePriority !== null) {
+    parts.push("第" + candidate.preferencePriority + "希望");
+  }
+  if (candidate.assignedMinutesToday > 0) {
+    parts.push(
+      "本日" +
+        formatHours(candidate.assignedMinutesToday) +
+        "/" +
+        candidate.staff.max_hours +
+        "h",
+    );
+  }
+  if (!candidate.confirmedAvailable) {
+    parts.push("時間未回答");
+  }
+  return parts.join(" · ");
 }
 
 const form = (e: FormEvent<HTMLFormElement>) => {
@@ -40,16 +75,18 @@ const labels: Record<string, string> = {
 };
 export default function Operations(props: Props) {
   const { path, data, task } = props;
+  const targetSessions = props.sessions ?? data.sessions;
   const [config, setConfig] = useState<Record<string, any>>({}),
     [history, setHistory] = useState<Record<string, any>[]>([]),
     [result, setResult] = useState(""),
     [failure, setFailure] = useState(""),
     [date, setDate] = useState(""),
+    [includeUnanswered, setIncludeUnanswered] = useState(false),
     [selection, setSelection] = useState<{ day: string; id: number } | null>(
       null,
     );
   const dates = [
-    ...new Set(data.sessions.map((s) => s.start_time.slice(0, 10))),
+    ...new Set(targetSessions.map((s) => s.start_time.slice(0, 10))),
   ];
   const base =
     path === "/backup"
@@ -80,11 +117,22 @@ export default function Operations(props: Props) {
       act(() => fn(v));
     };
   const day = dates.includes(date) ? date : (dates[0] ?? "");
-  const daySessions = data.sessions.filter((s) => s.start_time.startsWith(day));
+  const daySessions = targetSessions.filter((s) =>
+    s.start_time.startsWith(day),
+  );
   const session =
     selection?.day === day
       ? daySessions.find((s) => s.id === selection.id)
       : undefined;
+  const currentAssignments = session
+    ? data.assignments.filter((a) => a.session_id === session.id)
+    : [];
+  const candidateSet = session ? manualCandidates(data, session) : null;
+  const candidates = candidateSet
+    ? includeUnanswered
+      ? [...candidateSet.confirmed, ...candidateSet.unanswered]
+      : candidateSet.confirmed
+    : [];
   const targetDateQuery = "?target_date=" + encodeURIComponent(day);
   return (
     <section className="operations">
@@ -181,58 +229,117 @@ export default function Operations(props: Props) {
               ))}
             </select>
           </label>
-          {session && (
+          {session && candidateSet && (
             <>
+              <p className="manual-assign-meta">
+                <strong>
+                  {shortTime(session.start_time)}–{shortTime(session.end_time)}
+                </strong>
+                {session.room && <> · {session.room.name}</>}
+                {" · "}
+                {session.required_staff === -1
+                  ? "全員参加"
+                  : `配置済み ${currentAssignments.length} / 必要 ${session.required_staff}名`}
+                {candidateSet.reason === null && (
+                  <> · フリーな候補 {candidates.length}名</>
+                )}
+              </p>
               {props.admin && !!session.english_required && (
                 <p>このセッションは英語対応が必要です。</p>
               )}
-              <ul>
-                {data.assignments
-                  .filter((a) => a.session_id === session.id)
-                  .map((a) => (
-                    <li key={a.id}>
-                      {assignmentName(
-                        data.staffs.find((st) => st.id === a.staff_id),
-                        props.admin,
-                      )}{" "}
-                      <button
-                        className="light"
-                        onClick={() =>
-                          act(
-                            () =>
-                              api(
-                                "/api/assignments/" + a.id + targetDateQuery,
-                                "DELETE",
-                              ),
-                            "配置を解除しました",
-                          )
-                        }
-                      >
-                        解除
-                      </button>
-                    </li>
-                  ))}
-              </ul>
-              <form
-                onSubmit={onForm((b) =>
-                  api("/api/assignments" + targetDateQuery, "POST", {
-                    staff_id: Number(b.staff_id),
-                    session_id: session.id,
-                  }),
-                )}
-              >
-                <label>
-                  スタッフ
-                  <select name="staff_id">
-                    {data.staffs.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        {assignmentName(st, props.admin)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button>追加</button>
-              </form>
+              {currentAssignments.length > 0 && (
+                <ul className="manual-assign-list">
+                  {currentAssignments.map((a) => {
+                    const st = data.staffs.find(
+                      (item) => item.id === a.staff_id,
+                    );
+                    const outOfHours =
+                      st &&
+                      !isWithinAvailability(
+                        st.availabilities,
+                        session.start_time,
+                        session.end_time,
+                      );
+                    return (
+                      <li key={a.id}>
+                        <span>
+                          {assignmentName(st, props.admin)}
+                          {outOfHours && (
+                            <span className="manual-assign-warning">
+                              活動可能時間外
+                            </span>
+                          )}
+                        </span>{" "}
+                        <button
+                          className="light"
+                          onClick={() =>
+                            act(
+                              () =>
+                                api(
+                                  "/api/assignments/" + a.id + targetDateQuery,
+                                  "DELETE",
+                                ),
+                              "配置を解除しました",
+                            )
+                          }
+                        >
+                          解除
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {candidateSet.reason === "all_hands" ? (
+                <p role="status">
+                  全員参加の枠のため、個別のスタッフ配置は不要です。
+                </p>
+              ) : candidateSet.reason === "overlaps_all_hands" ? (
+                <p role="status">
+                  全員参加の予定と時間が重なるため、個別配置はできません。
+                </p>
+              ) : (
+                <form
+                  onSubmit={onForm((b) => {
+                    if (!b.staff_id) throw Error("スタッフを選択してください");
+                    return api("/api/assignments" + targetDateQuery, "POST", {
+                      staff_id: Number(b.staff_id),
+                      session_id: session.id,
+                    });
+                  })}
+                >
+                  <label>
+                    スタッフ
+                    <select name="staff_id" disabled={!candidates.length}>
+                      {candidates.length ? (
+                        candidates.map((c) => (
+                          <option key={c.staff.id} value={c.staff.id}>
+                            {candidateLabel(c, props.admin)}
+                          </option>
+                        ))
+                      ) : (
+                        <option value="">
+                          {candidateSet.unanswered.length > 0
+                            ? "参加時間帯の回答があるフリーなスタッフはいません"
+                            : "この時間帯に配置可能なフリーなスタッフはいません"}
+                        </option>
+                      )}
+                    </select>
+                  </label>
+                  {candidateSet.unanswered.length > 0 && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={includeUnanswered}
+                        onChange={(e) => setIncludeUnanswered(e.target.checked)}
+                      />
+                      希望時間帯が未回答のスタッフも含める（
+                      {candidateSet.unanswered.length}名）
+                    </label>
+                  )}
+                  <button disabled={!candidates.length}>追加</button>
+                </form>
+              )}
             </>
           )}
         </>
