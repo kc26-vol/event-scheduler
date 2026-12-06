@@ -437,6 +437,34 @@ form button {
   border-radius: 8px;
   margin: 0.8rem 0;
 }
+.manual-assign-meta {
+  font-size: 0.88rem;
+  color: var(--muted);
+  margin: 0.6rem 0;
+  overflow-wrap: anywhere;
+}
+.manual-assign-meta strong {
+  color: var(--text);
+}
+.manual-assign-list {
+  display: grid;
+  gap: 0.45rem;
+  padding-left: 1.2rem;
+  margin: 0.6rem 0;
+}
+.manual-assign-list li {
+  overflow-wrap: anywhere;
+}
+.manual-assign-warning {
+  display: inline-block;
+  margin-inline: 0.45rem 0.25rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 4px;
+  background: var(--error-soft);
+  color: var(--error);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
 .actions {
   gap: 0.45rem;
 }

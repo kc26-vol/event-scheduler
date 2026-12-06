@@ -31,3 +31,11 @@ export function countEnglishAssignments(
   const teamIds = new Set(team.map((a) => a.staff_id));
   return staffs.filter((st) => st.english_ok && teamIds.has(st.id)).length;
 }
+
+export function needsEnglishSpeaker(
+  total: number,
+  assigned: number,
+  missingEnglish: number,
+) {
+  return missingEnglish > 0 && total - assigned <= missingEnglish;
+}

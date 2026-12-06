@@ -1,7 +1,21 @@
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import type { NextConfig } from "next";
-if (process.env.NODE_ENV === "development") initOpenNextCloudflareForDev();
+import { join } from "node:path";
+
+const snapshot = process.env.SCHEDULER_LOCAL_SNAPSHOT;
+if (process.env.NODE_ENV === "development") {
+  initOpenNextCloudflareForDev(
+    snapshot
+      ? {
+          configPath: join(snapshot, "wrangler.json"),
+          persist: { path: join(snapshot, "state", "v3") },
+          remoteBindings: false,
+        }
+      : undefined,
+  );
+}
 const config: NextConfig = {
+  ...(snapshot ? { experimental: { mcpServer: false } } : {}),
   poweredByHeader: false,
   skipTrailingSlashRedirect: true,
   async headers() {

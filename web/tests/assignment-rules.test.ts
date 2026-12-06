@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { permittedRoles, plan } from "../lib/assign";
+import {
+  isWithinAvailability,
+  manualCandidates,
+  permittedRoles,
+  plan,
+} from "../lib/assign";
 import { tables, view, type Row, type Rows } from "../lib/db";
 
 const date = "2030-05-10";
@@ -759,4 +764,160 @@ test("freeing a speaker for a parallel shift preserves the donor's English requi
     [1],
   );
   assert.equal(protectedTeam.report.understaffed[0].missing_english_staff, 1);
+});
+
+test("manualCandidates returns only free eligible staff, separates unanswered staff, and ranks preferences first", () => {
+  const data = schedule(
+    [
+      session(1, "10:00", "11:00", {
+        english_required: 1,
+        required_staff: 2,
+        room_id: 1,
+      }),
+      session(2, "09:00", "09:55", { room_id: 2 }),
+      session(3, "10:30", "11:30", { room_id: 2 }),
+      session(4, "13:00", "14:00", { required_staff: -1 }),
+      session(5, "13:30", "14:30"),
+    ],
+    [
+      staff(1, { name: "Absent" }),
+      staff(2, { name: "Late" }),
+      staff(3, { name: "MiddayBreak" }),
+      staff(4, { name: "BusyOverlap" }),
+      staff(5, { name: "TravelConflict" }),
+      staff(6, { name: "WrongRole", role: "desk" }),
+      staff(7, { name: "Blocked" }),
+      staff(8, { name: "AvailableEnglish", english_ok: 1, max_hours: 1 }),
+      staff(9, { name: "PreferredFirst" }),
+      staff(10, { name: "Unanswered" }),
+    ],
+    {
+      categories: [{ id: 1, key: "desk" }],
+      assignments: [
+        assignment(3, 4), // Overlaps session 1 (10:30–11:30)
+        assignment(2, 5), // Ends 09:55 in room 2; needs 10m travel to room 1 at 10:00
+        assignment(2, 8), // Wait: give 8 a same-room morning shift instead to test hours without travel conflict
+      ],
+      staff_availabilities: [
+        {
+          staff_id: 1,
+          start_time: at("00:00"),
+          end_time: "2030-05-11T00:00",
+          kind: "unavailable",
+        },
+        {
+          staff_id: 2,
+          start_time: at("10:30"),
+          end_time: at("18:00"),
+          kind: "available",
+        },
+        {
+          staff_id: 3,
+          start_time: at("08:30"),
+          end_time: at("10:30"),
+          kind: "available",
+        },
+        {
+          staff_id: 3,
+          start_time: at("11:00"),
+          end_time: at("18:00"),
+          kind: "available",
+        },
+        ...[4, 5, 6, 7, 8, 9].map((staff_id) => ({
+          staff_id,
+          start_time: at("08:30"),
+          end_time: at("18:00"),
+          kind: "available",
+        })),
+      ],
+      staff_preferred_sessions: [{ staff_id: 9, session_id: 1, priority: 1 }],
+      staff_blocked_sessions: [{ staff_id: 7, session_id: 1 }],
+    },
+  );
+  // Put staff 8's earlier shift in room 1 so there is no room-change travel conflict.
+  const morningSameRoom = data.sessions.find((s) => s.id === 2)!;
+  data.sessions.push({
+    ...morningSameRoom,
+    id: 6,
+    room_id: 1,
+  });
+  data.assignments[2].session_id = 6;
+
+  const targetSession = data.sessions.find((s) => s.id === 1)!;
+  const allHandsSession = data.sessions.find((s) => s.id === 4)!;
+  const overlappingAllHandsSession = data.sessions.find((s) => s.id === 5)!;
+
+  assert.equal(
+    isWithinAvailability(
+      data.staffs[0].availabilities,
+      at("10:00"),
+      at("11:00"),
+    ),
+    false,
+  );
+  assert.equal(
+    isWithinAvailability(
+      data.staffs[2].availabilities,
+      at("10:00"),
+      at("11:00"),
+    ),
+    false,
+  );
+  assert.equal(
+    isWithinAvailability(
+      data.staffs[9].availabilities,
+      at("10:00"),
+      at("11:00"),
+    ),
+    true,
+  );
+
+  const blocked = new Map([[7, new Set([1])]]);
+  const set = manualCandidates(data, targetSession, {}, blocked);
+  assert.equal(set.reason, null);
+  // Staff 8 exceeds max_hours=1 if added, but manualCandidates still includes them with assignedMinutesToday=55.
+  assert.deepEqual(
+    set.confirmed.map((c) => [
+      c.staff.id,
+      c.preferencePriority,
+      c.assignedMinutesToday,
+    ]),
+    [
+      [9, 1, 0],
+      [8, null, 55],
+    ],
+  );
+  assert.deepEqual(
+    set.unanswered.map((c) => c.staff.id),
+    [10],
+  );
+
+  const reserved = manualCandidates(
+    data,
+    { ...targetSession, required_english_staff: 2 },
+    {},
+    blocked,
+  );
+  assert.deepEqual(
+    reserved.confirmed.map((c) => c.staff.id),
+    [8],
+  );
+  assert.deepEqual(reserved.unanswered, []);
+  // With allow_overlap=1, travel buffer is relaxed (staff 5 becomes eligible), while overlapping shift (staff 4) stays excluded as busy.
+  const overlapAllowed = manualCandidates(
+    data,
+    targetSession,
+    { allow_overlap: "1" },
+    blocked,
+  );
+  assert.deepEqual(
+    overlapAllowed.confirmed.map((c) => c.staff.id),
+    [9, 8, 5],
+  );
+
+  assert.equal(manualCandidates(data, allHandsSession).reason, "all_hands");
+  assert.equal(
+    manualCandidates(data, overlappingAllHandsSession).reason,
+    "overlaps_all_hands",
+  );
 });

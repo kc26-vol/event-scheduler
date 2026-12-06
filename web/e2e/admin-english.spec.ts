@@ -61,6 +61,16 @@ test(
     await expect(stale).toBeHidden();
     await expect(row.getByText("ビジネス", { exact: true })).toBeVisible();
 
+    await expect(
+      await request.post(endpoint + "/availabilities", {
+        data: {
+          start_time: "2026-12-06T13:00",
+          end_time: "2026-12-06T18:00",
+          kind: "available",
+        },
+      }),
+    ).toBeOK();
+
     await page.goto("/algorithm");
     await page
       .getByRole("combobox", { name: /^セッション/ })

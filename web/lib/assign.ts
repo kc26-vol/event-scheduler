@@ -1,15 +1,54 @@
-import { requiredEnglishStaff } from "./english-level";
+import {
+  countEnglishAssignments,
+  needsEnglishSpeaker,
+  requiredEnglishStaff,
+} from "./english-level";
 import { check, type Schedule } from "./db";
 import {
   activityTimestamp as time,
   assignmentExclusions,
 } from "./activity-timeline";
-import { sessionKind, type Session, type Staff } from "./types";
+import { eventDateTime } from "./event-time";
+import { isSessionWithinAvailability } from "./requestable-hours";
+import {
+  sessionKind,
+  type AvailabilityRange,
+  type Session,
+  type Staff,
+} from "./types";
 import {
   builtinSessionRoleSetting,
   GENERAL_CATEGORY,
   isBuiltinCategory,
 } from "./builtin-categories";
+
+export type ManualCandidate = {
+  staff: Staff;
+  confirmedAvailable: boolean;
+  preferencePriority: number | null;
+  assignedMinutesToday: number;
+};
+
+export type ManualCandidateSet = {
+  confirmed: ManualCandidate[];
+  unanswered: ManualCandidate[];
+  reason: "all_hands" | "overlaps_all_hands" | null;
+};
+
+export function isWithinAvailability(
+  availabilities: AvailabilityRange[],
+  startTime: string,
+  endTime: string,
+) {
+  const start = time(startTime);
+  const end = time(endTime);
+  return (
+    start < end &&
+    !assignmentExclusions(availabilities).some(
+      (r) => r.start < end && start < r.end,
+    )
+  );
+}
 
 type Pair = { session_id: number; staff_id: number; role: string };
 type Options = {
@@ -84,6 +123,114 @@ export function permittedRoles(
     ...configuredList("group_role_links", String(session.group_id)),
   ];
 }
+
+function blockedMapFromSchedule(data: Schedule) {
+  const map = new Map<number, Set<number>>();
+  for (const row of data.blockedSessions ?? []) {
+    const ids = map.get(row.staff_id) ?? new Set<number>();
+    ids.add(row.session_id);
+    map.set(row.staff_id, ids);
+  }
+  return map;
+}
+
+export function manualCandidates(
+  data: Schedule,
+  session: Session,
+  config: Record<string, string> = data.assignmentSettings ?? {},
+  blocked: ReadonlyMap<number, ReadonlySet<number>> = blockedMapFromSchedule(
+    data,
+  ),
+): ManualCandidateSet {
+  if (session.required_staff === -1) {
+    return { confirmed: [], unanswered: [], reason: "all_hands" };
+  }
+  if (overlapsAllHands(session, data.sessions)) {
+    return { confirmed: [], unanswered: [], reason: "overlaps_all_hands" };
+  }
+  const roles = permittedRoles(data, session, config);
+  const travel = travelMinutes(config);
+  const allowOverlap = config.allow_overlap === "1";
+  const sessionsById = new Map(data.sessions.map((s) => [s.id, s]));
+  const team = data.assignments.filter((a) => a.session_id === session.id);
+  const assignedToSession = new Set(team.map((a) => a.staff_id));
+  const english = requiredEnglishStaff(session);
+  const missingEnglish = english
+    ? english - countEnglishAssignments(data.staffs, team)
+    : 0;
+  const englishOnly = needsEnglishSpeaker(
+    session.required_staff,
+    team.length,
+    missingEnglish,
+  );
+  const sessionDay = eventDateTime(session.start_time).slice(0, 10);
+  const eligible: ManualCandidate[] = [];
+
+  for (const st of data.staffs) {
+    if (englishOnly && !st.english_ok) continue;
+    if (assignedToSession.has(st.id)) continue;
+    if (blocked.get(st.id)?.has(session.id)) continue;
+    if (
+      session.category !== "overall" &&
+      !st.role.some((r) => roles.includes(r))
+    )
+      continue;
+    if (
+      !isWithinAvailability(
+        st.availabilities,
+        session.start_time,
+        session.end_time,
+      )
+    )
+      continue;
+    const duties = data.assignments
+      .filter((a) => a.staff_id === st.id)
+      .map((a) => sessionsById.get(a.session_id))
+      .filter((d): d is Session => !!d && d.required_staff !== -1);
+    if (duties.some((d) => conflicts(session, d, allowOverlap ? 0 : travel)))
+      continue;
+
+    const assignedMinutesToday = Math.round(
+      duties
+        .filter((d) => eventDateTime(d.start_time).slice(0, 10) === sessionDay)
+        .reduce((sum, d) => sum + duration(d), 0) / 60_000,
+    );
+    const preferencePriority =
+      st.preferred_sessions.find((p) => p.session_id === session.id)
+        ?.priority ?? null;
+    eligible.push({
+      staff: st,
+      confirmedAvailable: isSessionWithinAvailability(
+        session,
+        st.availabilities,
+      ),
+      preferencePriority,
+      assignedMinutesToday,
+    });
+  }
+
+  eligible.sort((a, b) => {
+    if (a.preferencePriority !== b.preferencePriority) {
+      if (a.preferencePriority === null) return 1;
+      if (b.preferencePriority === null) return -1;
+      return a.preferencePriority - b.preferencePriority;
+    }
+    if (missingEnglish > 0 && !!a.staff.english_ok !== !!b.staff.english_ok) {
+      return a.staff.english_ok ? -1 : 1;
+    }
+    if (a.assignedMinutesToday !== b.assignedMinutesToday) {
+      return a.assignedMinutesToday - b.assignedMinutesToday;
+    }
+    return a.staff.id - b.staff.id;
+  });
+
+  return {
+    confirmed: eligible.filter((c) => c.confirmedAvailable),
+    unanswered: eligible.filter((c) => !c.confirmedAvailable),
+    reason: null,
+  };
+}
+
 export function plan(
   data: Schedule,
   config: Record<string, string>,
@@ -208,7 +355,11 @@ export function plan(
   function canTakeSlot(st: Staff, s: Session, team: Staff[]) {
     return (
       st.english_ok ||
-      s.required_staff - team.length > englishShortfall(s, team)
+      !needsEnglishSpeaker(
+        s.required_staff,
+        team.length,
+        englishShortfall(s, team),
+      )
     );
   }
   function bestAvailable(s: Session, team: Staff[], available: Staff[]) {

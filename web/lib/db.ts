@@ -1,5 +1,6 @@
 import { requiredEnglishStaff } from "./english-level";
 import { canRequestSession } from "./preference-days";
+import { builtinSessionRoleSetting } from "./builtin-categories";
 import type {
   Assignment,
   Category,
@@ -121,10 +122,21 @@ export function eventTalkTimes(talk: Row): Row {
         : talk.end_time,
   };
 }
+const assignmentSettingKeys = [
+  "allow_overlap",
+  "travel_buffer_minutes",
+  "category_role_links",
+  "group_role_links",
+  builtinSessionRoleSetting,
+] as const;
+
 export function view(
   rows: Rows,
   times: "event" | "stored" = "event",
-  options: { includeWithdrawnPreferences?: boolean } = {},
+  options: {
+    includeWithdrawnPreferences?: boolean;
+    includeAdminAssignmentConstraints?: boolean;
+  } = {},
 ) {
   // Snapshots and ZIP archives retain their existing timestamp representation.
   const sessionTime = (value: string) =>
@@ -168,7 +180,8 @@ export function view(
     )
     .sort((a, b) => startKey(a).localeCompare(startKey(b)));
   const bySession = new Map(sessions.map((s) => [s.id, s]));
-  const slackTeam = settings(rows.app_settings).slack_team_id;
+  const config = settings(rows.app_settings);
+  const slackTeam = config.slack_team_id;
   const staffs: Staff[] = rows.staffs.map(
     (r) =>
       ({
@@ -231,6 +244,17 @@ export function view(
     eventDays,
     categories: rows.categories as unknown as Category[],
     maps: rows.venue_maps as unknown as VenueMap[],
+    ...(options.includeAdminAssignmentConstraints && {
+      blockedSessions: rows.staff_blocked_sessions.map((r) => ({
+        staff_id: Number(r.staff_id),
+        session_id: Number(r.session_id),
+      })),
+      assignmentSettings: Object.fromEntries(
+        assignmentSettingKeys
+          .filter((key) => config[key] !== undefined)
+          .map((key) => [key, config[key]]),
+      ),
+    }),
   };
 }
 export type Schedule = ReturnType<typeof view>;

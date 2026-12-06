@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { restore } from "../lib/backup";
-import { snapshot } from "../lib/db";
+import { snapshot, type Schedule } from "../lib/db";
 import { scheduler, request, loginFixture } from "./scheduler-fixture";
 
 async function setup(t: TestContext) {
@@ -279,6 +279,78 @@ test("only administrators can manage or see per-person exclusions, including in 
   assert.deepEqual(await (await admin(restrictions)).json(), {
     sessionIds: [1],
   });
+  const adminWorkspace = await (await admin("/api/workspace")).json<Schedule>();
+  assert.deepEqual(adminWorkspace.blockedSessions, [
+    { staff_id: 1, session_id: 1 },
+  ]);
+  assert.ok(adminWorkspace.assignmentSettings !== undefined);
+});
+
+test("manual assignment API rejects absent, late, early-leaving, and mid-day break staff with 409", async (t) => {
+  const { admin } = await setup(t);
+  // Staff 1 answers nonparticipating on 2026-08-01.
+  assert.equal(
+    (
+      await admin("/api/staffs/1/availabilities", "POST", {
+        start_time: "2026-08-01T00:00",
+        end_time: "2026-08-02T00:00",
+        kind: "unavailable",
+      })
+    ).status,
+    201,
+  );
+  const absentRes = await admin("/api/assignments", "POST", {
+    staff_id: 1,
+    session_id: 1,
+  });
+  assert.equal(absentRes.status, 409);
+  assert.match(
+    (await absentRes.json<{ detail: string }>()).detail,
+    /活動可能時間外/,
+  );
+
+  // Staff 1 changes availability to 10:30–12:00 and 13:00–15:00 (late for 10:00–11:00, ok for 13:00–14:00).
+  assert.equal(
+    (
+      await admin("/api/staffs/1", "PUT", {
+        availabilities: [
+          {
+            start_time: "2026-08-01T10:30",
+            end_time: "2026-08-01T12:00",
+            kind: "available",
+          },
+          {
+            start_time: "2026-08-01T13:00",
+            end_time: "2026-08-01T15:00",
+            kind: "available",
+          },
+        ],
+      })
+    ).status,
+    200,
+  );
+  // Session 1 is 10:00–11:00 -> rejected.
+  assert.equal(
+    (
+      await admin("/api/assignments", "POST", {
+        staff_id: 1,
+        session_id: 1,
+      })
+    ).status,
+    409,
+  );
+  // Session 2 is 13:00–14:00 -> allowed!
+  const allowed = await admin("/api/assignments", "POST", {
+    staff_id: 1,
+    session_id: 2,
+  });
+  assert.equal(allowed.status, 201);
+  const { id } = (await allowed.json()) as { id: number };
+  // Moving assignment to out-of-hours session 1 via PUT is also rejected.
+  assert.equal(
+    (await admin("/api/assignments/" + id, "PUT", { session_id: 1 })).status,
+    409,
+  );
 });
 
 test("event backups restore per-person exclusions and reject incompatible archives before changing the event", async (t) => {

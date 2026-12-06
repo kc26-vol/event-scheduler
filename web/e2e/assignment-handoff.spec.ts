@@ -55,9 +55,14 @@ test(
     await expect(session).toHaveValue("");
     await expect(add).toHaveCount(0);
     await session.selectOption({ label: "14:00 " + shiftTitle });
+    const staffPicker = page.getByRole("combobox", { name: "スタッフ" });
+    await expect(
+      staffPicker.locator('option[value="' + volunteerId + '"]'),
+    ).toHaveCount(0);
     await page
-      .getByRole("combobox", { name: "スタッフ" })
-      .selectOption(String(volunteerId));
+      .getByRole("checkbox", { name: /希望時間帯が未回答のスタッフも含める/ })
+      .check();
+    await staffPicker.selectOption(String(volunteerId));
 
     const staff = await browser.newContext({
       baseURL,
