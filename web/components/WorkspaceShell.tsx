@@ -29,6 +29,7 @@ export const workspaceLinks = [
   ["/categories", "カテゴリ", "tag"],
   ["/overall/manage", "全体活動の管理", "list"],
   ["/overall/assign", "全体活動の配置", "assign"],
+  ["/admin/change-sets", "変更案", "list"],
   ["/algorithm", "自動配置", "sliders"],
   ["/export", "入出力", "transfer"],
   ["/backup", "自動バックアップ", "backup"],

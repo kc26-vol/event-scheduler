@@ -288,7 +288,7 @@ function checkAssignmentDay(session: Session | undefined, targetDate: string) {
   );
 }
 
-function checkSessionStaffing(
+export function checkSessionStaffing(
   edited: Session,
   sessions: Session[],
   assigned: Map<number, number>,
@@ -325,12 +325,72 @@ function checkSessionStaffing(
   }
 }
 
-function staffingConstraints(data: Schedule, blocks: Row[]) {
+export function staffingConstraints(data: Schedule, blocks: Row[]) {
   const assigned = new Map<number, number>();
   for (const { session_id } of data.assignments)
     assigned.set(session_id, (assigned.get(session_id) ?? 0) + 1);
   const restricted = new Set(blocks.map((r) => Number(r.session_id)));
   return { assigned, restricted };
+}
+
+export function checkAssignment(
+  data: Schedule,
+  blocks: Row[],
+  config: Record<string, string>,
+  merged: Row,
+  assignmentId?: Row[string],
+  retainsAssignment = false,
+) {
+  const s = data.sessions.find((s) => s.id === merged.session_id),
+    st = data.staffs.find((st) => st.id === merged.staff_id);
+  check(s && st, "セッションまたはスタッフが見つかりません", 404);
+  const english = requiredEnglishStaff(s);
+  if (english && !st.english_ok && !retainsAssignment) {
+    const team = data.assignments.filter(
+      (a) => a.session_id === s.id && a.id !== assignmentId,
+    );
+    const shortage = english - countEnglishAssignments(data.staffs, team);
+    check(
+      !needsEnglishSpeaker(s.required_staff, team.length, shortage),
+      "残りの枠には英語対応ができるスタッフを配置してください",
+      409,
+    );
+  }
+  check(
+    !overlapsAllHands(s, data.sessions),
+    "全員参加の時間には個別シフトを入れられません",
+    409,
+  );
+  check(
+    !blocks.some((r) => r.staff_id === st.id && r.session_id === s.id),
+    "このスタッフには、このセッションの配置制限があります",
+    409,
+  );
+  check(
+    isWithinAvailability(st.availabilities, s.start_time, s.end_time),
+    "このスタッフの活動可能時間外です",
+    409,
+  );
+  check(
+    s.category === "overall" ||
+      st.role.some((r) => permittedRoles(data, s, config).includes(r)),
+    "担当ロールが一致しません",
+  );
+  for (const a of data.assignments.filter(
+    (a) => a.staff_id === st.id && a.id !== assignmentId,
+  )) {
+    check(a.session_id !== s.id, "配置済みです");
+    const other = data.sessions.find((x) => x.id === a.session_id)!;
+    if (
+      config.allow_overlap !== "1" &&
+      s.required_staff !== -1 &&
+      other.required_staff !== -1
+    )
+      check(
+        !conflicts(s, other, travelMinutes(config)),
+        "時間または移動時間が重複します",
+      );
+  }
 }
 
 export async function resources(
@@ -1139,63 +1199,23 @@ export async function resources(
     }
   }
   if (table === "assignments") {
-    const s = data.sessions.find((s) => s.id === merged.session_id),
-      st = data.staffs.find((st) => st.id === merged.staff_id);
-    check(s && st, "セッションまたはスタッフが見つかりません", 404);
-    if (targetDate) checkAssignmentDay(s, targetDate);
-    const english = requiredEnglishStaff(s);
-    if (
-      english &&
-      !st.english_ok &&
-      (record?.session_id !== s.id || record?.staff_id !== st.id)
-    ) {
-      const team = data.assignments.filter(
-        (a) => a.session_id === s.id && a.id !== record?.id,
+    if (targetDate)
+      checkAssignmentDay(
+        data.sessions.find((s) => s.id === merged.session_id),
+        targetDate,
       );
-      const shortage = english - countEnglishAssignments(data.staffs, team);
-      check(
-        !needsEnglishSpeaker(s.required_staff, team.length, shortage),
-        "残りの枠には英語対応ができるスタッフを配置してください",
-        409,
-      );
-    }
-    check(
-      !overlapsAllHands(s, data.sessions),
-      "全員参加の時間には個別シフトを入れられません",
-      409,
-    );
-    check(
-      !rows.staff_blocked_sessions.some(
-        (r) => r.staff_id === st.id && r.session_id === s.id,
+    checkAssignment(
+      data,
+      rows.staff_blocked_sessions,
+      config,
+      merged,
+      record?.id,
+      Boolean(
+        record &&
+        record.session_id === merged.session_id &&
+        record.staff_id === merged.staff_id,
       ),
-      "このスタッフには、このセッションの配置制限があります",
-      409,
     );
-    check(
-      isWithinAvailability(st.availabilities, s.start_time, s.end_time),
-      "このスタッフの活動可能時間外です",
-      409,
-    );
-    check(
-      s.category === "overall" ||
-        st.role.some((r) => permittedRoles(data, s, config).includes(r)),
-      "担当ロールが一致しません",
-    );
-    for (const a of data.assignments.filter(
-      (a) => a.staff_id === st.id && a.id !== record?.id,
-    )) {
-      check(a.session_id !== s.id, "配置済みです");
-      const other = data.sessions.find((x) => x.id === a.session_id)!;
-      if (
-        config.allow_overlap !== "1" &&
-        s.required_staff !== -1 &&
-        other.required_staff !== -1
-      )
-        check(
-          !conflicts(s, other, travelMinutes(config)),
-          "時間または移動時間が重複します",
-        );
-    }
   }
   // The revision check serializes allocations based on this snapshot. Child rows
   // can reference the new ID in the same atomic batch, including a staff's preferences.

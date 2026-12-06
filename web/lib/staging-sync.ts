@@ -89,6 +89,7 @@ export function stagingDirectory(
       WHERE s.token_hash=? AND s.expires_at>unixepoch() AND a.active=1 AND a.role='admin')`,
       )
       .bind(sessionHash),
+    db.prepare("DELETE FROM change_sets"),
     db.prepare("DELETE FROM login_accounts"),
     db.prepare("DELETE FROM login_oauth"),
     db.prepare("DELETE FROM github_oauth_requests"),

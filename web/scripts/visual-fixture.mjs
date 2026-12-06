@@ -89,7 +89,7 @@ try {
       { binding: "STORAGE", bucket_name: "scheduler-visual-fixture" },
     ],
     images: { binding: "IMAGES" },
-    vars: { APP_ORIGIN: origin.origin, DEVELOPMENT_ROLE_SWITCH: "1" },
+    vars: { APP_ORIGIN: origin.origin, DEVELOPMENT_ROLE_SWITCH: "1", MCP_CLIENT_SECRET: "local-fixture-client" },
   };
   await symlink(join(web, "migrations"), join(state, "migrations"), "dir");
   await writeFile(configFile, JSON.stringify(config));
