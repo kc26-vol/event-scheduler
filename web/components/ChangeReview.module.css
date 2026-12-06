@@ -115,38 +115,74 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+.legend,
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+  margin: 0.65rem 0 1rem;
+}
+.legend {
+  font-size: 0.9rem;
+  color: #435a6a;
+}
+.added,
+.removed {
+  display: inline-block;
+  padding: 0.06rem 0.35rem;
+  border-radius: 0.25rem;
+  text-decoration: none;
+  font-weight: 650;
+}
+.added {
+  color: #155b33;
+  background: #def4e4;
+}
+.removed {
+  color: #88252c;
+  background: #ffe5e6;
+}
+.member {
+  display: inline-block;
+  margin: 0 0.35rem 0.2rem 0;
+}
+.empty {
+  color: #536675;
+}
+.group td:last-child {
+  font-weight: inherit;
+}
+.modes button {
+  border: 1px solid #adbecb;
+  border-radius: 0.35rem;
+  background: #fff;
+  color: #284a63;
+  padding: 0.45rem 0.85rem;
+}
+.modes button[aria-pressed="true"] {
+  color: white;
+  background: #194b75;
+}
+.details {
+  padding: 0.65rem 1rem;
+  border-top: 1px solid #d7dfe5;
+}
+.details summary {
+  color: #254e6c;
+  cursor: pointer;
+}
+.details[open] summary {
+  margin-bottom: 0.6rem;
+}
 @media (max-width: 620px) {
-  .group thead {
-    position: absolute;
-    clip-path: inset(50%);
-    height: 1px;
-    width: 1px;
-    overflow: hidden;
-  }
-  .group table,
-  .group tbody,
-  .group tr,
-  .group th,
-  .group td {
-    display: block;
-  }
   .group td,
   .group th {
-    border-bottom: 0;
+    padding: 0.4rem 0.3rem;
   }
-  .group td {
-    padding: 0.3rem 0.8rem;
-  }
-  .group td::before {
-    content: attr(data-label);
-    display: inline-block;
-    min-width: 4rem;
-    font-weight: 400;
-    color: #506574;
-  }
-  .group tr {
-    padding-bottom: 0.6rem;
-    border-bottom: 1px solid #d7dfe5;
+  .group th:first-child {
+    width: 22%;
   }
   .controls label {
     display: block;

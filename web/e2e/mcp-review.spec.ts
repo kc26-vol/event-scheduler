@@ -167,6 +167,72 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
         created.find((s: { title: string }) => s.title === "受付 1").id,
     ),
   ).toHaveLength(2);
+  const shiftTitle = "入口受付";
+  const batch = await stage({
+    title: "入口受付に2人を配置",
+    operations: ["09:00", "09:15"].map((start, i) => ({
+      type: "create_session",
+      kind: "volunteer",
+      title: shiftTitle,
+      room_id: room.id,
+      required_staff: 2,
+      staff_ids: [2, 3],
+      start_time: "2026-12-06T" + start,
+      end_time: "2026-12-06T" + ["09:15", "09:30"][i],
+    })),
+  });
+  await page.goto(batch.review_url);
+  await expect(
+    page.getByRole("heading", { name: shiftTitle, exact: true }),
+  ).toHaveCount(1);
+  await expect(page.getByText("枠単位の差分（2枠）")).toBeVisible();
+  await page.getByRole("button", { name: "第1版を適用（全2件）" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "適用済み" }),
+  ).toBeVisible();
+  const entrance = (
+    await (await page.request.get("/api/sessions")).json()
+  ).filter(
+    (s: { room_id: number; title: string }) =>
+      s.room_id === room.id && s.title === shiftTitle,
+  ) as { id: number }[];
+  expect(entrance).toHaveLength(2);
+  const swap = await stage({
+    title: "受付担当の交代",
+    operations: entrance.flatMap((slot) => [
+      { type: "remove_assignment", session_id: slot.id, staff_id: 3 },
+      { type: "add_assignment", session_id: slot.id, staff_id: 4 },
+    ]),
+  });
+  await page.goto(swap.review_url);
+  const diff = page.getByRole("table", { name: shiftTitle + "の集約差分" });
+  await expect(diff.locator("del")).toHaveText(/検証 春/);
+  await expect(diff.locator("ins")).toHaveText(/検証 海/);
+  await expect(diff.getByText(/検証 太郎/)).toHaveCount(2);
+  const before = await diff.getByRole("cell").first().boundingBox();
+  const after = await diff.getByRole("cell").nth(1).boundingBox();
+  expect(before!.x).toBeLessThan(after!.x);
+  await page.getByRole("button", { name: "担当者別" }).click();
+  await expect(page.getByRole("heading", { name: /検証 春/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /検証 太郎/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "第1版を適用（全2件）" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "適用済み" }),
+  ).toBeVisible();
+  const assigned = (await (
+    await page.request.get("/api/assignments")
+  ).json()) as { session_id: number; staff_id: number }[];
+  for (const slot of entrance) {
+    expect(
+      assigned
+        .filter((a) => a.session_id === slot.id)
+        .map((a) => a.staff_id)
+        .sort(),
+    ).toEqual([2, 4]);
+    await expect(
+      await page.request.delete("/api/sessions/" + slot.id),
+    ).toBeOK();
+  }
   for (const slot of created)
     await expect(
       await page.request.delete("/api/sessions/" + slot.id),
