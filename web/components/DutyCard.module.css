@@ -139,8 +139,7 @@
 }
 
 .team,
-.allHands,
-.handoff {
+.allHands {
   font-size: 0.77rem;
 }
 
@@ -162,6 +161,14 @@
 .allHands {
   margin: 0.25rem 0 0;
   color: var(--muted);
+}
+
+.handoff {
+  grid-column: 1 / -1;
+}
+
+.handoff:empty {
+  display: none;
 }
 
 @media (max-width: 40rem) {

@@ -128,9 +128,9 @@ export function DutyCard({
             )}
           </div>
         )}
-        <div className={styles.handoff}>
-          <Handoff data={data} session={session} />
-        </div>
+      </div>
+      <div className={styles.handoff}>
+        <Handoff data={data} session={session} />
       </div>
     </article>
   );
