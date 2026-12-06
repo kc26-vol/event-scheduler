@@ -253,9 +253,9 @@ export function ShiftPushControl({
                   「ウェブアプリとして開く」が表示されたら、オンにして「追加」を押してください。
                 </p>
               </details>
-              {!profile && decline}
             </>
           )}
+          {!profile && decline}
         </>
       ) : loadFailed ? (
         <>

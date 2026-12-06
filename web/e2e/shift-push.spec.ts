@@ -258,10 +258,11 @@ test(
     await expect(panel.getByRole("status")).toContainText(
       "設定でこのサイトの通知を許可",
     );
-    await expect(panel.getByRole("button")).toHaveCount(0);
-    await expect(panel.getByRole("heading", { name: bannerTitle })).toHaveCount(
-      0,
-    );
+    await panel.getByRole("button", { name: "受け取らない", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "自分の担当" })).toBeVisible();
+    await expect(panel).toHaveCount(0);
   },
 );
 
