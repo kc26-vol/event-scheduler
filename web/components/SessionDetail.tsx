@@ -15,6 +15,7 @@ import type { Schedule } from "@/lib/db";
 import type { LTTalk, Session, SessionExternalId } from "@/lib/types";
 import { Handoff } from "./Schedule";
 import { staffFor } from "./client";
+import { StaffChip } from "./StaffChip";
 import styles from "./SessionDetail.module.css";
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", {
@@ -329,7 +330,7 @@ export function SessionDetail({
             <ul className={styles.members} aria-label="担当スタッフ">
               {team.map((member) => (
                 <li key={member.id}>
-                  <a href={`/members/${member.id}`}>{member.name}</a>
+                  <StaffChip staff={member} />
                 </li>
               ))}
             </ul>
@@ -343,8 +344,7 @@ export function SessionDetail({
             <ul className={styles.members}>
               {requesters.map(({ staff, priority }) => (
                 <li key={staff.id}>
-                  <a href={`/members/${staff.id}`}>{staff.name}</a>（第
-                  {priority}希望）
+                  <StaffChip staff={staff} note={`第${priority}希望`} />
                 </li>
               ))}
             </ul>

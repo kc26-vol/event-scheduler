@@ -28,6 +28,7 @@ import {
 } from "./WorkspaceShell";
 import { MemberDirectory, MemberProfile } from "./MemberDirectory";
 import { SessionDetail } from "./SessionDetail";
+import { StaffChip } from "./StaffChip";
 import DailyAttendanceCalendar from "./DailyAttendanceCalendar";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 import homeStyles from "./DashboardHome.module.css";
@@ -445,9 +446,7 @@ export default function Workspace({
                   )}
                   <div className="chips">
                     {staffFor(data, s).map((st) => (
-                      <a key={st.id} href={"/staffs/" + st.id}>
-                        {st.name}
-                      </a>
+                      <StaffChip key={st.id} staff={st} />
                     ))}
                   </div>
                 </div>

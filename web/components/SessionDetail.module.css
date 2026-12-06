@@ -174,6 +174,8 @@
 }
 .members {
   margin-block-start: 0.4rem;
+  align-items: center;
+  gap: 0.4rem;
 }
 .handoff:empty {
   display: none;
