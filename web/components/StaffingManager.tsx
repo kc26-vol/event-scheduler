@@ -84,7 +84,7 @@ export default function StaffingManager({
       {!editor && !detailRow && feedback}
       <p className={styles.intro}>
         {volunteer
-          ? "受付・誘導などの運営に必要な日時、会場、人数を登録します。枠名をクリックするとアサイン状況の確認・編集ができます。"
+          ? "受付・誘導などの運営に必要な日時、会場、人数を登録します。"
           : "各セッションに必要なスタッフの人数を設定します。複数行を選ぶと、同じ人数をまとめて設定できます。"}
       </p>
       <CompactSessionTable
