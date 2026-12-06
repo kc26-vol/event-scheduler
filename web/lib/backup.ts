@@ -44,7 +44,8 @@ const installationSettings = [
   "public_api_github_dispatch_url",
   "public_api_github_token",
 ];
-const filename = (id: string) => "backup_" + id + ".zip";
+type BackupMode = "full" | "data-only";
+const imageBatchSize = 4;
 export function binary(data: Uint8Array, type: string, name: string) {
   return new Response(new Uint8Array(data).buffer, {
     headers: {
@@ -54,12 +55,16 @@ export function binary(data: Uint8Array, type: string, name: string) {
     },
   });
 }
-export async function backup(env: Bindings, rows: Rows) {
+export async function backup(
+  env: Bindings,
+  rows: Rows,
+  mode: BackupMode = "full",
+) {
   // Keep the original IDs, ranks and nested session details for withdrawn choices in the archive.
   const d = view(rows, "stored", { includeWithdrawnPreferences: true });
   const originalStaff = new Map(rows.staffs.map((row) => [row.id, row]));
   const data = {
-    version: 6,
+    version: mode === "full" ? 6 : 7,
     exported_at: new Date().toISOString(),
     rooms: d.rooms,
     venue_maps: d.maps,
@@ -92,6 +97,8 @@ export async function backup(env: Bindings, rows: Rows) {
   const files: Record<string, Uint8Array> = {
     "data.json": strToU8(JSON.stringify(data)),
   };
+  let size = files["data.json"].length;
+  check(size <= maxBytes, "バックアップ容量が上限を超えています", 413);
   const references = new Set(
     [
       ...rows.staffs.map((r) => r.photo),
@@ -101,15 +108,22 @@ export async function backup(env: Bindings, rows: Rows) {
       ...rows.lt_talks.map((r) => r.speaker_photo),
     ].filter(Boolean),
   );
-  let size = files["data.json"].length;
-  for (const path of references) {
+  const paths = [...references].map((path) => {
     const key = String(path).replace(/^\//, "");
     check(safeImage.test(key), "不正な画像パス");
-    const obj = await env.STORAGE.get(key);
-    check(obj, "画像が見つかりません: " + key);
-    size += obj.size;
-    check(size <= maxBytes, "バックアップ容量が上限を超えています", 413);
-    files[key] = new Uint8Array(await obj.arrayBuffer());
+    return key;
+  });
+  if (mode === "data-only") return zipSync(files, { level: 1 });
+  for (let i = 0; i < paths.length; i += imageBatchSize) {
+    await Promise.all(
+      paths.slice(i, i + imageBatchSize).map(async (key) => {
+        const obj = await env.STORAGE.get(key);
+        check(obj, "画像が見つかりません: " + key);
+        size += obj.size;
+        check(size <= maxBytes, "バックアップ容量が上限を超えています", 413);
+        files[key] = new Uint8Array(await obj.arrayBuffer());
+      }),
+    );
   }
   return zipSync(files, { level: 1 });
 }
@@ -136,7 +150,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
   check(files["data.json"], "data.json が見つかりません");
   const data = JSON.parse(strFromU8(files["data.json"]));
   check(
-    data?.version === 6 &&
+    (data?.version === 6 || data?.version === 7) &&
       Array.isArray(data.event_days) &&
       Array.isArray(data.session_external_ids) &&
       Array.isArray(data.staff_availability_days) &&
@@ -146,7 +160,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
       Array.isArray(data.rooms) &&
       Array.isArray(data.sessions) &&
       Array.isArray(data.staffs),
-    "バージョン6のイベントバックアップを指定してください",
+    "バージョン6または7のイベントバックアップを指定してください",
   );
   for (const [filename, bytes] of Object.entries(files)) {
     if (filename.toLowerCase().endsWith(".webp"))
@@ -160,6 +174,24 @@ export async function restore(env: Bindings, file: File, revision: number) {
         "/uploads/" + crypto.randomUUID() + "." + k.split(".").pop(),
       ]),
   );
+  // A data-only archive keeps the original object keys. Look them up in pages
+  // so a restore with many portraits doesn't need one R2 request per picture.
+  const existingImages = new Set<string>();
+  if (data.version === 7) {
+    check(!uploads.size, "画像なしのバックアップに画像が含まれています");
+    let cursor: string | undefined;
+    do {
+      const page = await env.STORAGE.list({ prefix: "uploads/", cursor });
+      for (const object of page.objects) existingImages.add(object.key);
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+  }
+  function resolvePhoto(path: string) {
+    if (data.version === 6) return uploads.get(path);
+    const key = path.replace(/^\//, "");
+    check(safeImage.test(key), "不正な画像パス");
+    return existingImages.has(key) ? "/" + key : "";
+  }
   const db = env.DB;
   // Account links can change without a scheduler revision. Keep this snapshot
   // private to the restore, and check it again within the replacement batch.
@@ -197,8 +229,8 @@ export async function restore(env: Bindings, file: File, revision: number) {
     }
     for (const k of ["image", "photo", "speaker_photo"])
       if (row[k]) {
-        const key = uploads.get(String(row[k]));
-        check(key, "画像がZIPに含まれていません");
+        const key = resolvePhoto(String(row[k]));
+        check(key !== undefined, "画像がZIPに含まれていません");
         row[k] = key;
       }
     changes.push(insert(db, table, { ...row, ...parent }));
@@ -237,9 +269,7 @@ export async function restore(env: Bindings, file: File, revision: number) {
       "セッションの種類または必要人数を確認してください",
     );
     durationRange(s);
-    const speakers = sessionSpeakers(s.speakers ?? [], (path) =>
-      uploads.get(path),
-    );
+    const speakers = sessionSpeakers(s.speakers ?? [], resolvePhoto);
     add("sessions", s, {
       kind: s.kind,
       program_format: format,
@@ -501,6 +531,7 @@ export async function createArchive(
   env: Bindings,
   trigger: "auto" | "manual",
   instant = new Date(),
+  mode: BackupMode = trigger === "auto" ? "data-only" : "full",
 ) {
   const { rows } = await snapshot(env.DB),
     cfg = settings(rows.app_settings),
@@ -544,8 +575,12 @@ export async function createArchive(
     )
       return;
   }
-  const bytes = await backup(env, rows),
-    key = "backups/" + filename(crypto.randomUUID()),
+  const bytes = await backup(env, rows, mode),
+    filename =
+      (mode === "full" ? "backup_" : "backup_data_") +
+      crypto.randomUUID() +
+      ".zip",
+    key = "backups/" + filename,
     created = instant.toISOString();
   await env.STORAGE.put(key, bytes);
   const saved = await env.DB.prepare(
@@ -568,7 +603,7 @@ export async function createArchive(
   }
   return {
     id,
-    filename: filename(id),
+    filename,
     created_at: created,
     size_bytes: bytes.length,
     trigger,

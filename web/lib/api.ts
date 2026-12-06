@@ -30,6 +30,15 @@ import {
   nextBackup,
 } from "./backup";
 
+function requestedBackupMode(req: Request) {
+  const mode = new URL(req.url).searchParams.get("mode") ?? "full";
+  check(
+    mode === "full" || mode === "data-only",
+    "バックアップ形式を確認してください",
+  );
+  return mode;
+}
+
 export async function handle(
   req: Request,
   env: Bindings,
@@ -226,12 +235,14 @@ async function dispatch(
       if (area === "export") {
         if (route === "excel" && req.method === "GET")
           return await (await import("./excel")).excel(env, view(rows));
-        if (route === "backup" && req.method === "GET")
+        if (route === "backup" && req.method === "GET") {
+          const backupMode = requestedBackupMode(req);
           return binary(
-            await backup(env, rows),
+            await backup(env, rows, backupMode),
             "application/zip",
-            "backup.zip",
+            backupMode === "full" ? "backup.zip" : "backup_data.zip",
           );
+        }
         if (route === "restore" && req.method === "POST")
           return Response.json(
             await restore(
@@ -268,8 +279,12 @@ async function dispatch(
           );
           return ok();
         }
-        if (route === "auto/run" && req.method === "POST")
-          return Response.json(await createArchive(env, "manual"));
+        if (route === "auto/run" && req.method === "POST") {
+          const backupMode = requestedBackupMode(req);
+          return Response.json(
+            await createArchive(env, "manual", new Date(), backupMode),
+          );
+        }
         const history = (
           await db
             .prepare(
