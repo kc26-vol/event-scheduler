@@ -209,6 +209,11 @@ test(
     expect(await page.evaluate(() => Notification.permission)).toBe("default");
     expect(writes).toEqual([]);
 
+    // The member editor above the target can expand after push settings load.
+    await page.route("**/api/member-profile", async (route) => {
+      await page.locator("#shift-notifications button").first().waitFor();
+      await route.continue();
+    }, { times: 1 });
     await page.goto(profileTarget);
     const profile = page.locator("#shift-notifications");
     await expect(profile).toBeVisible();
@@ -223,6 +228,7 @@ test(
       name: "この端末のシフト通知を停止",
       exact: true,
     });
+    await expect(page.getByRole("link", { name: "プロフィールを見る", exact: true })).toBeVisible();
     await expect(enable).toBeInViewport();
     await enable.click();
     await expect(disable).toBeEnabled();

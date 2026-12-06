@@ -47,9 +47,11 @@ function sameKey(subscription: PushSubscription, key: Uint8Array) {
 export function ShiftPushControl({
   staffId,
   profile = false,
+  profileLayoutReady = true,
 }: {
   staffId: number;
   profile?: boolean;
+  profileLayoutReady?: boolean;
 }) {
   const dismissalKey = "shift-reminder-banner-dismissed:" + staffId;
   const [dismissed, setDismissed] = useState(false);
@@ -63,11 +65,14 @@ export function ShiftPushControl({
   const mounted = useRef(false);
   const settingsVisible = profile && Boolean(hint || device || loadFailed);
   useEffect(() => {
-    if (!settingsVisible || window.location.hash !== "#shift-notifications") return;
+    if (
+      !profileLayoutReady || !settingsVisible ||
+      window.location.hash !== "#shift-notifications"
+    ) return;
     const section = document.getElementById("shift-notifications");
     section?.focus({ preventScroll: true });
     section?.scrollIntoView({ block: "center" });
-  }, [settingsVisible]);
+  }, [profileLayoutReady, settingsVisible]);
 
   useEffect(() => {
     mounted.current = true;

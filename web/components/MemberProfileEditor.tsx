@@ -299,8 +299,10 @@ function Editor({
 
 export default function MemberProfileEditor({
   isAdmin = false,
+  onLoad,
 }: {
   isAdmin?: boolean;
+  onLoad: () => void;
 }) {
   const [profile, setProfile] = useState<MemberProfileState | null>(null);
   const [error, setError] = useState("");
@@ -327,11 +329,13 @@ export default function MemberProfileEditor({
               : "プロフィールを読み込めませんでした。",
           );
       },
-    );
+    ).finally(() => {
+      if (active) onLoad();
+    });
     return () => {
       active = false;
     };
-  }, [attempt]);
+  }, [attempt, onLoad]);
   function reload() {
     setProfile(null);
     setError("");
