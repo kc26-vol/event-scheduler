@@ -104,29 +104,28 @@ test(
   "home centers the current duty beneath the pinned day bar only on entry",
   { tag: ["@desktop", "@mobile"] },
   async ({ page }) => {
-    let revisedTitle = false;
-    await page.route("**/api/workspace", async (route) => {
-      const response = await route.fetch();
-      const data: Schedule = await response.json();
-      const slotTime = (slot: number) =>
-        `2026-12-07T${String(8 + Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
-      data.sessions = Array.from({ length: 24 }, (_, i) => ({
-        ...data.sessions[0],
-        id: 100 + i,
-        title:
-          revisedTitle && i === 11 ? "再取得した担当" : `検証担当 ${i + 1}`,
-        start_time: slotTime(i),
-        end_time: slotTime(i + 1),
-        required_staff: 1,
-      }));
-      data.assignments = data.sessions.map(({ id }) => ({
-        id,
-        session_id: id,
-        staff_id: 1,
-        role: "session",
-      }));
-      await route.fulfill({ response, json: data });
-    });
+    const response = await page.request.get("/api/workspace");
+    await expect(response).toBeOK();
+    const data: Schedule = await response.json();
+    const slotTime = (slot: number) =>
+      `2026-12-07T${String(8 + Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
+    data.sessions = Array.from({ length: 24 }, (_, i) => ({
+      ...data.sessions[0],
+      id: 100 + i,
+      title: `検証担当 ${i + 1}`,
+      start_time: slotTime(i),
+      end_time: slotTime(i + 1),
+      required_staff: 1,
+    }));
+    data.assignments = data.sessions.map(({ id }) => ({
+      id,
+      session_id: id,
+      staff_id: 1,
+      role: "session",
+    }));
+    await page.route("**/api/workspace", (route) =>
+      route.fulfill({ json: data }),
+    );
     const time = new Date("2026-12-07T13:29:50+09:00");
     await page.clock.install({ time });
     await page.clock.setSystemTime(time);
@@ -155,14 +154,16 @@ test(
       return window.scrollY;
     });
     await expect(current).not.toBeInViewport();
+    data.sessions[11].title = "定期更新した担当";
     await page.clock.fastForward(30_000);
+    await expect(following).toContainText("定期更新した担当");
     await expect(following).toHaveAttribute("data-state", "current");
     expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
       manualPosition,
       0,
     );
 
-    revisedTitle = true;
+    data.sessions[11].title = "再取得した担当";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(following).toContainText("再取得した担当");
     expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
