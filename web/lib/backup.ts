@@ -24,6 +24,7 @@ import { memberHeadline } from "./member-profile";
 import { isEnglishLevel } from "./english-level";
 import { profileUrl, socialColumns, validSlackUserId } from "./member-social";
 import { eventDayRecord } from "./event-days";
+import { activityTimestamp } from "./event-time";
 import { validSessionExternalId } from "./session-source";
 import { stagingMailboxKey } from "./staging-mail";
 import {
@@ -541,6 +542,7 @@ export async function restore(
     );
   // Old objects can still be referenced by published snapshots. Only switch rows once all new objects exist.
   if (roster) changes.push(...roster);
+  if (!staging) retainLocalShiftReminders(db, changes, sessions);
   await write(db, revision, changes);
   return {
     status: "ok",
@@ -549,6 +551,52 @@ export async function restore(
     staffs: data.staffs.length,
     assignments: data.assignments?.length ?? 0,
   };
+}
+
+function retainLocalShiftReminders(
+  db: D1Database,
+  changes: D1PreparedStatement[],
+  sessions: Session[],
+) {
+  // D1 disallows TEMP tables. These tables exist only inside the atomic restore
+  // batch. Their contents come from this installation and never enter the ZIP.
+  changes.unshift(
+    db.prepare(`CREATE TABLE restore_local_devices AS
+      SELECT p.*,s.restore_key,l.account_id FROM shift_push_subscriptions p
+      JOIN login_sessions l ON l.token_hash=p.session_hash AND l.expires_at>unixepoch()
+      JOIN login_accounts a ON a.id=l.account_id AND a.active=1 AND a.staff_id=p.staff_id
+      JOIN staffs s ON s.id=p.staff_id`),
+    db.prepare(`CREATE TABLE restore_local_deliveries AS
+      SELECT d.* FROM shift_push_deliveries d WHERE d.start_ms>unixepoch()*1000`),
+  );
+  changes.push(
+    db.prepare(`INSERT INTO shift_push_subscriptions(id,session_hash,staff_id,scope,endpoint,p256dh,auth)
+    SELECT p.id,p.session_hash,s.id,p.scope,p.endpoint,p.p256dh,p.auth FROM restore_local_devices p
+    JOIN login_sessions l ON l.token_hash=p.session_hash AND l.account_id=p.account_id AND l.expires_at>unixepoch()
+    JOIN login_accounts a ON a.id=l.account_id AND a.active=1
+    JOIN staffs s ON s.id=a.staff_id AND s.restore_key=p.restore_key`),
+  );
+  // Keep sent receipts and in-flight claims under the dispatcher's key, including
+  // the actual start instant. Chunk the pairs to stay below D1's bound-value limit.
+  for (let i = 0; i < sessions.length; i += 1000) {
+    const starts = sessions
+      .slice(i, i + 1000)
+      .map((s) => [s.id, activityTimestamp(s.start_time)]);
+    changes.push(
+      db
+        .prepare(
+          `INSERT INTO shift_push_deliveries(subscription_id,session_id,start_ms,lease_until,attempts,claim_token,sent_at)
+      SELECT d.subscription_id,d.session_id,d.start_ms,d.lease_until,d.attempts,d.claim_token,d.sent_at
+      FROM restore_local_deliveries d JOIN shift_push_subscriptions p ON p.id=d.subscription_id
+      WHERE (d.session_id,d.start_ms) IN (SELECT value->>0,value->>1 FROM json_each(?))`,
+        )
+        .bind(JSON.stringify(starts)),
+    );
+  }
+  changes.push(
+    db.prepare("DROP TABLE restore_local_deliveries"),
+    db.prepare("DROP TABLE restore_local_devices"),
+  );
 }
 export function backupConfig(config: Record<string, string>) {
   return {

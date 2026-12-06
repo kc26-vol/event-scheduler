@@ -45,6 +45,15 @@ test("the local sync masks and atomically replaces staging while issuing only au
   ]);
   const prodCookie = await loginFixture(prod.DB, "admin@original.test");
   const oldCookie = await loginFixture(stage.DB, "old@example.test");
+  for (const db of [prod.DB, stage.DB]) {
+    await db
+      .prepare(
+        `INSERT INTO shift_push_subscriptions(session_hash,staff_id,scope,endpoint,p256dh,auth)
+      SELECT s.token_hash,a.staff_id,'scope','https://fcm.googleapis.com/fcm/send/local','public','auth'
+      FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id`,
+      )
+      .run();
+  }
   let stageCookie = oldCookie;
   const before = await snapshot(prod.DB);
   const calls: string[] = [];
@@ -134,6 +143,14 @@ test("the local sync masks and atomically replaces staging while issuing only au
     1,
   );
   const report = await run();
+  assert.equal(
+    await prod.DB.prepare("SELECT 1 FROM shift_push_subscriptions").first("1"),
+    1,
+  );
+  assert.equal(
+    await stage.DB.prepare("SELECT 1 FROM shift_push_subscriptions").first(),
+    null,
+  );
   assert.deepEqual(report, {
     sessions: 1,
     staffs: 1,
