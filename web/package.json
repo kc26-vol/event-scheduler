@@ -5,6 +5,8 @@
   "scripts": {
     "init:local": "node scripts/init-local.mjs",
     "dev": "node scripts/init-local.mjs && next dev --webpack --port 3000",
+    "import:snapshot": "node --import tsx scripts/import-snapshot.ts",
+    "dev:snapshot": "node scripts/dev-snapshot.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "build": "next build",
