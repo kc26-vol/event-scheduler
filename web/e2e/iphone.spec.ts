@@ -52,7 +52,7 @@ availabilityEditor(
   "iPhone volunteers can open their TODO and keep an unfinished time when switching days",
   { tag: "@webkit" },
   async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/todos");
     await page
       .getByRole("region", { name: "セッション希望", exact: true })
       .getByRole("link", { name: /^希望時間帯/ })

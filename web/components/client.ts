@@ -1,6 +1,8 @@
 import type { Schedule } from "@/lib/db";
 import type { Session, Staff } from "@/lib/types";
 
+export const todoChanged = "scheduler:todo-changed";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -10,11 +12,11 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T = any>(
+export async function apiResponse(
   url: string,
   method = "GET",
   body?: unknown,
-): Promise<T> {
+): Promise<Response> {
   const form = body instanceof FormData;
   const r = await fetch(url, {
     method,
@@ -34,6 +36,20 @@ export async function api<T = any>(
     } catch {}
     throw new ApiError(r.status, detail);
   }
+  if (
+    method === "PUT" &&
+    /^\/api\/(member-profile|shift-preferences|preference-window)(?:\?|$)/.test(url)
+  )
+    window.dispatchEvent(new Event(todoChanged));
+  return r;
+}
+
+export async function api<T = any>(
+  url: string,
+  method = "GET",
+  body?: unknown,
+): Promise<T> {
+  const r = await apiResponse(url, method, body);
   return (r.status === 204 ? undefined : await r.json()) as T;
 }
 export type Task = (

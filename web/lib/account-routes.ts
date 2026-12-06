@@ -274,8 +274,7 @@ export async function accountRoute(
   check(req.method === "POST", "Method not allowed", 405);
   if (action === "development-view" || action === "shift-preview") {
     const shiftPreview = action === "shift-preview";
-    if (!shiftPreview)
-      check(env.DEVELOPMENT_ROLE_SWITCH === "1", "Not found", 404);
+    check(env.DEVELOPMENT_ROLE_SWITCH === "1", "Not found", 404);
     const account = await currentAccount(req, env);
     check(account, "ログインが必要です", 401);
     check(

@@ -60,21 +60,30 @@ export async function currentAccount(req: Request, env: Bindings) {
   const raw = cookie(req, "es_session");
   if (!/^[a-f0-9]{64}$/.test(raw)) return null;
   const account = await env.DB.prepare(
-    `SELECT a.id,a.email,a.role,a.staff_id FROM login_sessions s
+    `SELECT a.id,a.email,a.role,a.staff_id,s.shift_preview IS NOT NULL AS hasPreview FROM login_sessions s
     JOIN login_accounts a ON a.id=s.account_id WHERE s.token_hash=?
     AND s.expires_at>? AND a.active=1`,
   )
     .bind(digest(raw), now())
-    .first<Account>();
+    .first<Account & { hasPreview: number }>();
   if (!account) return null;
   const canSwitchView =
     env.DEVELOPMENT_ROLE_SWITCH === "1" && account.role === "admin";
+  // A session can outlive the rollout that disables previews.
+  if (env.DEVELOPMENT_ROLE_SWITCH !== "1" && account.hasPreview) {
+    await env.DB.prepare(
+      "UPDATE login_sessions SET shift_preview=NULL WHERE token_hash=?",
+    )
+      .bind(digest(raw))
+      .run();
+  }
   const marker = cookie(req, staffViewCookie);
-  const shiftPreview =
-    account.role === "admin" && marker === shiftPreviewMarker(req);
+  const shiftPreview = canSwitchView && marker === shiftPreviewMarker(req);
   const staffView = canSwitchView && marker === staffViewMarker(req);
   return {
-    ...account,
+    id: account.id,
+    email: account.email,
+    staff_id: account.staff_id,
     role: staffView || shiftPreview ? ("staff" as const) : account.role,
     previewMode: shiftPreview
       ? ("shift" as const)

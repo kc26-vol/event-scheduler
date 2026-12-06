@@ -15,11 +15,21 @@ async function revealAvailabilityChart(chart: Locator) {
 }
 
 test(
-  "staff home shows profile and availability TODOs before attendance is known",
+  "staff can open three unfinished profile and availability TODOs from the menu",
   { tag: ["@desktop", "@mobile"] },
-  async ({ page }) => {
+  async ({ page, isMobile }) => {
     await page.goto("/");
     const todos = page.getByRole("region", { name: "TODO一覧", exact: true });
+    await expect(page.getByRole("heading", { name: "活動日程" })).toBeVisible();
+    await expect(todos).toHaveCount(0);
+    if (isMobile)
+      await page.getByRole("button", { name: "メニュー", exact: true }).click();
+    const todoLink = page.getByRole("link", { name: "TODO（未完了3件）", exact: true });
+    await expect(todoLink).toHaveAttribute("href", "/todos");
+    await expect(todoLink.locator(".todo-count")).toHaveText("3");
+    await todoLink.click();
+    await expect(page).toHaveURL((url) => url.pathname === "/todos");
+    await expect(todos).toBeVisible();
     const shifts = todos.getByRole("region", {
       name: "セッション希望",
       exact: true,

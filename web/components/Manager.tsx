@@ -305,7 +305,7 @@ export default function Manager({
           categories={data.categories}
           selectionActions={(ids) => (
             <>
-              <a href={"/staffing?session_ids=" + ids.join(",")}>
+              <a href={"/admin/staffing?session_ids=" + ids.join(",")}>
                 選択したセッションの人数を設定
               </a>
               <button
@@ -403,7 +403,7 @@ export default function Manager({
               <>
                 <a
                   href={
-                    "/" +
+                    "/admin/" +
                     (resource === "categories"
                       ? "categories/" + r.key
                       : "groups/" + r.id) +
@@ -414,7 +414,7 @@ export default function Manager({
                 </a>
                 <a
                   href={
-                    "/" +
+                    "/admin/" +
                     (resource === "categories"
                       ? "categories/" + r.key
                       : "groups/" + r.id) +
@@ -525,7 +525,7 @@ export default function Manager({
             <button type="button" onClick={() => start(actionsRow)}>
               編集
             </button>
-            <a className="button light" href={"/sessions/" + actionsRow.id}>
+            <a className="button light" href={"/admin/sessions/" + actionsRow.id}>
               詳細を開く
             </a>
             <button

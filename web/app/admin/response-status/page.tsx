@@ -1,12 +1,13 @@
+import ResumeAdministration from "@/components/ResumeAdministration";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import ResponseStatusPage from "@/components/ResponseStatusPage";
 import { currentAccount } from "@/lib/accounts";
 import { bindings, siteTitle } from "@/lib/runtime";
-import MailCampaigns from "@/components/MailCampaigns";
 
 export const dynamic = "force-dynamic";
 
-export default async function MailCampaignPage() {
+export default async function Page() {
   const env = bindings();
   const hdr = await headers();
   if (env.GEOIP_ENABLED === "1" && hdr.get("cf-ipcountry") !== "JP") notFound();
@@ -15,6 +16,7 @@ export default async function MailCampaignPage() {
     env,
   );
   if (!account) redirect("/login");
+  if (account.previewMode) return <ResumeAdministration />;
   if (account.role !== "admin") notFound();
-  return <MailCampaigns title={await siteTitle()} />;
+  return <ResponseStatusPage title={await siteTitle()} />;
 }

@@ -328,12 +328,12 @@ function EntryForm({
     }
     setFocusFinalAction(false);
   }, [focusFinalAction, pendingDays, saved.accepting, disabled]);
-  const nextHref = next ? preferenceHref(next) : "/";
+  const nextHref = next ? preferenceHref(next) : "/todos";
   let nextLabel;
-  if (availability) nextLabel = next || !hasAnswer ? "セッション希望の登録へ" : "完了してマイページへ";
+  if (availability) nextLabel = next || !hasAnswer ? "セッション希望の登録へ" : "完了してTODO一覧へ";
   else if (next === "availability") nextLabel = "希望時間帯の入力へ";
   else if (next) nextLabel = eventDayLabel(next) + "のセッションを選ぶ";
-  else nextLabel = attending ? "提出する" : "マイページに戻る";
+  else nextLabel = attending ? "提出する" : "TODO一覧に戻る";
 
   useEffect(() => {
     if (!draft && !pendingDays) return;

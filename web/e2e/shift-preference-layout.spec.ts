@@ -183,7 +183,7 @@ test(
     }
     await expect(talk.getByRole("combobox")).toHaveValue("1");
     await page.getByRole("button", { name: "提出する" }).click();
-    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(page).toHaveURL((url) => url.pathname === "/todos");
     const progress = page.getByRole("region", { name: "セッション希望", exact: true });
     await expect(progress.getByText("すべて登録済み", { exact: true })).toBeVisible();
     await expect(progress.getByText("2 / 2 件完了", { exact: true })).toBeVisible();
@@ -211,8 +211,8 @@ test(
     expect(answers.completion.sessionDays).not.toContain(date);
 
     await expect(nav.getByRole("link", { name: /12月7日.*不参加/ })).toBeVisible();
-    await page.getByRole("button", { name: "マイページに戻る" }).click();
-    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await page.getByRole("button", { name: "TODO一覧に戻る" }).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/todos");
     const submitted = await readPreferences(page.request);
     expect(submitted.preferences).toEqual([]);
     expect(submitted.completion.sessionDays).toEqual([]);

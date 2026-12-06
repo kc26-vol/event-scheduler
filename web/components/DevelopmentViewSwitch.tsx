@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { participantPage } from "@/lib/visibility";
 import { accountRequest } from "./AccountRequest";
 
 function useViewSwitch() {
@@ -19,9 +18,21 @@ function useViewSwitch() {
     setError("");
     try {
       await accountRequest(endpoint, { role });
-      if (endpoint === "shift-preview") location.replace("/");
-      else if (participantPage(location.pathname)) location.reload();
-      else location.replace("/");
+      if (role === "staff") {
+        if (location.pathname.startsWith("/admin/")) {
+          sessionStorage.setItem(
+            "preview-return",
+            location.pathname + location.search + location.hash,
+          );
+        } else {
+          sessionStorage.removeItem("preview-return");
+        }
+        location.replace(endpoint === "shift-preview" ? "/todos" : "/");
+      } else {
+        const previous = sessionStorage.getItem("preview-return");
+        sessionStorage.removeItem("preview-return");
+        location.replace(previous?.startsWith("/admin/") ? previous : "/admin");
+      }
     } catch (error) {
       setError(
         error instanceof Error
@@ -56,18 +67,16 @@ export default function DevelopmentViewSwitch({
   admin,
   canSwitchView,
   previewMode = null,
-  showShiftPreview = true,
 }: {
   admin: boolean;
   canSwitchView: boolean;
   previewMode?: "staff" | "shift" | null;
-  showShiftPreview?: boolean;
 }) {
   const { busy, error, switchView } = useViewSwitch();
-  if (!showShiftPreview && !canSwitchView && !previewMode) return null;
+  if (!canSwitchView) return null;
   return (
     <section
-      className="workspace-preview"
+      className={previewMode ? "preview-banner" : "workspace-preview"}
       aria-label="スタッフ画面のプレビュー"
     >
       <div className="row">
@@ -81,12 +90,12 @@ export default function DevelopmentViewSwitch({
           </strong>
           {previewMode && (
             <small>
-              ここで登録したセッション希望は自分だけに表示され、管理者表示に戻ると破棄されます。
+              メニューから管理画面を開くとプレビューが終了し、試した回答は破棄されます。
             </small>
           )}
         </div>
         <div className="actions">
-          {showShiftPreview && previewMode !== "shift" && (
+          {!previewMode && (
             <button
               type="button"
               onClick={() => switchView("shift-preview", "staff")}
@@ -109,7 +118,9 @@ export default function DevelopmentViewSwitch({
               }
               disabled={busy}
             >
-              {admin ? "スタッフ" : "管理者"}表示に切り替える
+              {admin
+                ? "スタッフ表示に切り替える"
+                : "プレビューを終了して管理画面に戻る"}
             </button>
           )}
         </div>

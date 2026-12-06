@@ -465,7 +465,7 @@ export function SessionDetail({
           <div>
             <dt>会場</dt>
             <dd>
-              <a href={`/rooms/${session.room.id}/roster`}>
+              <a href={`/rooms/${session.room.id}/roster?from=${session.id}`}>
                 <VenueLabel room={session.room} />
               </a>
             </dd>
@@ -579,7 +579,7 @@ export function SessionDetail({
             セッション希望の入力に戻る
           </button>
         ) : variant === "dialog" ? (
-          <a href={`/sessions/${session.id}`}>
+          <a href={`${admin ? "/admin" : ""}/sessions/${session.id}`}>
             個別ページで開く <span aria-hidden="true">→</span>
           </a>
         ) : (

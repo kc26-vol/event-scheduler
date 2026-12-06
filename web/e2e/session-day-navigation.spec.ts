@@ -103,7 +103,7 @@ test(
     await second.click();
     await expect(page).toHaveURL(/day=2026-12-09$/);
     await page.getByRole("button", { name: "提出する" }).click();
-    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(page).toHaveURL((url) => url.pathname === "/todos");
     const answer = await saved();
     expect(answer.completion.sessionDays).toEqual(["2026-12-07", "2026-12-09"]);
     expect(answer.preferences).toHaveLength(2);

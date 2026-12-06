@@ -697,7 +697,7 @@ function ShiftDialog({
         </fieldset>
         {!data.rooms.length && (
           <p className={styles.hint}>
-            先に<a href="/rooms">会場を登録</a>してください。
+            先に<a href="/admin/rooms">会場を登録</a>してください。
           </p>
         )}
         {written && !busy && (

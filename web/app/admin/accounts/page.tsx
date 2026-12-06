@@ -1,3 +1,4 @@
+import ResumeAdministration from "@/components/ResumeAdministration";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import AccountDirectory from "@/components/AccountDirectory";
@@ -19,6 +20,7 @@ export default async function Page({
     env,
   );
   if (!account) redirect("/login");
+  if (account.previewMode) return <ResumeAdministration />;
   if (account.role !== "admin") notFound();
   if ((await searchParams).add === "admin") {
     const [choices, unlinked] = await env.DB.batch([

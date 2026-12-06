@@ -614,6 +614,9 @@ test("development role switching is disabled by default and requires a signed-in
   );
   assert.equal(disabled.status, 404);
   assert.equal(disabled.headers.has("set-cookie"), false);
+  const disabledShift = await request(base, "/auth/shift-preview", "POST", {role:"staff"}, adminCookie);
+  assert.equal(disabledShift.status, 404);
+  assert.equal(disabledShift.headers.has("set-cookie"), false);
 
   const env = { ...base, DEVELOPMENT_ROLE_SWITCH: "1" };
   assert.equal(

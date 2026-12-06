@@ -44,6 +44,10 @@ test(
     await page.goto("/profile");
     const editor = page.getByRole("region", { name: "メンバープロフィール" });
     await expect(editor.getByText(editorName, { exact: true })).toBeVisible();
+    const todoLink = page.locator('aside a[href="/todos"]');
+    const badge = todoLink.locator(".todo-count");
+    await expect(badge).toBeVisible();
+    const pendingBeforeEdit = Number(await badge.innerText());
     await editor.getByLabel("ひとこと", { exact: true }).fill(headline);
     await editor.getByLabel("自己紹介", { exact: true }).fill(bio);
     await editor.getByLabel("プロフィール写真を選択").setInputFiles({
@@ -69,6 +73,9 @@ test(
     await expect(
       editor.getByText("プロフィールを保存しました。"),
     ).toBeVisible();
+
+    if (pendingBeforeEdit === 2) await expect(badge).toHaveCount(0);
+    else await expect(badge).toHaveText(String(pendingBeforeEdit - 2));
 
     const teammate = await browser.newContext({
       baseURL,

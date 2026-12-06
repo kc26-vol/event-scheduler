@@ -1,3 +1,4 @@
+import ResumeAdministration from "@/components/ResumeAdministration";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { currentAccount, cookie, digest } from "@/lib/accounts";
@@ -29,6 +30,7 @@ export default async function Page({
   const account = await currentAccount(req, env);
   const path = ["/admin/change-sets", ...parts].join("/");
   if (!account) redirect("/oauth/login?next=" + encodeURIComponent(path));
+  if (account.previewMode) return <ResumeAdministration />;
   if (account.role !== "admin") notFound();
   const session = digest(cookie(req, "es_session"));
   try {

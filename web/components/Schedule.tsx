@@ -45,16 +45,23 @@ export function Handoff({
       .filter(({ gap }) => gap >= 0 && gap <= 600000);
     if (!gaps.length) return [];
     const min = Math.min(...gaps.map(({ gap }) => gap));
-    return gaps.filter(({ gap }) => gap === min).map(({ s }) => s);
+    return gaps.filter(({ gap }) => gap === min);
   }
   const before = nearest(true),
     after = nearest(false);
-  function renderRow(label: string, items: Session[]) {
+  function renderRow(
+    label: string,
+    items: ReturnType<typeof nearest>,
+    before: boolean,
+  ) {
     if (!items.length) return null;
     return (
-      <div className="chips" style={{ alignItems: "center", margin: "0.45rem 0" }}>
+      <div
+        className="chips"
+        style={{ alignItems: "center", margin: "0.45rem 0" }}
+      >
         <span>{label}</span>
-        {items.map((item) => {
+        {items.map(({ s: item, gap }) => {
           const members = staffFor(data, item);
           return (
             <span
@@ -62,7 +69,15 @@ export function Handoff({
               className="chips"
               style={{ alignItems: "center" }}
             >
-              <span>{item.title}</span>
+              <span>
+                {shortTime(item.start_time)}–{shortTime(item.end_time)}　
+                {item.title}
+              </span>
+              <small>
+                {gap === 0
+                  ? "交代"
+                  : Math.round(gap / 60000) + "分" + (before ? "前" : "後")}
+              </small>
               {item.required_staff === -1 ? (
                 <small>（全員）</small>
               ) : (
@@ -76,8 +91,8 @@ export function Handoff({
   }
   return (
     <>
-      {renderRow("前の担当", before)}
-      {renderRow("次の担当", after)}
+      {renderRow("引き継ぎ元", before, true)}
+      {renderRow("引き継ぎ先", after, false)}
     </>
   );
 }
@@ -220,10 +235,12 @@ function TimetableDay({
 export function Timetable({
   data,
   sessions,
+  highlighted,
   open,
 }: {
   data: Schedule;
   sessions: Session[];
+  highlighted?: Set<number>;
   open: (s: Session) => void;
 }) {
   const categories = new Map(data.categories.map((item) => [item.key, item]));
@@ -299,6 +316,9 @@ export function Timetable({
                                   <button
                                     type="button"
                                     className="entry"
+                                    data-highlighted={highlighted?.has(
+                                      session.id,
+                                    )}
                                     title={session.title}
                                     style={
                                       category &&
@@ -310,7 +330,12 @@ export function Timetable({
                                           } as CSSProperties)
                                         : undefined
                                     }
-                                    onClick={() => open(session)}
+                                    onClick={(event) => {
+                                      event.currentTarget.focus({
+                                        preventScroll: true,
+                                      });
+                                      open(session);
+                                    }}
                                   >
                                     <span>{session.title}</span>
                                     <small>

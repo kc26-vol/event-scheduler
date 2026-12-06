@@ -2,6 +2,8 @@
 
 import { useState, useEffect, type ReactNode } from "react";
 import { participantPage } from "@/lib/visibility";
+import { AccountSidebarDuty } from "./SidebarDuty";
+import { api, todoChanged } from "./client";
 import { Dialog } from "./Dialog";
 import WorkspaceIcon, { type WorkspaceSymbol } from "./WorkspaceIcon";
 
@@ -13,15 +15,16 @@ export const sessionAdminPages = [
 
 export const workspaceLinks = [
   ["/", "マイページ", "home"],
+  ["/todos", "TODO", "list"],
   ["/profile", "プロフィール設定", "profile"],
   ["/shift-preferences", "セッション希望", "shifts"],
   ["/schedule", "全体スケジュール", "schedule"],
   ["/members", "メンバー一覧", "members"],
+  ["/attendance", "メンバー稼働状況", "schedule"],
   ["/staff-detail", "スタッフ別担当", "staff"],
   ["/venue", "会場案内", "pin"],
   ["/sessions", "セッション・シフト枠管理", "sessions"],
   ["/staffs", "スタッフ管理", "members"],
-  ["/attendance", "日別の在席状況", "schedule"],
   ["/mail-campaigns", "メール配信", "mail"],
   ["/rooms", "部屋管理", "door"],
   ["/venue-maps", "会場地図管理", "map"],
@@ -96,6 +99,40 @@ export function useWorkspaceConnection(refresh?: () => void) {
   return online;
 }
 
+function useTodoCount(enabled: boolean) {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!enabled) {
+      setCount(null);
+      return;
+    }
+    let sequence = 0;
+    async function refresh() {
+      if (document.hidden) return;
+      const request = ++sequence;
+      try {
+        const next = await api<number>("/api/todo-count");
+        if (request === sequence) setCount(next);
+      } catch {
+        if (request === sequence) setCount(null);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("pageshow", refresh);
+    window.addEventListener(todoChanged, refresh);
+    return () => {
+      sequence++;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("pageshow", refresh);
+      window.removeEventListener(todoChanged, refresh);
+    };
+  }, [enabled]);
+  return enabled ? count : null;
+}
+
 export function WorkspaceShell({
   path,
   title,
@@ -104,6 +141,9 @@ export function WorkspaceShell({
   admin,
   online,
   offlineShell = false,
+  preview = false,
+  sidebarDuty,
+  lastSync,
   children,
 }: {
   path: string;
@@ -113,9 +153,13 @@ export function WorkspaceShell({
   admin: boolean;
   online: boolean;
   offlineShell?: boolean;
+  preview?: boolean;
+  sidebarDuty?: ReactNode;
+  lastSync?: string;
   children: ReactNode;
 }) {
   const [menu, setMenu] = useState(false);
+  const todoCount = useTodoCount(online && !offlineShell);
   useEffect(() => {
     if (!menu) return;
     const mobile = window.matchMedia("(max-width: 760px)");
@@ -142,19 +186,24 @@ export function WorkspaceShell({
       {workspaceLinks
         .filter(
           ([p]) =>
-            (admin || participantPage(p)) &&
+            (admin || preview || participantPage(p)) &&
             !(
               offlineShell &&
-              (p === "/profile" ||
+              (p === "/todos" ||
+                p === "/profile" ||
                 p === "/shift-preferences" ||
-                p === "/members")
+                p === "/members" ||
+                p === "/attendance")
             ),
         )
         .map(([p, label, icon]) => (
           <a
             key={p}
-            href={p}
+            href={
+              participantPage(p) || p.startsWith("/admin/") ? p : "/admin" + p
+            }
             onClick={closeMenu}
+            aria-label={p === "/todos" && todoCount ? `TODO（未完了${todoCount}件）` : undefined}
             data-divider={p === "/sessions" || p === "/help" || undefined}
             aria-current={
               path === p ? "page" : section === p ? "location" : undefined
@@ -162,6 +211,9 @@ export function WorkspaceShell({
           >
             <WorkspaceIcon name={icon} />
             {label}
+            {p === "/todos" && todoCount !== null && todoCount > 0 && (
+              <span className="todo-count" aria-hidden="true">{todoCount}</span>
+            )}
           </a>
         ))}
       <a href="/auth/logout" onClick={closeMenu}>
@@ -226,10 +278,25 @@ export function WorkspaceShell({
           )}
           <span className="status" data-online={online}>
             {online ? "オンライン" : "オフライン"}
+            {(!online || offlineShell) && lastSync && (
+              <small>
+                最終更新{" "}
+                {new Date(lastSync).toLocaleString("ja-JP", {
+                  timeZone: "Asia/Tokyo",
+                  month: "numeric",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </small>
+            )}
           </span>
         </div>
       </header>
-      <aside>{navigation}</aside>
+      <aside>
+        {navigation}
+        {sidebarDuty ?? <AccountSidebarDuty />}
+      </aside>
       {menu && (
         <Dialog
           title="メニュー"

@@ -291,6 +291,10 @@ self.addEventListener("fetch", (event) => {
       const requestedScope = await scope();
       try {
         const response = await fetch(req);
+        // Signed-in administrators follow shared session links to the editor.
+        // This normal navigation does not invalidate their offline schedule.
+        if (page && response.redirected && /^\/sessions\/[1-9]\d*$/.test(path) &&
+          new URL(response.url).pathname === "/admin" + path) return response;
         if (denied(response)) {
           const activeScope = await scope();
           if (

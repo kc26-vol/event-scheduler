@@ -24,7 +24,7 @@ test(
       await page.goto("/staffs");
       await expect(
         page.getByRole("link", { name: "管理者を追加" }),
-      ).toHaveAttribute("href", "/accounts?add=admin");
+      ).toHaveAttribute("href", "/admin/accounts?add=admin");
       await page.getByRole("button", { name: "スタッフを追加" }).click();
       const create = page.getByRole("dialog", { name: "新規登録" });
       await create.getByLabel("名前", { exact: true }).fill(name);
@@ -198,7 +198,7 @@ test(
     await expect(created).toBeOK();
     const { id } = await created.json();
     const endpoint = "/api/staffs/" + id;
-    const listUrl = "/staffs?view=all";
+    const listUrl = "/admin/staffs?view=all";
     const modalUrl = listUrl + "&preferences=" + id;
     try {
       for (const [session_id, priority] of [

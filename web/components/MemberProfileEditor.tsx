@@ -361,7 +361,7 @@ export default function MemberProfileEditor({
           </p>
           <div className={styles.links}>
             <a href="/members">メンバー一覧を見る</a>
-            {isAdmin && <a href="/accounts">アカウントの紐付けを管理</a>}
+            {isAdmin && <a href="/admin/accounts">アカウントの紐付けを管理</a>}
           </div>
         </div>
       ) : profile.editable && profile.version ? (

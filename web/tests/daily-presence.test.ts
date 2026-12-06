@@ -1,3 +1,5 @@
+import type { Schedule } from "../lib/db";
+import { scheduler, loginFixture, request } from "./scheduler-fixture";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { tables, view, type Row, type Rows } from "../lib/db";
@@ -287,4 +289,55 @@ test("buildDailyAttendance computes unique bento headcount, 30-min slot counts, 
   // 12:00–12:30: staff 2 is on mid-day break; staff 1 & 3 are present and free -> 2 present, 2 free.
   assert.equal(slotAt("12:00").presentCount, 2);
   assert.equal(slotAt("12:00").freeCount, 2);
+});
+
+test("members can read a teammate's attendance without receiving private staff fields or changing their answers", async (t) => {
+  const env = await scheduler(t);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO event_days(date) VALUES ('2031-01-12')"),
+    env.DB.prepare(
+      "INSERT INTO staffs(id,name,emergency_contact) VALUES (1,'Reader',''),(2,'Crew','private-contact')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO login_accounts(email,role,staff_id) VALUES ('reader@example.test','staff',1)",
+    ),
+    env.DB.prepare(
+      "INSERT INTO staff_availability_days(id,staff_id,event_date,answer) VALUES(1,2,'2031-01-12','windows')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO staff_availability_windows(day_id,start_ms,end_ms) VALUES(1,32400000,43200000)",
+    ),
+    env.DB.prepare("INSERT INTO rooms(id,name,capacity) VALUES(1,'Hall',10)"),
+    env.DB.prepare(
+      "INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id,notes) VALUES(1,'Talk','','2031-01-12T09:00','2031-01-12T10:00',1,'organizer-only')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(2,1,1)",
+    ),
+  ]);
+  const login = await loginFixture(env.DB, "reader@example.test");
+  assert.equal((await request(env, "/api/attendance")).status, 401);
+  const res = await request(env, "/api/attendance", "GET", undefined, login);
+  assert.equal(res.status, 200);
+  const data = await res.json<Schedule>();
+  const row = buildDailyAttendance(data, "2031-01-12").rows.find(
+    (r) => r.staff.id === 2,
+  )!;
+  assert.deepEqual(
+    row.windows.map((w) => [w.start, w.end]),
+    [["09:00", "12:00"]],
+  );
+  assert.deepEqual(row.staff.preferred_sessions, []);
+  assert.doesNotMatch(
+    JSON.stringify(data),
+    /private-contact|organizer-only|reader@example/,
+  );
+  assert.equal(
+    (await request(env, "/api/attendance", "PUT", {}, login)).status,
+    405,
+  );
+  const standard = await (
+    await request(env, "/api/workspace", "GET", undefined, login)
+  ).json<Schedule>();
+  assert.deepEqual(standard.staffs.find((s) => s.id === 2)!.availabilities, []);
 });

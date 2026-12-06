@@ -4,6 +4,7 @@ import { cookie, digest, token } from "./accounts";
 import {
   isNonparticipatingDay,
   normalizeAvailabilityRanges,
+  rangesOnDay,
 } from "./activity-timeline";
 import { availabilityRange } from "./staff-availability";
 import { requestableSessionSql } from "./preference-days";
@@ -43,6 +44,7 @@ export async function previewPreferences(
   request: Request,
   db: D1Database,
   mode: "staff" | "shift",
+  countOnly = false,
 ) {
   check(["GET", "PUT"].includes(request.method), "Method not allowed", 405);
   const hash = digest(cookie(request, "es_session"));
@@ -147,6 +149,15 @@ export async function previewPreferences(
     };
   }
   const current = view(raw);
+  if (countOnly) {
+    if (!current.accepting) return Response.json(0);
+    const pendingDays = [...eligibleDays].filter(
+      (day) =>
+        rangesOnDay(day, current.availabilities).available.length > 0 &&
+        !current.completion.sessionDays.includes(day),
+    );
+    return Response.json(Number(!current.completion.availability) + pendingDays.length);
+  }
   if (request.method === "GET") return Response.json(current);
 
   check(accepting, "セッション希望の受付を停止しています", 409);

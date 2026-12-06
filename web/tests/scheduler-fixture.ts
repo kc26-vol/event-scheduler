@@ -28,6 +28,7 @@ export async function scheduler(
   const env = {
     ...platform.env,
     APP_ORIGIN: origin,
+    DEVELOPMENT_ROLE_SWITCH: "1",
   };
   for (const file of migrations) await applyMigration(env.DB, file);
   return env;

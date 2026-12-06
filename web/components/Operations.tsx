@@ -86,6 +86,7 @@ export default function Operations(props: Props) {
     [result, setResult] = useState(""),
     [failure, setFailure] = useState(""),
     [date, setDate] = useState(""),
+    [subset, setSubset] = useState<number[] | null>(null),
     [includeUnanswered, setIncludeUnanswered] = useState(false),
     [selection, setSelection] = useState<{ day: string; id: number } | null>(
       null,
@@ -151,11 +152,13 @@ export default function Operations(props: Props) {
           <h2>日程ごとの自動配置</h2>
           <p>
             全員参加の時間には個別シフトを配置できません。{" "}
-            <a href="/staffing">配置前に必要人数を確認する</a>
+            <a href="/admin/staffing">配置前に必要人数を確認する</a>
           </p>
           <form
             onSubmit={onForm(async (b) => {
-              const ids = daySessions.map((s) => s.id);
+              const ids = daySessions
+                .filter((s) => subset === null || subset.includes(s.id))
+                .map((s) => s.id);
               if (!ids.length) throw Error("セッションがありません");
               const r = await api<ReturnType<typeof plan>["report"]>(
                 "/api/assignments/auto-assign",
@@ -188,6 +191,7 @@ export default function Operations(props: Props) {
                 onChange={(e) => {
                   setDate(e.target.value);
                   setSelection(null);
+                  setSubset(null);
                 }}
               >
                 {dates.map((d) => (
@@ -196,10 +200,47 @@ export default function Operations(props: Props) {
               </select>
             </label>
             <label>
+              <input
+                type="checkbox"
+                checked={subset !== null}
+                onChange={(e) => setSubset(e.target.checked ? [] : null)}
+              />
+              セッションを選んで配置
+            </label>
+            {subset !== null && (
+              <fieldset>
+                <legend>対象セッション</legend>
+                {daySessions.map((s) => (
+                  <label key={s.id}>
+                    <input
+                      type="checkbox"
+                      checked={subset.includes(s.id)}
+                      onChange={(e) =>
+                        setSubset(
+                          e.target.checked
+                            ? [...subset, s.id]
+                            : subset.filter((id) => id !== s.id),
+                        )
+                      }
+                    />
+                    {shortTime(s.start_time)} {s.title}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <label>
               <input name="fill_only" type="checkbox" defaultChecked />
               現在の配置を維持して不足分を補う
             </label>
-            <button disabled={!day}>自動配置を実行</button>
+            <button
+              disabled={
+                !day ||
+                (subset !== null &&
+                  !daySessions.some((s) => subset.includes(s.id)))
+              }
+            >
+              自動配置を実行
+            </button>
           </form>
           <button
             className="light"
@@ -682,12 +723,12 @@ export default function Operations(props: Props) {
             <>
               <h2>スタッフを配置する</h2>
               <p>
-                <a href="/sessions">セッション情報</a>を登録し、
-                <a href="/staffing">各セッションの必要人数</a>
+                <a href="/admin/sessions">セッション情報</a>を登録し、
+                <a href="/admin/staffing">各セッションの必要人数</a>
                 を設定します。受付や会場誘導は
-                <a href="/volunteer-shifts">運営シフト枠</a>
+                <a href="/admin/volunteer-shifts">運営シフト枠</a>
                 に登録します。人数が決まったら、
-                <a href="/algorithm">スタッフの配置</a>
+                <a href="/admin/algorithm">スタッフの配置</a>
                 で対象日を選び、希望や活動時間をもとに担当者を割り当てます。
               </p>
               <h2>公開とバックアップ</h2>

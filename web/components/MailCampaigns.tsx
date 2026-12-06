@@ -319,7 +319,7 @@ function Composer({
               />
             </div>
             <p className={css.note}>
-              本文にマイページへのリンクがなければ、送信時に末尾に追加します。
+              本文にTODO一覧へのリンクがなければ、送信時に末尾に追加します。
             </p>
             <div className={css.actions}>
               <button

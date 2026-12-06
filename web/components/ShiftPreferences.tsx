@@ -320,12 +320,12 @@ export function ShiftPreferenceSummary({
                                          online,
                                          sessions,
                                          endpoint,
-                                         admin,
+                                         canPreview,
                                        }: {
   online: boolean;
   sessions: Session[];
   endpoint: string;
-  admin: boolean;
+  canPreview: boolean;
 }) {
   const {value, reload, error} = useRemoteValue<ShiftPreferences>(
     endpoint,
@@ -334,7 +334,7 @@ export function ShiftPreferenceSummary({
   useWindowStatus(reload, online);
   if (!online) return null;
   const linked = value && (value.staffId !== null || value.preview);
-  const adminPreview = value && admin && !linked;
+  const adminPreview = value && canPreview && !linked;
   return (
     <section
       className={homeStyles.taskGroup}

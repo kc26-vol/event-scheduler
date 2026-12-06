@@ -5,11 +5,11 @@ import { applyMigration, scheduler } from "./scheduler-fixture";
 import type { MailTemplate } from "../lib/mail-campaigns";
 
 const migration = "0005_session_preference_mail_templates.sql";
-async function beforeMigration(t: TestContext) {
+async function beforeMigration(t: TestContext, stopAt = migration) {
   const { DB } = await scheduler(
     t,
     readdirSync("migrations")
-      .filter((file) => file < migration)
+      .filter((file) => file < stopAt)
       .sort(),
   );
   const templates = async () =>
@@ -56,6 +56,24 @@ test("both untouched mail templates adopt session terminology, while previous se
   );
   await applyMigration(DB, migration);
   assert.deepEqual(await templates(), expected);
+});
+
+test("moving TODO to the menu updates the shipped wording and preserves edited drafts", async (t) => {
+  const todoMigration = "0010_todo_page_mail_templates.sql";
+  const { DB, templates } = await beforeMigration(t, todoMigration);
+  await DB.prepare(
+    "UPDATE notice_templates SET text='運営からの連絡',version=version+1 WHERE kind='reminder'",
+  ).run();
+  const [announcement, edited] = await templates();
+  await applyMigration(DB, todoMigration);
+  assert.deepEqual(await templates(), [
+    {
+      ...announcement,
+      text: "メニューの「TODO」から、希望時間帯と各日程のセッション希望を登録してください。",
+      version: announcement.version + 1,
+    },
+    edited,
+  ]);
 });
 
 test("a changed subject, changed body or previously saved template is preserved", async (t) => {

@@ -317,14 +317,14 @@ async function verifyShiftPreview(page) {
   await page.getByRole("status").filter({ hasText: /希望時間帯を保存しました/ }).waitFor();
   await submitPreferenceTask(page, continuePreferences, firstDayPath);
   await page.getByRole("checkbox", { name: /Opening/ }).check();
-  await submitPreferenceTask(page, finishPreferences, "/");
+  await submitPreferenceTask(page, finishPreferences, "/todos");
   await taskLink(page, firstDayPath).getByText("登録済み").waitFor();
   await taskLink(page, firstDayPath)
     .getByText("第1希望 Opening", { exact: true })
     .waitFor();
   await availability.getByText("登録済み").waitFor();
   assert.equal(await taskLink(page, secondDayPath).count(), 0);
-  await page.getByRole("button", { name: "管理者表示に切り替える" }).click();
+  await page.getByRole("button", { name: "プレビューを終了して管理画面に戻る" }).click();
   await page.getByRole("button", { name: "スタッフ表示に切り替える" }).waitFor();
   assert.equal(
     (await (await page.request.get(url + "/api/preference-window")).json())
@@ -530,6 +530,7 @@ async function verifyExpiredEdit(page, baseline) {
   assert.equal((await page.request.get(livePreferencesUrl)).status(), 401);
   await signInWithEmailLink(page, "/login", "crew@example.test");
   assert.deepEqual(await savedAnswers(page), baseline);
+  await page.goto(url + "/todos");
   await taskLink(page, firstDayPath).getByText("登録済み").waitFor();
   await taskLink(page, firstDayPath).click();
   await page
@@ -626,7 +627,7 @@ async function verifyMobileReception(adminPage, staffPage, openingId) {
       false,
     );
     assert.deepEqual(await savedAnswers(staffPage), baseline);
-    await submitPreferenceTask(staffPage, finishPreferences, "/");
+    await submitPreferenceTask(staffPage, finishPreferences, "/todos");
     const updated = {
       ...baseline,
       preferences: baseline.preferences.filter(
@@ -649,7 +650,7 @@ async function verifyShiftPreferences(
 ) {
   const desktop = staffPage.viewportSize();
   await staffPage.setViewportSize({ width: 390, height: 844 });
-  await staffPage.goto(url + "/");
+  await staffPage.goto(url + "/todos");
   const checklist = staffPage.getByRole("region", {
     name: "TODO一覧",
     exact: true,
@@ -707,7 +708,7 @@ async function verifyShiftPreferences(
     .getByRole("button", { name: "スタッフ表示に切り替える" })
     .click();
   await adminPage
-    .getByRole("button", { name: "管理者表示に切り替える" })
+    .getByRole("button", { name: "プレビューを終了して管理画面に戻る" })
     .waitFor();
   await adminPage.goto(url + "/members");
   await adminPage
@@ -742,10 +743,10 @@ async function verifyShiftPreferences(
   assert.equal(await sharedGithub.count(), 0);
   await adminPage.keyboard.press("Escape");
   await adminPage
-    .getByRole("button", { name: "管理者表示に切り替える" })
+    .getByRole("button", { name: "プレビューを終了して管理画面に戻る" })
     .click();
   await adminPage.getByRole("link", { name: "アカウント管理" }).waitFor();
-  await staffPage.goto(url + "/");
+  await staffPage.goto(url + "/todos");
   await bio.getByText("登録済み", { exact: true }).waitFor();
   await portrait.getByText("登録済み", { exact: true }).waitFor();
 
@@ -1073,7 +1074,7 @@ async function verifyShiftPreferences(
   await checkBars();
   assert.equal(await detailBar.count(), 0);
 
-  await staffPage.goto(url + "/");
+  await staffPage.goto(url + "/todos");
   await availabilityTask.getByText("登録済み").waitFor();
   await availabilityTask.getByText("参加日 1日・不参加 1日").waitFor();
   assert.equal(await taskLinks.count(), 2);
@@ -1128,7 +1129,7 @@ async function verifyShiftPreferences(
   await startTime.select("10:00");
   await endTime.select("14:00");
   await saveDay(firstEventDay);
-  await staffPage.goto(url + "/");
+  await staffPage.goto(url + "/todos");
   await firstDayTask.getByText("未登録").waitFor();
   await firstDayTask.click();
   await staffPage.waitForURL(url + firstDayPath);
@@ -1157,7 +1158,7 @@ async function verifyShiftPreferences(
   assert.equal(await staffPage.getByLabel("Technical Talkの優先順位").inputValue(), "1");
   await submitPreferenceTask(staffPage, selectNextDay, secondDayPath);
   assert.equal(await currentSessionDay.getAttribute("href"), secondDayPath);
-  await staffPage.goto(url + "/");
+  await staffPage.goto(url + "/todos");
   await firstDayTask.getByText("登録済み").waitFor();
   await firstDayTask.getByText("第1希望 Technical Talk（ほか1件）").waitFor();
   await secondDayTask.getByText("未登録").waitFor();
@@ -1165,7 +1166,7 @@ async function verifyShiftPreferences(
   await secondDayTask.click();
   await staffPage.waitForURL(url + secondDayPath);
   assert.equal(await opening.count(), 0);
-  await submitPreferenceTask(staffPage, finishPreferences, "/");
+  await submitPreferenceTask(staffPage, finishPreferences, "/todos");
   await secondDayTask.getByText("登録済み").waitFor();
   await secondDayTask.getByText("希望なし", { exact: true }).waitFor();
   for (const item of [availabilityTask, firstDayTask, secondDayTask])
@@ -1178,7 +1179,7 @@ async function verifyShiftPreferences(
   await allDay.check();
   await saveDay(secondEventDay);
   await continueWithoutWriting();
-  await staffPage.goto(url + "/");
+  await staffPage.goto(url + "/todos");
   await firstDayTask.getByText("登録済み").waitFor();
   assert.equal(await secondDayTask.count(), 0);
   await staffPage.goto(url + secondDayPath);
@@ -1195,7 +1196,7 @@ async function verifyShiftPreferences(
     await staffPage.getByLabel("Closingの優先順位").inputValue(),
     "1",
   );
-  await submitPreferenceTask(staffPage, finishPreferences, "/");
+  await submitPreferenceTask(staffPage, finishPreferences, "/todos");
   await staffPage.goto(url + firstDayPath);
   await staffPage
     .getByRole("checkbox", { name: /Opening/, checked: true })
@@ -1601,7 +1602,7 @@ try {
         .getByRole("link", { name: "新しいログインリンクを受け取る" })
         .click();
       await email.waitFor();
-      await adminPage.goto(url + "/accounts");
+      await adminPage.goto(url + "/admin/accounts");
       const addAccount = adminPage.getByRole("button", {
         name: "登録対象を追加",
       });
@@ -1657,26 +1658,26 @@ try {
         .getByRole("button", { name: "スタッフ表示に切り替える" })
         .click();
       await adminPage
-        .getByRole("button", { name: "管理者表示に切り替える" })
+        .getByRole("button", { name: "プレビューを終了して管理画面に戻る" })
         .waitFor();
       assert.equal(adminPage.url(), url + "/");
-      assert.equal(await adminPage.locator('a[href="/accounts"]').count(), 0);
+      assert.ok(await adminPage.locator('a[href="/admin/accounts"]').count() > 0);
       assert.equal(
-        (await adminContext.request.get(url + "/accounts")).status(),
-        404,
+        (await adminContext.request.get(url + "/api/accounts")).status(),
+        403,
       );
       await adminPage.goto(url + "/schedule#timetable");
       await adminPage
-        .getByRole("button", { name: "管理者表示に切り替える" })
+        .getByRole("button", { name: "プレビューを終了して管理画面に戻る" })
         .click();
       await adminPage.getByRole("link", { name: "アカウント管理" }).waitFor();
-      assert.equal(adminPage.url(), url + "/schedule#timetable");
+      await adminPage.waitForURL(url + "/admin/accounts");
       await verifyShiftPreview(adminPage);
       await signInWithEmailLink(page, "/login", "crew@example.test");
       await page
         .getByRole("heading", { name: "マイページ", exact: true })
         .waitFor();
-      assert.equal(await page.locator('a[href="/accounts"]').count(), 0);
+      assert.equal(await page.locator('a[href="/admin/accounts"]').count(), 0);
       await page
         .getByRole("link", { name: "プロフィール設定", exact: true })
         .click();
@@ -1778,6 +1779,7 @@ try {
       await page
         .getByRole("option", { name: "Crew" })
         .waitFor({ state: "attached" });
+      assert.equal(await page.locator('a[href="/todos"]').count(), 0);
       console.log(
         "Chrome email sign-in, legacy registration links, staff-only access, timetable and first offline staff-page visit passed.",
       );
