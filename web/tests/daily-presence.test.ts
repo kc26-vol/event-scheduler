@@ -195,6 +195,7 @@ test("buildDailyAttendance computes unique bento headcount, 30-min slot counts, 
     assignments: [
       { id: 1, session_id: 2, staff_id: 1, role: "general" },
       { id: 2, session_id: 3, staff_id: 4, role: "general" },
+      { id: 3, session_id: 3, staff_id: 5, role: "general" },
     ],
     staff_availabilities: [
       {
@@ -248,6 +249,13 @@ test("buildDailyAttendance computes unique bento headcount, 30-min slot counts, 
   assert.equal(attendance.summary.unansweredParticipatingCount, 1);
   assert.equal(attendance.summary.absentCount, 1);
   assert.equal(attendance.summary.unansweredCount, 2);
+
+  const absent = attendance.rows.find((r) => r.staff.id === 5)!;
+  assert.equal(absent.participating, false);
+  assert.deepEqual(
+    absent.shifts.map((s) => [s.sessionId, s.allHands, s.outOfHours]),
+    [[3, false, true]],
+  );
 
   // Check IN / OUT irregular highlight flags on mid-day break staff (staff 2).
   const breakStaff = attendance.rows.find((r) => r.staff.id === 2)!;
