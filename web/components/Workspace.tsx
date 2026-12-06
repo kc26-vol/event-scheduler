@@ -400,7 +400,8 @@ export default function Workspace({
             <Operations
               admin={admin}
               path="/algorithm"
-              data={{ ...data, sessions: scoped }}
+              data={data}
+              sessions={scoped}
               task={task}
             />
           ) : null}

@@ -164,7 +164,9 @@ async function dispatch(
         });
       }
       return Response.json(
-        view(admin ? rows : participantRows(rows, account.staff_id)),
+        admin
+          ? view(rows, "event", { includeAdminAssignmentConstraints: true })
+          : view(participantRows(rows, account.staff_id)),
       );
     }
     if (!admin)
