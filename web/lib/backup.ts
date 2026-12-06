@@ -290,6 +290,8 @@ export async function restore(
         s.required_staff >= -1,
       "セッションの種類または必要人数を確認してください",
     );
+    // Older exporters copied the new nullable SQL column into their archives.
+    if (s.required_english_staff === null) delete s.required_english_staff;
     if (s.required_english_staff !== undefined)
       check(
         Number.isSafeInteger(s.required_english_staff) &&
