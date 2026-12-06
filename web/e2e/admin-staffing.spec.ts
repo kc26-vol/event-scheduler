@@ -384,6 +384,9 @@ test(
           .getByRole("link", { name: "セッション情報", exact: true })
           .click();
         await table.getByRole("button", { name: second, exact: true }).click();
+        const detail = page.getByRole("dialog", { name: second });
+        await expect(detail).toBeVisible();
+        await detail.getByRole("button", { name: "編集", exact: true }).click();
         await editor.getByLabel("セッション名", { exact: true }).fill(renamed);
         const outgoing = page.waitForRequest(
           (r) =>
@@ -458,6 +461,9 @@ test(
       const shift = rows.getByRole("row").filter({ hasText: title });
       await expect(shift).toContainText("2人");
       await shift.getByRole("button", { name: title, exact: true }).tap();
+      const detail = page.getByRole("dialog", { name: title });
+      await expect(detail).toBeVisible();
+      await detail.getByRole("button", { name: "枠を編集", exact: true }).tap();
       const edit = page.getByRole("dialog", { name: "運営シフト枠を編集" });
       await edit.getByLabel(/^開始/).fill("2026-12-08T14:10");
       await edit.getByRole("button", { name: "変更を保存" }).tap();

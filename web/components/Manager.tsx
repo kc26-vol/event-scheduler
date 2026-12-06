@@ -6,6 +6,7 @@ import { englishAnswer } from "@/lib/english-level";
 import { englishLabel } from "@/lib/english-label";
 import { AvailabilityInput } from "./Availability";
 import { Dialog } from "./Dialog";
+import { SessionDetail } from "./SessionDetail";
 import { VenueLabel } from "./VenueLabel";
 import CompactSessionTable from "./CompactSessionTable";
 import { CategoryDialog } from "./CategoryDialog";
@@ -120,6 +121,7 @@ export default function Manager({
     [pending, setPending] = useState(0),
     [extraSession, setExtraSession] = useState<Editor | null>(null),
     [actionsRow, setActionsRow] = useState<Session | null>(null),
+    [detailId, setDetailId] = useState<number | null>(null),
     [selectedIds, setSelectedIds] = useState<number[]>([]),
     [categoryTargets, setCategoryTargets] = useState<Session[] | null>(null),
     [sessionWritten, setSessionWritten] = useState(false);
@@ -146,6 +148,10 @@ export default function Manager({
     }
   };
   const prefix = "/api/" + resource;
+  const detailRow =
+    detailId === null
+      ? null
+      : (data.sessions.find((s) => s.id === detailId) ?? null);
   const sessions =
     resource === "sessions"
       ? data.sessions.filter((s) => {
@@ -280,12 +286,15 @@ export default function Manager({
   }
   return (
     <section>
-      {!edit && !extra && !actionsRow && !categoryTargets && feedback}
+      {!edit && !extra && !actionsRow && !detailRow && !categoryTargets && feedback}
       {resource === "sessions" ? (
         <CompactSessionTable
           key={path}
           rows={sessions}
-          onOpen={start}
+          onOpen={(row) => {
+            clearFeedback();
+            setDetailId(row.id);
+          }}
           selectedIds={selectedIds}
           onSelectionChange={parts.length === 1 ? setSelectedIds : undefined}
           toolbarAction={
@@ -463,10 +472,53 @@ export default function Manager({
           }}
         />
       )}
+      {detailRow && (
+        <Dialog
+          close={() => {
+            clearFeedback();
+            setDetailId(null);
+          }}
+          title={detailRow.title}
+          dismissOnBackdrop
+        >
+          {feedback}
+          <SessionDetail
+            data={data}
+            session={detailRow}
+            admin
+            variant="dialog"
+            task={task}
+            headerActions={
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailId(null);
+                    start(detailRow);
+                  }}
+                >
+                  編集
+                </button>
+                <button
+                  type="button"
+                  className="light"
+                  onClick={() => {
+                    clearFeedback();
+                    setDetailId(null);
+                  }}
+                >
+                  閉じる
+                </button>
+              </>
+            }
+          />
+        </Dialog>
+      )}
       {actionsRow && (
         <Dialog
           title={actionsRow.title + "の操作"}
           close={() => setActionsRow(null)}
+          dismissOnBackdrop
         >
           <h2>{actionsRow.title}</h2>
           <div className="actions">

@@ -28,6 +28,7 @@ import {
 } from "./WorkspaceShell";
 import { MemberDirectory, MemberProfile } from "./MemberDirectory";
 import { SessionDetail } from "./SessionDetail";
+import { StaffChip } from "./StaffChip";
 import DailyAttendanceCalendar from "./DailyAttendanceCalendar";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 import homeStyles from "./DashboardHome.module.css";
@@ -290,6 +291,7 @@ export default function Workspace({
             session={viewedSession}
             admin={admin}
             variant="page"
+            task={admin ? task : undefined}
           />
         ) : (
           <p>
@@ -302,11 +304,15 @@ export default function Workspace({
           <MemberProfile
             member={data.staffs.find((s) => s.id === id)}
             ownStaffId={previewMode ? null : staffId}
+            data={data}
+            onOpenSession={setDetail}
           />
         ) : (
           <MemberDirectory
             members={data.staffs}
             ownStaffId={previewMode ? null : staffId}
+            data={data}
+            onOpenSession={setDetail}
           />
         )
       ) : ops ? (
@@ -364,6 +370,11 @@ export default function Workspace({
             ) : (
               <p>スタッフはまだ登録されていません。</p>
             ))}
+          {viewing && (path === "/staff-detail" || bits[0] === "staffs") && (
+            <div className="chips" style={{ marginBottom: "0.75rem" }}>
+              <StaffChip staff={viewing} note="プロフィールを見る" />
+            </div>
+          )}
           {!awaitingStaff && !emptyHome && (
             <div className="filters">
               <label>
@@ -445,9 +456,7 @@ export default function Workspace({
                   )}
                   <div className="chips">
                     {staffFor(data, s).map((st) => (
-                      <a key={st.id} href={"/staffs/" + st.id}>
-                        {st.name}
-                      </a>
+                      <StaffChip key={st.id} staff={st} />
                     ))}
                   </div>
                 </div>
@@ -465,18 +474,34 @@ export default function Workspace({
       )}
       {detail && (
         <Dialog
-          close={() => setDetail(null)}
+          close={() => {
+            clearFeedback();
+            setDetail(null);
+          }}
           title={detail.title}
           dismissOnBackdrop
         >
-          <button className="light right" onClick={() => setDetail(null)}>
-            閉じる
-          </button>
+          {feedback}
           <SessionDetail
             data={data}
-            session={detail}
+            session={
+              data.sessions.find((s) => s.id === detail.id) ?? detail
+            }
             admin={admin}
             variant="dialog"
+            task={admin ? task : undefined}
+            headerActions={
+              <button
+                type="button"
+                className="light"
+                onClick={() => {
+                  clearFeedback();
+                  setDetail(null);
+                }}
+              >
+                閉じる
+              </button>
+            }
             returnToPreferences={
               path === "/shift-preferences" ? () => setDetail(null) : undefined
             }

@@ -8,6 +8,7 @@ import type {
   StaffResponse,
 } from "@/lib/response-status";
 import { api } from "./client";
+import { StaffChip } from "./StaffChip";
 import { useWorkspaceConnection, WorkspaceShell } from "./WorkspaceShell";
 import styles from "./ResponseStatusPage.module.css";
 
@@ -51,7 +52,7 @@ function StaffName({ person }: { person: StaffResponse }) {
     person.days.some((day) => day.availability !== "unanswered");
   return (
     <>
-      {person.name}
+      <StaffChip staff={person} />
       {prefilled && (
         <small className={styles.pending}>希望時間帯は本人未提出</small>
       )}

@@ -99,6 +99,7 @@ test("the report distinguishes days, unanswered staff, empty submissions and cho
     {
       id: 1,
       name: "A",
+      photo: "",
       availabilityComplete: true,
       availabilitySubmitted: true,
       days: [
@@ -109,6 +110,7 @@ test("the report distinguishes days, unanswered staff, empty submissions and cho
     {
       id: 2,
       name: "B",
+      photo: "",
       availabilityComplete: false,
       availabilitySubmitted: true,
       days: [
@@ -119,6 +121,7 @@ test("the report distinguishes days, unanswered staff, empty submissions and cho
     {
       id: 3,
       name: "C",
+      photo: "",
       availabilityComplete: false,
       availabilitySubmitted: false,
       days: [

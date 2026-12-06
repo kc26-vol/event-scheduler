@@ -2,7 +2,7 @@
 
 import { VenueLabel } from "./VenueLabel";
 
-import { useState } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import {
   localSpeakerPortrait,
   officialSpeakerPortrait,
@@ -10,11 +10,27 @@ import {
 import { canRequestSession } from "@/lib/preference-days";
 import { sessionSourceUrl } from "@/lib/session-source";
 import { activityTimestamp } from "@/lib/activity-timeline";
-import { requiredEnglishStaff } from "@/lib/english-level";
+import {
+  countEnglishAssignments,
+  englishAnswer,
+  requiredEnglishStaff,
+} from "@/lib/english-level";
+import { englishLabel } from "@/lib/english-label";
+import {
+  isWithinAvailability,
+  manualCandidates,
+  type ManualCandidate,
+} from "@/lib/assign";
 import type { Schedule } from "@/lib/db";
-import type { LTTalk, Session, SessionExternalId } from "@/lib/types";
+import {
+  sessionKind,
+  type LTTalk,
+  type Session,
+  type SessionExternalId,
+} from "@/lib/types";
 import { Handoff } from "./Schedule";
-import { staffFor } from "./client";
+import { api, type Task } from "./client";
+import { StaffChip } from "./StaffChip";
 import styles from "./SessionDetail.module.css";
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", {
@@ -143,23 +159,52 @@ function SpeakerCredit({
   );
 }
 
+function formatHours(minutes: number) {
+  return String(Math.round((minutes / 60) * 10) / 10);
+}
+
+function candidateOptionLabel(candidate: ManualCandidate) {
+  const parts = [
+    `${candidate.staff.name}（英語 ${englishLabel(englishAnswer(candidate.staff))}）`,
+  ];
+  if (candidate.preferencePriority !== null) {
+    parts.push(`第${candidate.preferencePriority}希望`);
+  }
+  if (candidate.assignedMinutesToday > 0) {
+    parts.push(
+      `本日${formatHours(candidate.assignedMinutesToday)}/${candidate.staff.max_hours}h`,
+    );
+  }
+  if (!candidate.confirmedAvailable) {
+    parts.push("時間未回答");
+  }
+  return parts.join(" · ");
+}
+
 export function SessionDetail({
   data,
   session,
   admin,
   variant,
+  task,
+  headerActions,
   returnToPreferences,
 }: {
   data: Schedule;
   session: Session;
   admin: boolean;
   variant: "page" | "dialog";
+  task?: Task;
+  headerActions?: ReactNode;
   returnToPreferences?: () => void;
 }) {
+  const [includeUnanswered, setIncludeUnanswered] = useState(false);
+  const [assignBusy, setAssignBusy] = useState(false);
   const { source, text } = sessionOverview(
     session.description || "",
     session.external_ids,
   );
+  const volunteer = sessionKind(session) === "volunteer";
   const category = data.categories.find(
     (c) => c.key === session.category,
   )?.label;
@@ -168,8 +213,65 @@ export function SessionDetail({
   const date = Number.isFinite(start) ? dateFormat.format(start) : "";
   const endDate = Number.isFinite(end) ? dateFormat.format(end) : "";
   const minutes = Math.round((end - start) / 60_000);
-  const team = staffFor(data, session);
+  const currentAssignments = data.assignments.filter(
+    (a) => a.session_id === session.id,
+  );
+  const staffById = new Map(data.staffs.map((st) => [st.id, st]));
+  const assignedEntries = currentAssignments.flatMap((assignment) => {
+    const member = staffById.get(assignment.staff_id);
+    return member ? [{ assignment, member }] : [];
+  });
+  const canManageAssignments = Boolean(admin && task);
   const english = requiredEnglishStaff(session);
+  const englishAssigned = english
+    ? countEnglishAssignments(data.staffs, currentAssignments)
+    : 0;
+  const candidateSet = canManageAssignments
+    ? manualCandidates(data, session)
+    : null;
+  const candidates = candidateSet
+    ? includeUnanswered
+      ? [...candidateSet.confirmed, ...candidateSet.unanswered]
+      : candidateSet.confirmed
+    : [];
+  const targetDateQuery =
+    "?target_date=" + encodeURIComponent(session.start_time.slice(0, 10));
+
+  async function removeAssignment(assignmentId: number) {
+    if (!task || assignBusy) return;
+    setAssignBusy(true);
+    try {
+      await task(
+        () => api("/api/assignments/" + assignmentId + targetDateQuery, "DELETE"),
+        "配置を解除しました",
+      );
+    } finally {
+      setAssignBusy(false);
+    }
+  }
+
+  async function addAssignment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!task || assignBusy) return;
+    const form = event.currentTarget;
+    const staffId = Number(new FormData(form).get("staff_id"));
+    if (!staffId) return;
+    setAssignBusy(true);
+    try {
+      const ok = await task(
+        () =>
+          api("/api/assignments" + targetDateQuery, "POST", {
+            staff_id: staffId,
+            session_id: session.id,
+          }),
+        "スタッフを配置しました",
+      );
+      if (ok) form.reset();
+    } finally {
+      setAssignBusy(false);
+    }
+  }
+
   const requesters =
     admin && canRequestSession(session)
       ? data.staffs
@@ -211,11 +313,139 @@ export function SessionDetail({
     session.speaker_photo ||
     session.speaker_kana;
 
+  const staffingSection =
+    (assignedEntries.length > 0 ||
+      session.required_staff !== 0 ||
+      canManageAssignments ||
+      volunteer) && (
+      <section>
+        <h3>スタッフ配置</h3>
+        <div className={styles.crew}>
+          {session.required_staff === -1 ? (
+            <strong>全員参加</strong>
+          ) : (
+            <span>
+              配置済み {assignedEntries.length} / 必要 {session.required_staff}
+              名
+            </span>
+          )}
+          {english > 0 && (
+            <span>
+              うち英語対応 {englishAssigned} / {english}名
+            </span>
+          )}
+        </div>
+        {assignedEntries.length > 0 ? (
+          <ul className={styles.members} aria-label="担当スタッフ">
+            {assignedEntries.map(({ assignment, member }) => {
+              const outOfHours =
+                admin &&
+                !isWithinAvailability(
+                  member.availabilities,
+                  session.start_time,
+                  session.end_time,
+                );
+              return (
+                <li key={assignment.id}>
+                  <StaffChip
+                    staff={member}
+                    note={outOfHours ? "活動可能時間外" : undefined}
+                    warning={outOfHours}
+                    onRemove={
+                      canManageAssignments
+                        ? () => void removeAssignment(assignment.id)
+                        : undefined
+                    }
+                    removeDisabled={assignBusy}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          session.required_staff !== -1 && (
+            <p className={styles.emptyStaff}>
+              まだ担当スタッフが配置されていません。
+            </p>
+          )
+        )}
+        {canManageAssignments && candidateSet && (
+          <div className={styles.assignControls}>
+            {candidateSet.reason === "all_hands" ? (
+              <p className={styles.assignNote} role="status">
+                全員参加の枠のため、個別のスタッフ配置は不要です。
+              </p>
+            ) : candidateSet.reason === "overlaps_all_hands" ? (
+              <p className={styles.assignNote} role="status">
+                全員参加の予定と時間が重なるため、個別配置はできません。
+              </p>
+            ) : (
+              <form className={styles.assignForm} onSubmit={addAssignment}>
+                <div className={styles.assignRow}>
+                  <label className={styles.assignSelect}>
+                    <span>スタッフを追加</span>
+                    <select
+                      name="staff_id"
+                      disabled={assignBusy || !candidates.length}
+                    >
+                      {candidates.length ? (
+                        candidates.map((c) => (
+                          <option key={c.staff.id} value={c.staff.id}>
+                            {candidateOptionLabel(c)}
+                          </option>
+                        ))
+                      ) : (
+                        <option value="">
+                          {candidateSet.unanswered.length > 0
+                            ? "回答済みの空きスタッフはいません"
+                            : "配置可能な空きスタッフはいません"}
+                        </option>
+                      )}
+                    </select>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={assignBusy || !candidates.length}
+                  >
+                    配置
+                  </button>
+                </div>
+                {candidateSet.unanswered.length > 0 && (
+                  <label className={styles.unansweredToggle}>
+                    <input
+                      type="checkbox"
+                      checked={includeUnanswered}
+                      onChange={(e) => setIncludeUnanswered(e.target.checked)}
+                    />
+                    希望時間帯が未回答のスタッフも含める（
+                    {candidateSet.unanswered.length}名）
+                  </label>
+                )}
+              </form>
+            )}
+          </div>
+        )}
+      </section>
+    );
+
   return (
     <article className={styles.detail} data-variant={variant}>
-      <div className={styles.heading}>
-        {category && <p className={styles.track}>{category}</p>}
-        <h2>{session.title}</h2>
+      <div className={styles.headerBar}>
+        <div className={styles.heading}>
+          {(volunteer || category) && (
+            <p className={styles.track}>
+              {volunteer
+                ? category && category !== "一般"
+                  ? `運営シフト枠 · ${category}`
+                  : "運営シフト枠"
+                : category}
+            </p>
+          )}
+          <h2>{session.title}</h2>
+        </div>
+        {headerActions && (
+          <div className={styles.headerActions}>{headerActions}</div>
+        )}
       </div>
 
       <dl className={styles.facts}>
@@ -242,6 +472,8 @@ export function SessionDetail({
           </div>
         )}
       </dl>
+
+      {volunteer && staffingSection}
 
       {text && (
         <section>
@@ -315,27 +547,7 @@ export function SessionDetail({
           </ol>
         </section>
       )}
-      {(team.length > 0 || session.required_staff !== 0) && (
-        <section>
-          <h3>スタッフ配置</h3>
-          <div className={styles.crew}>
-            {session.required_staff > 0 && (
-              <span>必要人数　{session.required_staff}名</span>
-            )}
-            {session.required_staff === -1 && <strong>全員参加</strong>}
-            {english > 0 && <span>うち英語対応　{english}名</span>}
-          </div>
-          {team.length > 0 && (
-            <ul className={styles.members} aria-label="担当スタッフ">
-              {team.map((member) => (
-                <li key={member.id}>
-                  <a href={`/members/${member.id}`}>{member.name}</a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+      {!volunteer && staffingSection}
       {requesters && (
         <section aria-label="セッション希望者">
           <h3>セッション希望者（{requesters.length}名）</h3>
@@ -343,8 +555,7 @@ export function SessionDetail({
             <ul className={styles.members}>
               {requesters.map(({ staff, priority }) => (
                 <li key={staff.id}>
-                  <a href={`/members/${staff.id}`}>{staff.name}</a>（第
-                  {priority}希望）
+                  <StaffChip staff={staff} note={`第${priority}希望`} />
                 </li>
               ))}
             </ul>

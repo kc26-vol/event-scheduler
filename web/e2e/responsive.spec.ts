@@ -30,10 +30,14 @@ for (const width of [320, 768, 1280]) {
       await page.keyboard.press("Tab");
       await expect(member).toBeFocused();
       await page.keyboard.press("Enter");
+      const profileDialog = page.getByRole("dialog");
       await expect(
-        page.getByRole("heading", { name: "自己紹介" }),
+        profileDialog.getByRole("heading", { name: "自己紹介" }),
       ).toBeVisible();
       await expectPageToFit(page);
+      await page.keyboard.press("Escape");
+      await expect(profileDialog).toBeHidden();
+      await expect(member).toBeFocused();
 
       const menu = page.getByRole("button", { name: "メニュー", exact: true });
       if (width === 320) {

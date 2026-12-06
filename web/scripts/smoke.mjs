@@ -714,7 +714,7 @@ async function verifyShiftPreferences(
     .getByRole("searchbox", { name: "メンバーを検索" })
     .fill("Crew");
   await adminPage.getByRole("link", { name: "Crew", exact: true }).click();
-  await adminPage.waitForURL(url + "/members/" + staffId);
+  await adminPage.waitForURL(url + "/members?member=" + staffId);
   const sharedGithub = adminPage.getByRole("link", {
     name: "GitHubプロフィール",
     exact: true,
@@ -740,6 +740,7 @@ async function verifyShiftPreferences(
     .getByRole("heading", { name: "Crew", level: 2, exact: true })
     .waitFor();
   assert.equal(await sharedGithub.count(), 0);
+  await adminPage.keyboard.press("Escape");
   await adminPage
     .getByRole("button", { name: "管理者表示に切り替える" })
     .click();

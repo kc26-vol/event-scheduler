@@ -48,9 +48,10 @@ export default async function Page({
     );
   }
   const [people, title] = await Promise.all([
-    env.DB.prepare("SELECT id,name FROM staffs ORDER BY name,id").all<{
+    env.DB.prepare("SELECT id,name,photo FROM staffs ORDER BY name,id").all<{
       id: number;
       name: string;
+      photo: string;
     }>(),
     siteTitle(),
   ]);

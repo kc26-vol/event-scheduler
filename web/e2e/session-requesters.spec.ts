@@ -24,10 +24,12 @@ test.describe("session requesters", () => {
     });
     await page.goto("/sessions/2");
     const list = page.getByRole("region", { name: "セッション希望者" });
-    await expect(list.getByRole("listitem")).toHaveText([
-      "検証 太郎（第1希望）",
-      "検証 花子（第2希望）",
-    ]);
+    const items = list.getByRole("listitem");
+    await expect(items).toHaveCount(2);
+    await expect(items.nth(0)).toContainText("検証 太郎");
+    await expect(items.nth(0)).toContainText("第1希望");
+    await expect(items.nth(1)).toContainText("検証 花子");
+    await expect(items.nth(1)).toContainText("第2希望");
     await page.goto("/sessions/5");
     await expect(list).toContainText("このセッションの希望者はまだいません。");
   });
