@@ -24,8 +24,12 @@ test(
     await expect(
       page.getByRole("heading", { name: "メンバー稼働状況" }),
     ).toBeVisible();
-    await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue("2026-12-07");
-    await expect(page.getByRole("table", { name: "メンバー稼働状況カレンダー" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue(
+      "2026-12-07",
+    );
+    await expect(
+      page.getByRole("table", { name: "メンバー稼働状況カレンダー" }),
+    ).toBeVisible();
     expect((await page.request.get("/api/response-status")).status()).toBe(403);
   },
 );
@@ -139,6 +143,63 @@ test.describe("administrator", () => {
       // Absent (海) is excluded, while unanswered (葵) still has a duty.
       await expect(row("検証 海")).toHaveCount(0);
       await expect(row("検証 葵")).toBeVisible();
+
+      // Horizontal and vertical scrolling must keep sticky name/header cells above timeline bars and shift blocks.
+      const scrollRegion = page.getByRole("region", {
+        name: "在席タイムテーブル",
+      });
+      await scrollRegion.scrollIntoViewIfNeeded();
+      const layering = await scrollRegion.evaluate((region) => {
+        const personCell = region.querySelector("tbody tr th");
+        const headerCell = region.querySelector("thead tr th:nth-child(2)");
+        if (
+          !(personCell instanceof HTMLElement) ||
+          !(headerCell instanceof HTMLElement)
+        ) {
+          return null;
+        }
+        const prevLeft = region.scrollLeft;
+        const prevTop = region.scrollTop;
+        const prevMaxHeight = region.style.maxHeight;
+
+        region.scrollLeft = Math.min(
+          240,
+          region.scrollWidth - region.clientWidth,
+        );
+        const pRect = personCell.getBoundingClientRect();
+        const pHit = document.elementFromPoint(
+          pRect.left + pRect.width * 0.65,
+          pRect.top + pRect.height * 0.5,
+        );
+        const personOnTop = Boolean(pHit && personCell.contains(pHit));
+
+        region.scrollLeft = 0;
+        region.style.maxHeight = "160px";
+        region.scrollTop = 60;
+        const hRect = headerCell.getBoundingClientRect();
+        const hHit = document.elementFromPoint(
+          hRect.left + hRect.width * 0.5,
+          hRect.top + hRect.height * 0.5,
+        );
+        const headerOnTop = Boolean(
+          hHit && region.querySelector("thead")?.contains(hHit),
+        );
+
+        region.style.maxHeight = prevMaxHeight;
+        region.scrollLeft = prevLeft;
+        region.scrollTop = prevTop;
+        return {
+          scrolledX: region.scrollWidth > region.clientWidth,
+          personOnTop,
+          headerOnTop,
+        };
+      });
+      expect(layering).toEqual({
+        scrolledX: true,
+        personOnTop: true,
+        headerOnTop: true,
+      });
+
       const filter = page.getByRole("combobox", { name: "表示対象" });
       await filter.selectOption("absent_or_unanswered");
       await expect(filter.locator("option:checked")).toHaveText(
