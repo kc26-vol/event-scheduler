@@ -1,5 +1,6 @@
 import { cookie, digest, type Account } from "./accounts";
 import { check, type Bindings } from "./db";
+import { activityTimestamp } from "./event-time";
 import { jsonObject } from "./shift-preferences";
 import {
   getVapidConfig,
@@ -14,9 +15,10 @@ export async function shiftPushSubscription(
   parts: string[],
 ) {
   const status = parts.length === 1 && parts[0] === "status";
-  check(!parts.length || status, "Not found", 404);
+  const confirm = parts.length === 1 && parts[0] === "confirm";
+  check(!parts.length || status || confirm, "Not found", 404);
   check(
-    status
+    status || confirm
       ? req.method === "POST"
       : ["GET", "PUT", "DELETE"].includes(req.method),
     "Method not allowed",
@@ -44,6 +46,45 @@ export async function shiftPushSubscription(
   const endpoint = input.endpoint;
   const sessionHash = digest(raw);
   const db = env.DB;
+  if (confirm) {
+    const { subscriptionId, sessionId, startMs } = input;
+    check(
+      typeof subscriptionId === "number" &&
+        Number.isSafeInteger(subscriptionId) &&
+        subscriptionId > 0 &&
+        typeof sessionId === "number" &&
+        Number.isSafeInteger(sessionId) &&
+        sessionId > 0 &&
+        typeof startMs === "number" &&
+        Number.isSafeInteger(startMs),
+      "通知の担当が正しくありません。",
+    );
+    const duty = await db
+      .prepare(
+        `SELECT s.title,r.name room,s.start_time FROM shift_push_subscriptions p
+       JOIN login_sessions l ON l.token_hash=p.session_hash
+       JOIN login_accounts a ON a.id=l.account_id AND a.staff_id=p.staff_id
+       JOIN sessions s ON s.id=? JOIN rooms r ON r.id=s.room_id
+       WHERE p.id=? AND p.endpoint=? AND p.session_hash=? AND p.scope=? AND a.id=?
+         AND a.active=1 AND l.expires_at>unixepoch() AND l.shift_preview IS NULL
+         AND (s.required_staff=-1 OR EXISTS (
+           SELECT 1 FROM assignments x WHERE x.session_id=s.id AND x.staff_id=p.staff_id))`,
+      )
+      .bind(sessionId, subscriptionId, endpoint, sessionHash, scope, account.id)
+      .first<{ title: string; room: string; start_time: string }>();
+    if (
+      !duty ||
+      startMs <= Date.now() ||
+      activityTimestamp(duty.start_time) !== startMs
+    )
+      return new Response(null, { status: 204 });
+    return Response.json(
+      { title: duty.title, room: duty.room },
+      {
+        headers: { "X-Offline-Scope": scope },
+      },
+    );
+  }
   if (status) {
     const enabled = await db
       .prepare(

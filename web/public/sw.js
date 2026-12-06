@@ -33,6 +33,7 @@ async function reminderScopeMatches(expected) {
       active = await scope();
     } else {
       const response = await fetch("/api/shift-push", {
+        signal: AbortSignal.timeout(2000),
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
@@ -46,6 +47,47 @@ async function reminderScopeMatches(expected) {
 }
 
 const reminderTag = "scheduler-duty-";
+async function reminderContent(duty, start, endpoint) {
+  // Recheck the assignment and subscription after delivery from the push service.
+  let response;
+  try {
+    response = await fetch("/api/shift-push/confirm", {
+      method: "POST", credentials: "same-origin", cache: "no-store", redirect: "manual",
+      signal: AbortSignal.timeout(3000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subscriptionId: duty.subscriptionId, endpoint, sessionId: duty.sessionId, startMs: start,
+      }),
+    });
+  } catch {
+    // The encrypted push can arrive while the application server is unreachable.
+  }
+  if (!response || response.status === 408 || response.status === 429 || response.status >= 500) {
+    if (!(await reminderScopeMatches(duty.scope))) return;
+    // Web Push is user-visible. Show a neutral notice only for the same login,
+    // with no shift name, venue, time, or duty deep link on the device.
+    return {
+      title: "お知らせ",
+      body: "最新の情報はアプリで確認してください。",
+      tag: reminderTag + duty.scope + "-general",
+      data: { general: true, scope: duty.scope },
+    };
+  }
+  if (response.status !== 200 || response.headers.get("X-Offline-Scope") !== duty.scope) return;
+  const current = await response.json();
+  if (self.cookieStore?.get && (await scope()) !== duty.scope) return;
+  if (typeof current?.title !== "string" || !current.title.trim() || typeof current.room !== "string") return;
+  const time = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(start);
+  return {
+    title: "まもなく担当のシフトです",
+    body: [time + " 開始", current.title.trim(), current.room.trim()].filter(Boolean).join(" · "),
+    tag: reminderTag + duty.scope + "-" + duty.sessionId,
+    data: { sessionId: duty.sessionId, scope: duty.scope },
+  };
+}
+
 async function showReminder(event) {
   let duty;
   try {
@@ -55,24 +97,25 @@ async function showReminder(event) {
   }
   if (
     !duty || !Number.isSafeInteger(duty.sessionId) || duty.sessionId <= 0 ||
-    typeof duty.title !== "string" || !duty.title.trim() ||
-    typeof duty.room !== "string" || typeof duty.startTime !== "string" ||
+    !Number.isSafeInteger(duty.subscriptionId) || duty.subscriptionId <= 0 ||
+    typeof duty.scope !== "string" || !/^[a-f0-9]{64}$/.test(duty.scope) ||
+    typeof duty.startTime !== "string" ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(duty.startTime)
   ) return;
   const start = Date.parse(duty.startTime);
-  if (!Number.isFinite(start) || start <= Date.now()) return;
-  if (!(await reminderScopeMatches(duty.scope)) || start <= Date.now()) return;
-  const time = new Intl.DateTimeFormat("ja-JP", {
-    timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).format(start);
-  const tag = reminderTag + duty.scope + "-" + duty.sessionId;
+  if (authRequests || !Number.isFinite(start) || start <= Date.now()) return;
   const previous = generation;
-  await self.registration.showNotification("まもなく担当のシフトです", {
-    body: [time + " 開始", duty.title.trim(), duty.room.trim()].filter(Boolean).join(" · "),
-    icon: "/icons/icon-192.png",
-    tag,
-    data: { sessionId: duty.sessionId, scope: duty.scope },
-  });
+  let content;
+  try {
+    const subscription = await self.registration.pushManager.getSubscription();
+    if (!subscription) return;
+    content = await reminderContent(duty, start, subscription.endpoint);
+  } catch {
+    return;
+  }
+  if (!content || previous !== generation || authRequests || start <= Date.now()) return;
+  const { title, body, tag, data } = content;
+  await self.registration.showNotification(title, { body, tag, data, icon: "/icons/icon-192.png" });
   // A logout can finish while the browser is displaying the notification.
   if (previous !== generation && !(await reminderScopeMatches(duty.scope))) {
     const reminders = await self.registration.getNotifications({ tag });
@@ -81,10 +124,10 @@ async function showReminder(event) {
 }
 
 async function openReminder(notification) {
-  const { sessionId, scope } = notification.data || {};
-  if (!Number.isSafeInteger(sessionId) || sessionId <= 0 ||
-      !(await reminderScopeMatches(scope))) return;
-  const target = new URL("/?duty=" + sessionId, self.location.origin);
+  const { sessionId, scope, general } = notification.data || {};
+  if (general !== true && (!Number.isSafeInteger(sessionId) || sessionId <= 0)) return;
+  if (!(await reminderScopeMatches(scope))) return;
+  const target = new URL(general === true ? "/" : "/?duty=" + sessionId, self.location.origin);
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const home = windows.find((client) => client.url === target.href) ??
     windows.find((client) => {

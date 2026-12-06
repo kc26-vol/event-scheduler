@@ -165,3 +165,86 @@ test("shift push requires an authenticated, linked member outside preview and va
     null,
   );
 });
+
+test("confirms current shift and venue only for the same live device registration and login", async (t) => {
+  const { env, alice, bob } = await setup(t);
+  const db = env.DB;
+  const sub = registration();
+  assert.equal((await request(env, api, "PUT", sub, alice)).status, 204);
+  const subscriptionId = (await db
+    .prepare("SELECT id FROM shift_push_subscriptions")
+    .first<number>("id"))!;
+  const startMs = Date.now() + 8 * 60_000;
+  const start = new Date(startMs).toISOString();
+  const end = new Date(startMs + 3600_000).toISOString();
+  await db.batch([
+    db.prepare(
+      "INSERT INTO rooms(id,name,capacity) VALUES(1,'旧会場',10),(2,'新会場',10)",
+    ),
+    db
+      .prepare(
+        "INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id,required_staff) VALUES(1,'旧担当','',?,?,1,1)",
+      )
+      .bind(start, end),
+    db.prepare("INSERT INTO assignments(session_id,staff_id) VALUES(1,1)"),
+  ]);
+  const confirm = (overrides: Record<string, unknown> = {}, login = alice) =>
+    request(
+      env,
+      api + "/confirm",
+      "POST",
+      { subscriptionId, endpoint, sessionId: 1, startMs, ...overrides },
+      login,
+    );
+
+  await db
+    .prepare("UPDATE sessions SET title='変更後',room_id=2 WHERE id=1")
+    .run();
+  const valid = await confirm();
+  assert.equal(valid.status, 200);
+  assert.deepEqual(await valid.json(), { title: "変更後", room: "新会場" });
+  assert.equal(
+    valid.headers.get("X-Offline-Scope"),
+    digest("offline:" + alice.slice("es_session=".length)),
+  );
+  assert.equal(valid.headers.get("Cache-Control"), "private, no-store");
+
+  assert.equal((await confirm({}, bob)).status, 204);
+  assert.equal(
+    (await confirm({}, await loginFixture(db, "alice@example.test"))).status,
+    204,
+  );
+  assert.equal((await confirm({ endpoint: endpoint + "-other" })).status, 204);
+  assert.equal((await confirm({ startMs: startMs + 60_000 })).status, 204);
+  assert.equal((await confirm({ subscriptionId: undefined })).status, 400);
+  await db.prepare("DELETE FROM assignments WHERE session_id=1").run();
+  assert.equal((await confirm()).status, 204);
+  await db.prepare("UPDATE sessions SET required_staff=-1 WHERE id=1").run();
+  assert.equal((await confirm()).status, 200);
+
+  // An opt-out followed by re-enabling the same endpoint is a different registration.
+  assert.equal(
+    (await request(env, api, "DELETE", { endpoint }, alice)).status,
+    204,
+  );
+  assert.equal((await request(env, api, "PUT", sub, alice)).status, 204);
+  assert.equal((await confirm()).status, 204);
+  const freshId = await db
+    .prepare("SELECT id FROM shift_push_subscriptions")
+    .first<number>("id");
+  assert.equal((await confirm({ subscriptionId: freshId })).status, 200);
+  const past = Date.now() - 60_000;
+  await db
+    .prepare("UPDATE sessions SET start_time=? WHERE id=1")
+    .bind(new Date(past).toISOString())
+    .run();
+  assert.equal(
+    (await confirm({ subscriptionId: freshId, startMs: past })).status,
+    204,
+  );
+  assert.equal(
+    (await request(env, "/auth/logout", "POST", undefined, alice)).status,
+    303,
+  );
+  assert.equal((await confirm({ subscriptionId: freshId })).status, 401);
+});
