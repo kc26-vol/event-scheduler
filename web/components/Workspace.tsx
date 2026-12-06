@@ -28,6 +28,7 @@ import {
 } from "./WorkspaceShell";
 import { MemberDirectory, MemberProfile } from "./MemberDirectory";
 import { SessionDetail } from "./SessionDetail";
+import DailyAttendanceCalendar from "./DailyAttendanceCalendar";
 import DevelopmentViewSwitch from "./DevelopmentViewSwitch";
 import homeStyles from "./DashboardHome.module.css";
 import { HomeTodos } from "./HomeTodos";
@@ -310,6 +311,8 @@ export default function Workspace({
         )
       ) : ops ? (
         <Operations path={path} data={data} task={task} admin={admin} />
+      ) : path === "/attendance" ? (
+        <DailyAttendanceCalendar data={data} onOpenSession={setDetail} />
       ) : path === "/shift-preferences" ? (
         <MyShiftPreferences
           reloadDays={async () => {

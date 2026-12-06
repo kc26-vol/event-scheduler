@@ -14,7 +14,7 @@ export default async function Page({
 }) {
   const path = "/" + ((await params).screen ?? []).join("/");
   if (
-    !/^\/(|shift-preferences|schedule|staff-detail|venue|members(?:\/[1-9]\d*)?|staffs(?:\/\d+)?|rooms(?:\/\d+\/roster)?|venue-maps|staffing|volunteer-shifts|sessions(?:\/[1-9]\d*)?|categories|groups|(?:groups\/\d+|categories\/[\w-]+|overall)\/(?:manage|assign)|algorithm|settings|backup|export|public-api|help)$/.test(
+    !/^\/(|shift-preferences|schedule|staff-detail|attendance|venue|members(?:\/[1-9]\d*)?|staffs(?:\/\d+)?|rooms(?:\/\d+\/roster)?|venue-maps|staffing|volunteer-shifts|sessions(?:\/[1-9]\d*)?|categories|groups|(?:groups\/\d+|categories\/[\w-]+|overall)\/(?:manage|assign)|algorithm|settings|backup|export|public-api|help)$/.test(
       path,
     )
   )
