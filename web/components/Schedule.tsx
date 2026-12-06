@@ -73,11 +73,11 @@ export function Handoff({
                 {shortTime(item.start_time)}–{shortTime(item.end_time)}　
                 {item.title}
               </span>
-              <small>
-                {gap === 0
-                  ? "交代"
-                  : Math.round(gap / 60000) + "分" + (before ? "前" : "後")}
-              </small>
+              {gap > 0 && (
+                <small>
+                  {Math.round(gap / 60000)}分{before ? "前" : "後"}
+                </small>
+              )}
               {item.required_staff === -1 ? (
                 <small>（全員）</small>
               ) : (
