@@ -4,6 +4,7 @@ import { createECDH } from "node:crypto";
 import { prepare } from "../scripts/prepare-cloudflare.mjs";
 import { seedAdminSQL, seedRemoteAdmin } from "../scripts/seed-admin.mjs";
 import { workerSecrets } from "../scripts/prepare-worker-secrets.mjs";
+import { getVapidConfig } from "../lib/web-push";
 
 test("deployment keeps GitHub available while switching providers", () => {
   assert.throws(
@@ -144,10 +145,13 @@ test("provision missing environment resources, then reuse their IDs on retry", a
 
 test("deployment keeps the Web Push private key in secrets and rejects mismatched pairs", () => {
   const key = createECDH("prime256v1");
-  key.setPrivateKey(Buffer.alloc(32, 1));
+  // OpenSSL can omit a leading zero when serializing a private scalar.
+  const scalar = Buffer.alloc(32, 1);
+  scalar[0] = 0;
+  key.setPrivateKey(scalar);
   const pair = {
     VAPID_PUBLIC_KEY: key.getPublicKey().toString("base64url"),
-    VAPID_PRIVATE_KEY: key.getPrivateKey().toString("base64url"),
+    VAPID_PRIVATE_KEY: scalar.toString("base64url"),
   };
   assert.deepEqual(workerSecrets(pair), {
     VAPID_PRIVATE_KEY: pair.VAPID_PRIVATE_KEY,
@@ -155,6 +159,21 @@ test("deployment keeps the Web Push private key in secrets and rejects mismatche
   assert.throws(
     () => workerSecrets({ VAPID_PUBLIC_KEY: pair.VAPID_PUBLIC_KEY }),
     /together/,
+  );
+  // These last characters decode to the same bytes; only one is canonical.
+  const malformed = pair.VAPID_PRIVATE_KEY.slice(0, -1) + "F";
+  assert.deepEqual(Buffer.from(malformed, "base64url"), scalar);
+  assert.throws(
+    () => workerSecrets({ ...pair, VAPID_PRIVATE_KEY: malformed }),
+    /matching/,
+  );
+  assert.equal(
+    getVapidConfig({
+      ...pair,
+      AUTH_EMAIL_FROM: "from@example.org",
+      VAPID_PRIVATE_KEY: malformed,
+    }),
+    null,
   );
   key.setPrivateKey(Buffer.alloc(32, 2));
   assert.throws(
@@ -167,21 +186,66 @@ test("deployment keeps the Web Push private key in secrets and rejects mismatche
   );
 });
 
-test("production supports email-only sign-in and omits the development role switch", async () => {
-  const request = async (url: string) => {
-    const name = "event-scheduler-production";
-    const result = url.includes("/workers/subdomain")
-      ? { subdomain: "example" }
-      : url.includes("/d1/database")
-        ? [{ name: name + "-v2", uuid: "00000000-0000-4000-8000-000000000021" }]
-        : { name: name + "-storage" };
-    return Response.json({ success: true, result });
+async function existingCloudflareResources(url: string) {
+  const target = new URL(url);
+  const result = target.pathname.endsWith("/workers/subdomain")
+    ? { subdomain: "example" }
+    : target.pathname.endsWith("/d1/database")
+      ? [
+          {
+            name: target.searchParams.get("name"),
+            uuid: "00000000-0000-4000-8000-000000000021",
+          },
+        ]
+      : { name: target.pathname.split("/").at(-1) };
+  return Response.json({ success: true, result });
+}
+
+test("deployed Web Push subjects match the Worker config in both environments", async () => {
+  const key = createECDH("prime256v1");
+  const scalar = Buffer.alloc(32, 3);
+  key.setPrivateKey(scalar);
+  const pair = {
+    VAPID_PUBLIC_KEY: key.getPublicKey("base64url"),
+    VAPID_PRIVATE_KEY: scalar.toString("base64url"),
   };
+  const secrets = workerSecrets(pair);
+  for (const target of ["staging", "production"]) {
+    const run = (subject?: string) =>
+      prepare(
+        target,
+        "a".repeat(32),
+        "token",
+        existingCloudflareResources as typeof fetch,
+        {
+          AUTH_EMAIL_FROM: "from@example.org",
+          VAPID_PUBLIC_KEY: pair.VAPID_PUBLIC_KEY,
+          VAPID_SUBJECT: subject,
+        },
+      );
+    for (const subject of [
+      undefined,
+      "mailto:me@example.org",
+      "https://example.org/contact",
+    ]) {
+      const { config } = await run(subject);
+      assert.equal(config.vars.VAPID_PRIVATE_KEY, undefined);
+      assert.deepEqual(getVapidConfig({ ...config.vars, ...secrets }), {
+        publicKey: pair.VAPID_PUBLIC_KEY,
+        privateKey: pair.VAPID_PRIVATE_KEY,
+        subject: subject ?? "mailto:from@example.org",
+      });
+    }
+    await assert.rejects(run("operator@example.org"), /VAPID_SUBJECT/);
+  }
+});
+
+test("production supports email-only sign-in and omits the development role switch", async () => {
   const { config } = await prepare(
     "production",
     "a".repeat(32),
     "token",
-    request as typeof fetch,
+    existingCloudflareResources as typeof fetch,
     {
       AUTH_EMAIL_FROM: "staff@example.org",
       DEVELOPMENT_ROLE_SWITCH: "1",

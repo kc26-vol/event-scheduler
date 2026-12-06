@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { createECDH } from "node:crypto";
 import { join } from "node:path";
+import { validPushKey } from "../lib/push-config.ts";
 
 export function workerSecrets(env) {
   const secrets = {};
@@ -16,7 +17,7 @@ export function workerSecrets(env) {
   if (env.VAPID_PRIVATE_KEY) {
     const key = createECDH("prime256v1");
     try {
-      if (!/^[\w-]{43}$/.test(env.VAPID_PRIVATE_KEY)) throw Error();
+      if (!validPushKey(env.VAPID_PRIVATE_KEY, 32)) throw Error();
       key.setPrivateKey(Buffer.from(env.VAPID_PRIVATE_KEY, "base64url"));
       if (key.getPublicKey().toString("base64url") !== env.VAPID_PUBLIC_KEY)
         throw Error();

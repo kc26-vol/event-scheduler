@@ -27,7 +27,7 @@ GitHub の **Settings → Environments** で `staging` と `production` のそ�
 | Variable | `LINE_CHANNEL_ID` | LINE を使う場合。LINE Login チャネルの Channel ID |
 | Secret | `LINE_CHANNEL_SECRET` | LINE を使う場合。同じチャネルの Channel secret |
 | Variable / Secret | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | シフト開始前の通知を有効にする環境で設定する Web Push の鍵ペア。公開鍵は Variable、秘密鍵は Secret |
-| Variable | `VAPID_SUBJECT` | 任意。Push サービスに提示する運営者の連絡先。既定値は `mailto:<AUTH_EMAIL_FROM>` |
+| Variable | `VAPID_SUBJECT` | 任意。Push サービスに提示する運営者の連絡先を `mailto:担当者のアドレス` または HTTPS の URL で指定。既定値は `mailto:<AUTH_EMAIL_FROM>` |
 
 Web Push の鍵は環境ごとに一度生成し、以後のデプロイでも同じペアを使用します。たとえば `npx web-push generate-vapid-keys` で生成できます。ローカルでは開発用の別のペアを `web/.dev.vars` に設定します。鍵を変更した場合は各端末で再登録が必要です。
 

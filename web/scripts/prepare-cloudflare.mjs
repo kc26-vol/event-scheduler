@@ -1,5 +1,6 @@
 // Resolve resource IDs inside the explicitly selected account before invoking Wrangler.
 import { readFile, writeFile, appendFile } from "node:fs/promises";
+import { vapidSubject } from "../lib/push-config.ts";
 
 function authBindings(env, defaultOrigin) {
   const {
@@ -35,8 +36,11 @@ function authBindings(env, defaultOrigin) {
     );
   const vars = { APP_ORIGIN: origin.origin, AUTH_EMAIL_FROM };
   if (env.VAPID_PUBLIC_KEY) {
+    const subject = vapidSubject(env.VAPID_SUBJECT, AUTH_EMAIL_FROM);
+    if (!subject)
+      throw Error("Set VAPID_SUBJECT to a mailto: contact or an HTTPS URL.");
     vars.VAPID_PUBLIC_KEY = env.VAPID_PUBLIC_KEY;
-    if (env.VAPID_SUBJECT) vars.VAPID_SUBJECT = env.VAPID_SUBJECT;
+    if (env.VAPID_SUBJECT) vars.VAPID_SUBJECT = subject;
   }
   if (FIREBASE_PROJECT_ID)
     Object.assign(vars, {

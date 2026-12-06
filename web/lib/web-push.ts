@@ -1,4 +1,5 @@
 import { buildPushPayload } from "@block65/webcrypto-web-push";
+import { validPushKey, vapidSubject } from "./push-config";
 import type { Bindings } from "./db";
 
 export interface WebPushSubscription {
@@ -42,25 +43,6 @@ export function isAllowedPushEndpoint(endpoint: string): boolean {
   }
 }
 
-function validKey(
-  value: unknown,
-  length: number,
-  publicPoint = false,
-): value is string {
-  if (
-    typeof value !== "string" ||
-    value.length !== Math.ceil((length * 4) / 3) ||
-    !/^[A-Za-z0-9_-]+$/.test(value)
-  )
-    return false;
-  const decoded = atob(value.replace(/-/g, "+").replace(/_/g, "/"));
-  const canonical = btoa(decoded)
-    .replace(/=+$/, "")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_");
-  return value === canonical && (!publicPoint || decoded.charCodeAt(0) === 4);
-}
-
 export function isValidPushSubscription(
   value: unknown,
 ): value is WebPushSubscription {
@@ -78,20 +60,10 @@ export function isValidPushSubscription(
     !!keys &&
     typeof keys === "object" &&
     "p256dh" in keys &&
-    validKey(keys.p256dh, 65, true) &&
+    validPushKey(keys.p256dh, 65, true) &&
     "auth" in keys &&
-    validKey(keys.auth, 16)
+    validPushKey(keys.auth, 16)
   );
-}
-
-function validSubject(subject: string) {
-  if (/^mailto:[^\s@?,#]+@[^\s@?,#]+$/i.test(subject)) return true;
-  try {
-    const url = new URL(subject);
-    return url.protocol === "https:" && !url.username && !url.password;
-  } catch {
-    return false;
-  }
 }
 
 export function getVapidConfig(
@@ -105,12 +77,11 @@ export function getVapidConfig(
 ): VapidConfig | null {
   const publicKey = env.VAPID_PUBLIC_KEY?.trim();
   const privateKey = env.VAPID_PRIVATE_KEY?.trim();
-  const subject =
-    env.VAPID_SUBJECT?.trim() || `mailto:${env.AUTH_EMAIL_FROM?.trim() ?? ""}`;
+  const subject = vapidSubject(env.VAPID_SUBJECT, env.AUTH_EMAIL_FROM);
   if (
-    !validKey(publicKey, 65, true) ||
-    !validKey(privateKey, 32) ||
-    !validSubject(subject)
+    !validPushKey(publicKey, 65, true) ||
+    !validPushKey(privateKey, 32) ||
+    !subject
   )
     return null;
   return { publicKey, privateKey, subject };
