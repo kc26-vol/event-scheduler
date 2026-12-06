@@ -10,7 +10,11 @@ import {
 const reminderWindowMs = 10 * 60_000;
 const parallelSends = 5;
 const maxAttempts = 3;
-const maxSendsPerTick = 200;
+// Each wave uses two D1 calls. Budget 800 of the Paid invocation's 1,000
+// for delivery, leaving capacity for setup and the concurrent mail/backup jobs.
+const maxWavesPerTick = 400;
+// Leave room for the final provider request's 15-second timeout before the next tick.
+const claimWindowMs = 5 * 60_000 - 15_000;
 
 type Delivery = {
   subscription_id: number;
@@ -22,8 +26,6 @@ type Delivery = {
   p256dh: string;
   auth: string;
   scope: string;
-  title: string;
-  room: string;
 };
 
 async function nextDuties(db: D1Database, now: number) {
@@ -80,10 +82,9 @@ async function claimDevices(
     db
       .prepare(
         `SELECT d.subscription_id,d.session_id,d.start_ms,d.attempts,p.endpoint,p.p256dh,p.auth,
-        p.scope,l.expires_at,s.title,r.name room
+        p.scope,l.expires_at
       FROM shift_push_deliveries d JOIN shift_push_subscriptions p ON p.id=d.subscription_id
       JOIN login_sessions l ON l.token_hash=p.session_hash
-      JOIN sessions s ON s.id=d.session_id JOIN rooms r ON r.id=s.room_id
       WHERE d.claim_token=?`,
       )
       .bind(token),
@@ -108,8 +109,6 @@ async function sendReminder(
     p256dh,
     auth,
     scope,
-    title,
-    room,
   } = delivery;
   const ttl = Math.floor(
     (Math.min(start_ms, expires_at * 1000) - clock()) / 1000,
@@ -119,9 +118,8 @@ async function sendReminder(
       ? await send(
           { endpoint, keys: { p256dh, auth } },
           {
+            subscriptionId: subscription_id,
             sessionId: session_id,
-            title,
-            room,
             startTime: new Date(start_ms).toISOString(),
             scope,
           },
@@ -178,9 +176,11 @@ export async function dispatchShiftReminders(
   const due = await nextDuties(db, now);
   if (!due.length) return;
   const duties = JSON.stringify(due);
-  for (let count = 0; count < maxSendsPerTick; count += parallelSends) {
+  for (let wave = 0; wave < maxWavesPerTick; wave++) {
+    const claimTime = clock();
+    if (claimTime >= now + claimWindowMs) break;
     const token = crypto.randomUUID();
-    const claimed = await claimDevices(db, duties, clock(), token);
+    const claimed = await claimDevices(db, duties, claimTime, token);
     if (!claimed.length) break;
     const updates = await Promise.all(
       claimed.map((row) => sendReminder(db, row, token, config, clock, send)),

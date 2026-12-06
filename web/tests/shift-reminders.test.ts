@@ -17,7 +17,10 @@ async function fixture(t: TestContext) {
   const env = {
     ...local,
     VAPID_PUBLIC_KEY: keys.getPublicKey().toString("base64url"),
-    VAPID_PRIVATE_KEY: keys.getPrivateKey().toString("base64url"),
+    VAPID_PRIVATE_KEY: Buffer.from(
+      keys.getPrivateKey("hex").padStart(64, "0"),
+      "hex",
+    ).toString("base64url"),
     VAPID_SUBJECT: "mailto:test@example.test",
   };
   await db.batch([
@@ -94,9 +97,8 @@ test("overlapping cron invocations send one reminder per device and actual duty 
           call.ttl === 600 &&
           JSON.stringify(call.payload) ===
             JSON.stringify({
+              subscriptionId: id,
               sessionId: 1,
-              title: "担当1",
-              room: "受付",
               startTime: "2031-05-31T15:05:00.000Z",
               scope: "scope-A",
             }),
@@ -108,9 +110,8 @@ test("overlapping cron invocations send one reminder per device and actual duty 
       (call) => call.endpoint.endsWith("device-" + id) && call.ttl === 270,
     );
     assert.deepEqual(match?.payload, {
+      subscriptionId: id,
       sessionId: 2,
-      title: "担当2",
-      room: "受付",
       startTime: "2031-05-31T14:59:30.000Z",
       scope: id === 3 ? "scope-B" : "scope-A",
     });
@@ -124,11 +125,17 @@ test("overlapping cron invocations send one reminder per device and actual duty 
     db.prepare("INSERT INTO assignments(session_id,staff_id) VALUES(1,2)"),
   ]);
   await dispatchShiftReminders(env, () => tick + 5 * 60_000, send);
-  const moved = send.mock.calls.filter(
-    ({ arguments: [, body] }) => "title" in body && body.title === "変更後",
+  const moved = send.mock.calls.slice(calls.length).filter(
+    ({ arguments: [, body] }) => "sessionId" in body && body.sessionId === 1,
   );
   assert.equal(moved.length, 1);
   assert.ok(moved[0].arguments[0].endpoint.endsWith("device-3"));
+  assert.deepEqual(moved[0].arguments[1], {
+    subscriptionId: 3,
+    sessionId: 1,
+    startTime: "2031-05-31T15:06:00.000Z",
+    scope: "scope-B",
+  });
   assert.equal(moved[0].arguments[3], 360);
 });
 
@@ -189,11 +196,11 @@ test("retries transient errors with backoff, stops permanent errors, and drops e
   );
 });
 
-test("large all-hands duties reach new devices before retrying rejected deliveries at the next five-minute tick", async (t) => {
+test("all 405 eligible devices receive a simultaneous all-hands reminder and only the rejected one is retried", async (t) => {
   const { env, db, duty, device } = await fixture(t);
   await db.batch([
     duty(1, "2031-06-01T00:05", -1),
-    ...Array.from({ length: 225 }, (_, i) => device(i + 1)),
+    ...Array.from({ length: 405 }, (_, i) => device(i + 1)),
   ]);
   const attempts: string[] = [];
   const send: typeof sendWebPush = async ({ endpoint }) => {
@@ -204,11 +211,32 @@ test("large all-hands duties reach new devices before retrying rejected deliveri
     return { status: "sent" };
   };
   await dispatchShiftReminders(env, () => tick, send);
-  assert.equal(new Set(attempts).size, 200);
+  assert.equal(new Set(attempts).size, 405);
   await dispatchShiftReminders(env, () => tick + 5 * 60_000, send);
-  assert.equal(new Set(attempts).size, 225);
-  assert.equal(attempts.length, 226);
+  assert.equal(new Set(attempts).size, 405);
+  assert.equal(attempts.length, 406);
   assert.ok(attempts.at(-1)?.endsWith("-1"));
+});
+
+test("slow providers leave unclaimed devices for the next invocation", async (t) => {
+  const { env, db, duty, device } = await fixture(t);
+  await db.batch([
+    duty(1, "2031-06-01T00:05", -1),
+    ...Array.from({ length: 12 }, (_, i) => device(i + 1)),
+  ]);
+  let now = tick;
+  const attempts: string[] = [];
+  const send: typeof sendWebPush = async ({ endpoint }) => {
+    attempts.push(endpoint);
+    if (attempts.length === 5) now += 4 * 60_000 + 50_000;
+    return { status: "sent" };
+  };
+  await dispatchShiftReminders(env, () => now, send);
+  assert.equal(attempts.length, 5);
+  now = tick + 5 * 60_000;
+  await dispatchShiftReminders(env, () => now, send);
+  assert.equal(attempts.length, 12);
+  assert.equal(new Set(attempts).size, 12);
 });
 
 test("live changes between provider waves exclude newly cancelled duties and elapsed shifts", async (t) => {
