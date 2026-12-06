@@ -5,8 +5,23 @@ import { adminSession } from "./admin-session";
 import { equal } from "./auth";
 import { check, type Bindings } from "./db";
 
-const clientId = "event-scheduler-chatgpt";
-const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
+export function mcpClients(env: Bindings) {
+  return [
+    {
+      id: "event-scheduler-chatgpt",
+      name: "ChatGPT",
+      secret: env.MCP_CLIENT_SECRET,
+      callback: "https://chatgpt.com/connector_platform_oauth_redirect",
+    },
+    {
+      id: "event-scheduler-openwebui",
+      name: "Open WebUI",
+      secret: env.MCP_OPENWEBUI_CLIENT_SECRET,
+      callback:
+        "https://chat.shion1305.com/oauth/clients/mcp:lfstaff-stg/callback",
+    },
+  ].filter((client) => client.secret);
+}
 export const scope = "schedule:stage";
 export const resumeCookie = "es_review_return";
 const reviewPath =
@@ -40,7 +55,8 @@ export async function mcpOAuth(req: Request, env: Bindings, path: string) {
     check(reviewPath.test(next), "確認画面を指定してください");
     return loginReturn(next);
   }
-  check(env.MCP_CLIENT_SECRET, "ChatGPT 接続が設定されていません", 503);
+  const clients = mcpClients(env);
+  check(clients.length, "MCP 接続が設定されていません", 503);
   if (
     req.method === "GET" &&
     [
@@ -76,10 +92,14 @@ export async function mcpOAuth(req: Request, env: Bindings, path: string) {
     if (env.GEOIP_ENABLED === "1")
       check(req.headers.get("cf-ipcountry") === "JP", "Access restricted", 403);
     const p = url.searchParams;
+    const client = clients.find((c) => c.id === p.get("client_id"));
     check(
-      p.get("redirect_uri") === callback &&
-        p.get("client_id") === clientId &&
-        p.get("response_type") === "code" &&
+      client && p.get("redirect_uri") === client.callback,
+      "接続要求を確認してください",
+    );
+    const callback = client.callback;
+    check(
+      p.get("response_type") === "code" &&
         p.get("resource") === resource &&
         (p.get("scope") ?? scope) === scope &&
         p.get("code_challenge_method") === "S256" &&
@@ -92,12 +112,11 @@ export async function mcpOAuth(req: Request, env: Bindings, path: string) {
     check(actor.role === "admin", "管理者権限が必要です", 403);
     if (req.method === "GET")
       return new Response(
-        `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChatGPT との接続</title><main style="max-width:34rem;margin:10vh auto;padding:1rem;font:1rem/1.7 system-ui"><h1>ChatGPT との接続</h1><p>ChatGPT にスケジュールと配置候補の参照、変更案の作成を許可します。変更案を適用するには管理画面での確認が必要です。</p><form method="post"><button>接続を許可する</button> <button name="deny" value="1">キャンセル</button></form></main></html>`,
+        `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${client.name} との接続</title><main style="max-width:34rem;margin:10vh auto;padding:1rem;font:1rem/1.7 system-ui"><h1>${client.name} との接続</h1><p>${client.name} にスケジュールと配置候補の参照、変更案の作成を許可します。変更案を適用するには管理画面での確認が必要です。</p><form method="post"><button>接続を許可する</button> <button name="deny" value="1">キャンセル</button></form></main></html>`,
         {
           headers: {
             "Content-Type": "text/html; charset=utf-8",
-            "Content-Security-Policy":
-              "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'",
+            "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${new URL(callback).origin}; frame-ancestors 'none'`,
             "Referrer-Policy": "no-referrer",
           },
         },
@@ -147,10 +166,11 @@ export async function mcpOAuth(req: Request, env: Bindings, path: string) {
       secret = null;
     }
   }
+  const client = clients.find((c) => c.id === id);
   if (
-    id !== clientId ||
+    !client?.secret ||
     typeof secret !== "string" ||
-    !equal(secret, env.MCP_CLIENT_SECRET)
+    !equal(secret, client.secret)
   )
     return Response.json({ error: "invalid_client" }, { status: 401 });
   const refresh = p.get("grant_type") === "refresh_token";
@@ -175,9 +195,9 @@ export async function mcpOAuth(req: Request, env: Bindings, path: string) {
       ];
   const saved = await env.DB.prepare(
     `UPDATE mcp_grants SET access_hash=?,refresh_hash=?,access_until=unixepoch()+3600,expires=unixepoch()+2592000
-    WHERE ${condition} AND resource=? AND expires>unixepoch() AND actor IN (SELECT id FROM login_accounts WHERE active=1 AND role='admin')`,
+    WHERE ${condition} AND redirect_uri=? AND resource=? AND expires>unixepoch() AND actor IN (SELECT id FROM login_accounts WHERE active=1 AND role='admin')`,
   )
-    .bind(digest(access), digest(renewal), ...params, resource)
+    .bind(digest(access), digest(renewal), ...params, client.callback, resource)
     .run();
   if (!saved.meta.changes)
     return Response.json({ error: "invalid_grant" }, { status: 400 });

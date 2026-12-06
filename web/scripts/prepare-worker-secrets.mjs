@@ -16,6 +16,8 @@ export function workerSecrets(env) {
       "GitHub sign-in is enabled for this environment. Set OAUTH_GITHUB_CLIENT_ID and OAUTH_GITHUB_CLIENT_SECRET before deployment.",
     );
   if (env.MCP_CLIENT_SECRET) secrets.MCP_CLIENT_SECRET = env.MCP_CLIENT_SECRET;
+  if (env.MCP_OPENWEBUI_CLIENT_SECRET)
+    secrets.MCP_OPENWEBUI_CLIENT_SECRET = env.MCP_OPENWEBUI_CLIENT_SECRET;
   return secrets;
 }
 

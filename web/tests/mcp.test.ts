@@ -7,7 +7,11 @@ import { reviewProposal } from "../lib/change-sets";
 import { scheduler, loginFixture, origin, request } from "./scheduler-fixture";
 
 test("ChatGPT OAuth, staging, immutable reviews and browser-only atomic Apply", async (t) => {
-  const env = { ...(await scheduler(t)), MCP_CLIENT_SECRET: "fixture-secret" };
+  const env = {
+    ...(await scheduler(t)),
+    MCP_CLIENT_SECRET: "fixture-secret",
+    MCP_OPENWEBUI_CLIENT_SECRET: "fixture-openwebui",
+  };
   const db = env.DB;
   await db.batch([
     db.prepare(
@@ -119,6 +123,86 @@ test("ChatGPT OAuth, staging, immutable reviews and browser-only atomic Apply", 
     code_verifier: verifier,
   };
   assert.equal((await tokens({ ...exchange, code_verifier: "x" })).status, 400);
+  const webId = "event-scheduler-openwebui",
+    webRedirect =
+      "https://chat.shion1305.com/oauth/clients/mcp:lfstaff-stg/callback";
+  const webQuery = new URLSearchParams(query);
+  webQuery.set("client_id", webId);
+  assert.equal(
+    (await call("/oauth/authorize?" + webQuery, { headers: { cookie: admin } }))
+      .status,
+    400,
+  );
+  webQuery.set("redirect_uri", webRedirect);
+  const webAuth = "/oauth/authorize?" + webQuery;
+  assert.equal(
+    (await call(webAuth, { headers: { cookie: staff } })).status,
+    403,
+  );
+  const consentPage = await call(webAuth, { headers: { cookie: admin } });
+  assert.match(await consentPage.text(), /Open WebUI との接続/);
+  const webConsent = await call(webAuth, {
+    method: "POST",
+    headers: { cookie: admin, origin },
+    body: new URLSearchParams(),
+  });
+  const webCallback = new URL(webConsent.headers.get("location")!);
+  assert.equal(webCallback.origin + webCallback.pathname, webRedirect);
+  const webExchange = {
+    ...exchange,
+    code: webCallback.searchParams.get("code")!,
+    redirect_uri: webRedirect,
+  };
+  const webCredentials = {
+    client_id: webId,
+    client_secret: "fixture-openwebui",
+  };
+  assert.equal((await tokens(webExchange)).status, 400);
+  assert.equal(
+    (await tokens({ ...webExchange, client_id: webId })).status,
+    401,
+  );
+  const webIssued = await tokens({ ...webExchange, ...webCredentials });
+  assert.equal(webIssued.status, 200);
+  const webTokens = (await webIssued.json()) as {
+    refresh_token: string;
+    access_token: string;
+  };
+  const webProposal = (
+    await invoke(
+      "stage_change_set",
+      {
+        request_id: randomUUID(),
+        title: "WebUI受付",
+        operations: [
+          { type: "create_room", name: "WebUI受付", floor: 1, capacity: 10 },
+        ],
+      },
+      webTokens.access_token,
+    )
+  ).body.result;
+  assert.ok(!webProposal.isError, JSON.stringify(webProposal));
+  assert.equal(webProposal.structuredContent.status, "pending_review");
+  assert.ok(
+    webProposal.content[0].text.includes(
+      webProposal.structuredContent.review_url,
+    ),
+  );
+  assert.equal(
+    await db
+      .prepare("SELECT COUNT(*) FROM rooms WHERE name='WebUI受付'")
+      .first("COUNT(*)"),
+    0,
+  );
+  const refreshWeb = {
+    grant_type: "refresh_token",
+    refresh_token: webTokens.refresh_token,
+  };
+  assert.equal((await tokens(refreshWeb)).status, 400);
+  assert.equal(
+    (await tokens({ ...refreshWeb, ...webCredentials })).status,
+    200,
+  );
   const issued = (await (await tokens(exchange)).json()) as any;
   assert.equal((await tokens(exchange)).status, 400);
   const rotated = (await (
