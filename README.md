@@ -122,6 +122,27 @@ pnpm dev
 | `make preview` | 本番形式のバンドルをビルドし、ローカル Worker で確認 |
 | `make deploy ENV=staging` | GitHub Actions から staging をデプロイ |
 
+### 本番のイベントをローカルで試す
+
+リポジトリ直下で `mkdir -p -m 700 local-data` を実行し、個人情報を含むファイルの保存先を用意します。このディレクトリは Git 管理外です。
+
+1. 本番に管理者でログインし、「入出力」の「バックアップ ZIP」を `local-data/backup.zip` として保存します。日程・スタッフ・希望・配置・画像が入っています。
+2. 続けて同じブラウザで本番の `/api/accounts` を開き、JSON を `local-data/accounts.json` として保存します。権限・登録アドレス・スタッフとの対応が入っています。
+
+```sh
+cd web
+pnpm run import:snapshot ../local-data/backup.zip ../local-data/accounts.json ../local-data/event-copy
+pnpm run dev:snapshot ../local-data/event-copy
+```
+
+取り込みが完了すると、部屋・セッション・スタッフ・配置・アカウント・メールアドレスの件数が表示されます。専用のローカル D1・R2 を使うため、通常の `pnpm dev` と並行して起動できます。
+
+1. `http://127.0.0.1:3100/login` を開き、名簿にある有効なアドレスでログインリンクを要求します。
+2. サーバーを起動したターミナルの `Local sign-in link:` に続く URL を開きます。ログインリンクの配信先はこのコンソールだけです。
+3. 管理者なら全体の配置、スタッフなら自分の担当表と希望登録を確認します。写真や会場地図もローカルの R2 から読み込みます。
+
+`Ctrl+C` で停止し、次回は同じディレクトリを指定して `dev:snapshot` で再開します。本番の最新状態を取り直すときは ZIP と名簿を再度保存し、取り込み先に新しいディレクトリを指定してください。本番のログインセッション、外部ログインの連携情報、通知の配信履歴と受信設定はコピーの対象外です。
+
 ### ブラウザテストと画面比較
 
 PR の「Workers checks」は、仮の名簿と空の D1・R2 でスタッフと管理者の操作を確認します。スマホ幅では Chromium と iPhone 設定の WebKit を使います。画面比較は Linux、ブラウザ、日本語フォントを固定して実行します。`qa/volunteer-verified` ブランチに push したときも同じテストが実行されます。
