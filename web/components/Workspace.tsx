@@ -327,7 +327,11 @@ export default function Workspace({
           {data.maps.map((m) => (
             <figure key={m.id}>
               <figcaption>{m.title}</figcaption>
-              <img src={m.image} alt={m.title} />
+              {m.image ? (
+                <img src={m.image} alt={m.title} />
+              ) : (
+                <p>地図画像がありません。</p>
+              )}
             </figure>
           ))}
           {!data.maps.length && <p>会場地図はまだ登録されていません。</p>}

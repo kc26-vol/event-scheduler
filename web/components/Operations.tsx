@@ -274,8 +274,11 @@ export default function Operations(props: Props) {
             <a className="button" href="/api/export/excel">
               Excel をダウンロード
             </a>
+            <a className="button" href="/api/export/backup?mode=data-only">
+              バックアップ ZIP（画像なし）
+            </a>
             <a className="button" href="/api/export/backup">
-              バックアップ ZIP
+              バックアップ ZIP（画像付き）
             </a>
           </div>
           <h2>バックアップから復元</h2>
@@ -387,7 +390,7 @@ export default function Operations(props: Props) {
                 name="enabled"
                 defaultChecked={config.enabled}
               />
-              自動バックアップを有効化
+              自動バックアップを有効化（画像なし）
             </label>
             <label>
               スケジュール
@@ -412,12 +415,22 @@ export default function Operations(props: Props) {
           <button
             onClick={() =>
               act(
+                () => api(base + "/run?mode=data-only", "POST", {}),
+                "バックアップを作成しました",
+              )
+            }
+          >
+            今すぐバックアップ（画像なし）
+          </button>
+          <button
+            onClick={() =>
+              act(
                 () => api(base + "/run", "POST", {}),
                 "バックアップを作成しました",
               )
             }
           >
-            今すぐバックアップ
+            今すぐバックアップ（画像付き）
           </button>
         </>
       )}
