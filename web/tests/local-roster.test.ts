@@ -4,7 +4,7 @@ import { importMembers, readMembers } from "../scripts/import-local-members";
 import { scheduler } from "./scheduler-fixture";
 
 const header = "name,email,additional_emails,slack_user_id\r\n";
-test("local roster bootstrap is additive, private by default, and idempotent", async (t) => {
+test("local roster bootstrap links supplied Slack IDs and is additive and idempotent", async (t) => {
   const { DB } = await scheduler(t);
   const data = await readMembers(
     header +
@@ -22,20 +22,20 @@ test("local roster bootstrap is additive, private by default, and idempotent", a
   const stats = await importMembers(DB, data, "T12345678", true);
   assert.deepEqual(stats, preview);
   const rows = await DB.prepare(
-    "SELECT s.name,s.slack_visible,s.slack_user_id,a.role,a.registered,e.email FROM staffs s JOIN login_accounts a ON a.staff_id=s.id JOIN login_account_emails e ON e.account_id=a.id ORDER BY e.email",
+    "SELECT s.name,s.slack_user_id,a.role,a.registered,e.email FROM staffs s JOIN login_accounts a ON a.staff_id=s.id JOIN login_account_emails e ON e.account_id=a.id ORDER BY e.email",
   ).all<Record<string, unknown>>();
   assert.deepEqual(
     rows.results.map((r) => [
       r.name,
       r.email,
       r.role,
-      r.slack_visible,
+      r.slack_user_id,
       r.registered,
     ]),
     [
-      ["Test, One", "alias@example.test", "staff", 0, 0],
-      ["Test, One", "first@example.test", "staff", 0, 0],
-      ["Second", "second@example.test", "staff", 0, 0],
+      ["Test, One", "alias@example.test", "staff", "U12345678", 0],
+      ["Test, One", "first@example.test", "staff", "U12345678", 0],
+      ["Second", "second@example.test", "staff", "", 0],
     ],
   );
   const again = await importMembers(DB, data, "T12345678", true);

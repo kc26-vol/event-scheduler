@@ -164,9 +164,6 @@ export type MemberSocialSettings = {
   github_url: string;
   linkedin_url: string;
   slack_url: string;
-  github_visible: boolean;
-  linkedin_visible: boolean;
-  slack_visible: boolean;
 };
 export type MemberProfile = Pick<
   Staff,

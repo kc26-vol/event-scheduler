@@ -1,7 +1,7 @@
-export default function AuthMethodIcon({
+export default function ServiceIcon({
   method,
 }: {
-  method: "email" | "line" | "google" | "github";
+  method: "email" | "line" | "google" | "github" | "linkedin" | "slack";
 }) {
   return (
     <svg
@@ -11,6 +11,22 @@ export default function AuthMethodIcon({
       viewBox="0 0 24 24"
       fill="none"
     >
+      {method === "slack" && (
+        <g>
+          {["#36c5f0", "#2eb67d", "#ecb22e", "#e01e5a"].map((color, index) => (
+            <g key={color} fill={color} transform={`rotate(${90 * index} 12 12)`}>
+              <rect x="0.5" y="6.8" width="10.8" height="4.8" rx="2.4" />
+              <path d="M11.3 5.3H8.9a2.4 2.4 0 1 1 2.4-2.4z" />
+            </g>
+          ))}
+        </g>
+      )}
+      {method === "linkedin" && (
+        <g>
+          <rect width="24" height="24" rx="2" fill="#0a66c2" />
+          <path fill="#fff" d="M3.5 9h3.6v11.5H3.5z M5.3 3.4a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2z M9.4 9h3.4v1.6c.7-1.2 1.9-1.9 3.5-1.9 3.7 0 4.4 2.4 4.4 5.3v6.5h-3.6v-5.8c0-1.4 0-3.2-2-3.2s-2.2 1.5-2.2 3.1v5.9H9.4z" />
+        </g>
+      )}
       {method === "email" && (
         <g
           stroke="currentColor"

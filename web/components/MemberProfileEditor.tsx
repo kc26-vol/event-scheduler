@@ -16,16 +16,13 @@ import styles from "./MemberProfileEditor.module.css";
 const endpoint = "/api/member-profile";
 const imageTypes = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 const profileServices = [
-  { label: "GitHub", url: "github_url", visible: "github_visible" },
-  { label: "LinkedIn", url: "linkedin_url", visible: "linkedin_visible" },
+  { label: "GitHub", url: "github_url" },
+  { label: "LinkedIn", url: "linkedin_url" },
 ] as const;
 const emptySocial: MemberSocialSettings = {
   github_url: "",
   linkedin_url: "",
   slack_url: "",
-  github_visible: false,
-  linkedin_visible: false,
-  slack_visible: false,
 };
 type PhotoChange = { file: File; url: string } | "remove" | null;
 
@@ -56,18 +53,8 @@ function Editor({
   const changed =
     bio !== member.bio ||
     headline !== (member.headline ?? "") ||
-    profileServices.some(
-      ({ url, visible }) =>
-        social[url] !== initialSocial[url] ||
-        social[visible] !== initialSocial[visible],
-    ) ||
-    social.slack_visible !== initialSocial.slack_visible ||
+    profileServices.some(({ url }) => social[url] !== initialSocial[url]) ||
     photo !== null;
-
-  function changeSocial(fields: Partial<MemberSocialSettings>) {
-    setSocial((current) => ({ ...current, ...fields }));
-    setError("");
-  }
 
   useEffect(() => {
     if (!changed) return;
@@ -113,14 +100,7 @@ function Editor({
     body.set("version", version);
     body.set("headline", headline);
     body.set("bio", bio);
-    for (const { url, visible } of profileServices) {
-      body.set(url, social[url].trim());
-      body.set(visible, social[visible] && social[url].trim() ? "1" : "0");
-    }
-    body.set(
-      "slack_visible",
-      social.slack_url && social.slack_visible ? "1" : "0",
-    );
+    for (const { url } of profileServices) body.set(url, social[url].trim());
     if (selected) body.set("photo", selected.file);
     if (photo === "remove") body.set("removePhoto", "1");
     try {
@@ -224,58 +204,25 @@ function Editor({
         </div>
         <fieldset className={styles.contacts}>
           <legend>プロフィールリンク・連絡先</legend>
-          {profileServices.map(({ label, url, visible }) => (
-            <div className={styles.contactRow} key={url}>
-              <label className={styles.contactField}>
-                {label}
-                <input
-                  type="text"
-                  autoCapitalize="none"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={social[url]}
-                  placeholder="ユーザー名またはプロフィールURL"
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    changeSocial({
-                      [url]: value,
-                      [visible]: !!value.trim() && social[visible],
-                    });
-                  }}
-                />
-              </label>
-              <label className={styles.visibility}>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label={label + "をメンバーに表示"}
-                  checked={social[visible]}
-                  disabled={!social[url].trim()}
-                  onChange={(event) =>
-                    changeSocial({ [visible]: event.currentTarget.checked })
-                  }
-                />
-                メンバーに表示
-              </label>
-            </div>
+          <p className={styles.hint}>入力して保存したリンクはメンバーに表示されます。空欄にして保存すると削除できます。</p>
+          {profileServices.map(({ label, url }) => (
+            <label className={styles.contactField} key={url}>
+              {label}
+              <input
+                type="text"
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+                value={social[url]}
+                placeholder="ユーザー名またはプロフィールURL"
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setSocial((current) => ({ ...current, [url]: value }));
+                  setError("");
+                }}
+              />
+            </label>
           ))}
-          {initialSocial.slack_url && (
-            <div className={styles.contactRow}>
-              <span className={styles.contactField}>SlackのDM</span>
-              <label className={styles.visibility}>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label="SlackのDMをメンバーに表示"
-                  checked={social.slack_visible}
-                  onChange={(event) =>
-                    changeSocial({ slack_visible: event.currentTarget.checked })
-                  }
-                />
-                メンバーに表示
-              </label>
-            </div>
-          )}
         </fieldset>
       </fieldset>
       {error && <p role="alert">{error}</p>}

@@ -198,26 +198,16 @@ export async function memberProfileRoute(
     );
     return url;
   };
-  function visible(
-    key: "github_visible" | "linkedin_visible" | "slack_visible",
-  ) {
+  // Validate flags from older forms, but visibility now follows the saved URL.
+  for (const key of ["github_visible", "linkedin_visible", "slack_visible"]) {
     const value = form.get(key);
-    if (value === null) return Number(member![key]);
     check(
-      value === "1" || value === "0",
+      value === null || value === "1" || value === "0",
       "リンクの表示設定を確認してください。",
     );
-    return Number(value);
   }
   const github = readUrl("github"),
     linkedin = readUrl("linkedin");
-  const githubVisible = visible("github_visible"),
-    linkedinVisible = visible("linkedin_visible"),
-    slackVisible = visible("slack_visible");
-  check(
-    !slackVisible || member.slack_visible || initial.member?.social.slack_url,
-    "Slack名簿との紐付けを確認してください。",
-  );
   const remove = form.get("removePhoto");
   check(
     (remove === null || remove === "1") &&
@@ -235,7 +225,7 @@ export async function memberProfileRoute(
   const [updated] = await db.batch<ProfileRow>([
     db
       .prepare(
-        `UPDATE staffs SET bio=?,photo=?,headline=?,github_url=?,linkedin_url=?,github_visible=?,linkedin_visible=?,slack_visible=?
+        `UPDATE staffs SET bio=?,photo=?,headline=?,github_url=?,linkedin_url=?
       WHERE id=? AND bio=? AND COALESCE(photo,'')=? AND headline=? AND ${socialColumns.map((k) => k + "=?").join(" AND ")}
       AND EXISTS (SELECT 1 FROM login_sessions s JOIN login_accounts a ON a.id=s.account_id
         WHERE s.token_hash=? AND s.expires_at>unixepoch() AND a.active=1 AND a.id=? AND a.staff_id=staffs.id)
@@ -247,9 +237,6 @@ export async function memberProfileRoute(
         headline,
         github,
         linkedin,
-        github ? githubVisible : 0,
-        linkedin ? linkedinVisible : 0,
-        slackVisible,
         member.id,
         member.bio,
         member.photo,

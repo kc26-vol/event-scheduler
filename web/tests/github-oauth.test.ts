@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { seedLocalAdmin } from "../scripts/seed-admin.mjs";
+import type { Schedule } from "../lib/db";
 import { loginFixture, request, scheduler } from "./scheduler-fixture";
 
 test("GitHub uses single-use browser-bound PKCE for linking and for direct sign-in", async (t) => {
@@ -243,4 +244,136 @@ test("GitHub uses single-use browser-bound PKCE for linking and for direct sign-
     (await finish(expired.state, expired.browser)).headers.get("location"),
     "/login?error=github-state",
   );
+});
+
+test("only explicit GitHub links fill an empty roster profile from a valid login", async (t) => {
+  const env = {
+    ...(await scheduler(t)),
+    OAUTH_GITHUB_CLIENT_ID: "github-client",
+    OAUTH_GITHUB_CLIENT_SECRET: "github-secret",
+  };
+  const db = env.DB;
+  await db.batch([
+    db.prepare(`INSERT INTO staffs(id,name,github_url,github_visible) VALUES
+      (1,'Empty','',0),(2,'Manual','https://github.com/custom-profile',1),
+      (3,'Missing login','',0),(4,'Invalid login','',0),(5,'Conflict or expired','',0)`),
+    db.prepare(`INSERT INTO login_accounts(id,email,role,staff_id)
+      SELECT id + 10,'member' || id || '@example.test','staff',id FROM staffs`),
+  ]);
+
+  let user: { id: number; login?: string } = { id: 101, login: "Fixture-User" };
+  let expireDuringLookup = false;
+  const realFetch = globalThis.fetch;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === "https://github.com/login/oauth/access_token")
+        return Response.json({
+          access_token: "fixture-access-token",
+          token_type: "bearer",
+        });
+      if (String(url) === "https://api.github.com/user") {
+        if (expireDuringLookup)
+          await db
+            .prepare(
+              "UPDATE login_sessions SET expires_at=0 WHERE account_id=15",
+            )
+            .run();
+        return Response.json(user);
+      }
+      return realFetch(url, init);
+    },
+  );
+
+  async function authorize(staffId?: number) {
+    const session = staffId
+      ? await loginFixture(db, `member${staffId}@example.test`)
+      : "";
+    const start = await request(
+      env,
+      "/auth/github-start",
+      "POST",
+      staffId ? { intent: "link", accountId: staffId + 10 } : {},
+      session,
+    );
+    assert.equal(start.status, 200);
+    const { url } = await start.json<{ url: string }>();
+    const state = new URL(url).searchParams.get("state");
+    const browser = start.headers.getSetCookie()[0].split(";")[0];
+    const callback = await request(
+      env,
+      "/auth/github-callback?code=fixture&state=" + state,
+      "GET",
+      undefined,
+      [browser, session].filter(Boolean).join("; "),
+    );
+    return callback.headers.get("location");
+  }
+
+  const profile = (staffId: number) =>
+    db
+      .prepare("SELECT github_url,github_visible FROM staffs WHERE id=?")
+      .bind(staffId)
+      .first();
+  const revision = () =>
+    db
+      .prepare("SELECT version FROM scheduler_revision WHERE id=1")
+      .first<number>("version");
+  const emptyProfile = { github_url: "", github_visible: 0 };
+  const before = (await revision())!;
+  const teammate = await loginFixture(db, "member2@example.test");
+  async function sharedGitHubLink() {
+    const response = await request(
+      env,
+      "/api/workspace",
+      "GET",
+      undefined,
+      teammate,
+    );
+    assert.equal(response.status, 200);
+    const data = await response.json<Schedule>();
+    return data.staffs.find((staff) => staff.id === 1)?.social_links?.github;
+  }
+
+  assert.equal(await authorize(1), "/profile");
+  assert.deepEqual(await profile(1), {
+    github_url: "https://github.com/Fixture-User",
+    github_visible: 0,
+  });
+  assert.equal(await revision(), before + 1);
+  assert.equal(await sharedGitHubLink(), "https://github.com/Fixture-User");
+
+  await db.prepare("UPDATE staffs SET github_url='' WHERE id=1").run();
+  assert.equal(await authorize(), "/");
+  assert.deepEqual(await profile(1), emptyProfile);
+  assert.equal(await sharedGitHubLink(), "");
+  assert.equal(await revision(), before + 1);
+
+  // Another member attempts to link the same external identity.
+  assert.equal(await authorize(5), "/profile?error=github-conflict");
+  assert.deepEqual(await profile(1), emptyProfile);
+  assert.deepEqual(await profile(5), emptyProfile);
+
+  user = { id: 102, login: "different-profile" };
+  assert.equal(await authorize(2), "/profile");
+  assert.deepEqual(await profile(2), {
+    github_url: "https://github.com/custom-profile",
+    github_visible: 1,
+  });
+
+  for (const [staffId, login] of [
+    [3, undefined],
+    [4, "not/a/username"],
+  ] as const) {
+    user = { id: 100 + staffId, login };
+    assert.equal(await authorize(staffId), "/profile");
+    assert.equal(await authorize(), "/");
+    assert.deepEqual(await profile(staffId), emptyProfile);
+  }
+  user = { id: 105, login: "unused-profile" };
+  expireDuringLookup = true;
+  assert.equal(await authorize(5), "/login?error=github-session");
+  assert.deepEqual(await profile(5), emptyProfile);
+  assert.equal(await revision(), before + 1);
 });

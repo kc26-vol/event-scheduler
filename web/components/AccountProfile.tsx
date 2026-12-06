@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { FirebaseWebConfig } from "@/lib/provider-config";
-import AuthMethodIcon from "./AuthMethodIcon";
+import ServiceIcon from "./ServiceIcon";
 import ProviderButton from "./ProviderButton";
 import styles from "./AccountProfile.module.css";
 import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
@@ -73,7 +73,7 @@ export default function AccountProfile({
         <ul className={styles.methods}>
           <li className="row">
             <div className={styles.method}>
-              <AuthMethodIcon method="email" />
+              <ServiceIcon method="email" />
               <div>
                 <strong>メールアドレス</strong>
                 {emails.map((email) => (
@@ -87,10 +87,13 @@ export default function AccountProfile({
             return (
               <li key={provider} className="row">
                 <div className={styles.method}>
-                  <AuthMethodIcon method={provider} />
+                  <ServiceIcon method={provider} />
                   <div>
                     <strong>{name}</strong>
                     <small>{isLinked ? "連携済み" : "未連携"}</small>
+                    {provider === "github" && !isLinked && github && (
+                      <small>メンバープロフィールのGitHub欄が空なら、連携したユーザー名がメンバーに表示されます。</small>
+                    )}
                   </div>
                 </div>
                 {!enabled[provider] ? (

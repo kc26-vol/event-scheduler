@@ -40,6 +40,15 @@ const githubPages = new Set([
   "users",
 ]);
 
+export function githubProfileUrl(login: unknown) {
+  return typeof login === "string" &&
+    githubName.test(login) &&
+    !login.includes("--") &&
+    !githubPages.has(login.toLowerCase())
+    ? "https://github.com/" + login
+    : null;
+}
+
 export function profileUrl(
   provider: "github" | "linkedin",
   value: unknown,
@@ -74,12 +83,7 @@ export function profileUrl(
       return null;
     }
   }
-  if (provider === "github")
-    return githubName.test(name) &&
-      !name.includes("--") &&
-      !githubPages.has(name.toLowerCase())
-      ? "https://github.com/" + name
-      : null;
+  if (provider === "github") return githubProfileUrl(name);
   return linkedinName.test(name)
     ? "https://www.linkedin.com/in/" + encodeURIComponent(name) + "/"
     : null;
@@ -96,18 +100,15 @@ export function memberSocialSettings(
       validSlackUserId(row.slack_user_id) && validSlackTeamId(team)
         ? "slack://user?team=" + team + "&id=" + row.slack_user_id
         : "",
-    github_visible: row.github_visible === 1,
-    linkedin_visible: row.linkedin_visible === 1,
-    slack_visible: row.slack_visible === 1,
   };
 }
 
 export function sharedMemberLinks(row: Row, team: unknown): MemberLinks {
   const social = memberSocialSettings(row, team);
   return {
-    github: social.github_visible ? social.github_url : "",
-    linkedin: social.linkedin_visible ? social.linkedin_url : "",
-    slack: social.slack_visible ? social.slack_url : "",
+    github: social.github_url,
+    linkedin: social.linkedin_url,
+    slack: social.slack_url,
   };
 }
 

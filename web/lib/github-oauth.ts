@@ -11,6 +11,7 @@ import {
 import { check, HttpError, type Bindings } from "./db";
 import type { GithubReason } from "./line-feedback";
 import { providerResponse } from "./providers";
+import { githubProfileUrl } from "./member-social";
 
 export const githubBrowserCookie = "es_github";
 const lifetime = 600;
@@ -58,7 +59,7 @@ export async function startGithub(
   return Response.json({ url: authorize.href }, { headers });
 }
 
-async function githubSubject(
+async function fetchGithubIdentity(
   env: Bindings,
   redirectUri: string,
   code: string,
@@ -90,7 +91,7 @@ async function githubSubject(
     "GitHub の認証に失敗しました。",
     401,
   );
-  const { body: user } = await providerResponse<{ id?: number }>(
+  const { body: user } = await providerResponse<{ id?: number; login?: string }>(
     "https://api.github.com/user",
     {
       method: "GET",
@@ -108,7 +109,7 @@ async function githubSubject(
     401,
   );
   // Firebase's former github.com rawId was the upstream GitHub ID too.
-  return String(id);
+  return { subject: String(id), profileUrl: githubProfileUrl(user.login) };
 }
 
 export async function finishGithub(
@@ -151,7 +152,7 @@ export async function finishGithub(
     const code = params.get("code");
     if (!code || params.has("error"))
       return redirect(destination, "github-provider");
-    const subject = await githubSubject(
+    const identity = await fetchGithubIdentity(
       env,
       redirectUri,
       code,
@@ -161,8 +162,9 @@ export async function finishGithub(
       const session = await completeIdentity(
         env.DB,
         "github",
-        subject,
+        identity.subject,
         flow.link_session_hash,
+        identity.profileUrl,
       );
       for (const value of session.getSetCookie())
         headers.append("Set-Cookie", value);
