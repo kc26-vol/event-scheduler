@@ -12,6 +12,25 @@ async function staffList(request: APIRequestContext): Promise<Staff[]> {
 }
 
 test(
+  "an administrator's old staff bookmark opens the selected person's editor",
+  { tag: "@desktop" },
+  async ({ page }) => {
+    await page.goto("/staffs/2?view=all#record");
+    await expect(page).toHaveURL(/\/admin\/staffs\/2\?view=all#record$/);
+    const editor = page.getByRole("dialog", { name: "編集", exact: true });
+    await expect(editor.getByLabel("名前", { exact: true })).toHaveValue("検証 太郎");
+    await page.reload();
+    await expect(editor.getByLabel("名前", { exact: true })).toHaveValue("検証 太郎");
+    await editor.getByRole("button", { name: "閉じる" }).click();
+    await expect(page).toHaveURL(/\/admin\/staffs$/);
+    const roster = page.getByRole("link", { name: "検証 太郎の担当表" });
+    await roster.click();
+    await expect(page).toHaveURL(/\/staff-detail\?staff=2$/);
+    await expect(page.getByRole("combobox", { name: "表示するスタッフ" })).toHaveValue("2");
+  },
+);
+
+test(
   "the administrator adds, edits and deletes a staff member from the compact table",
   { tag: "@desktop" },
   async ({ page, request }) => {
@@ -43,7 +62,7 @@ test(
       expect(created).toMatchObject({ name, slack_name: slack });
       await expect(
         row.getByRole("link", { name: name + "の担当表" }),
-      ).toHaveAttribute("href", "/staffs/" + created.id);
+      ).toHaveAttribute("href", "/staff-detail?staff=" + created.id);
       await expect(
         row.getByRole("button", { name: name + "の希望・活動時間・配置制限" }),
       ).toBeVisible();
@@ -56,7 +75,7 @@ test(
       await menuButton.click();
       await expect(
         menu.getByRole("link", { name: "担当表を開く" }),
-      ).toHaveAttribute("href", "/staffs/" + created.id);
+      ).toHaveAttribute("href", "/staff-detail?staff=" + created.id);
       await menu.getByRole("button", { name: "編集", exact: true }).click();
       const edit = page.getByRole("dialog", { name: "編集" });
       const slackField = edit.getByLabel("Slack 名", { exact: true });
@@ -66,11 +85,11 @@ test(
       await expect(edit).toBeHidden();
       await expect(row).toContainText(slack);
 
-      await menuButton.click();
-      await menu.getByRole("button", { name: "編集", exact: true }).click();
+      await page.goto("/staffs/" + created.id);
       await expect(slackField).toHaveValue(slack);
       await slackField.fill("updated-table-fixture");
       await edit.getByRole("button", { name: "保存", exact: true }).click();
+      await expect(page).toHaveURL(/\/admin\/staffs$/);
       await expect(edit).toBeHidden();
       await page.reload();
       await expect(row).toContainText("updated-table-fixture");

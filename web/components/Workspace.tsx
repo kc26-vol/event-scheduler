@@ -23,6 +23,7 @@ import { SessionAdminNav } from "./SessionAdminNav";
 import { MyShiftPreferences, ShiftPreferenceSummary } from "./ShiftPreferences";
 import Operations from "./Operations";
 import { activityDays, eventDayLabel } from "@/lib/activity-days";
+import { eventDateTime } from "@/lib/event-time";
 import {
   WorkspaceShell,
   sessionAdminPages,
@@ -94,7 +95,11 @@ export default function Workspace({
   }, [load]);
   const online = useWorkspaceConnection(refresh);
   useEffect(() => {
-    if (offlineShell) setPath(window.location.pathname);
+    if (offlineShell) {
+      const url = new URL(window.location.href);
+      setPath(url.pathname === "/" && /^[1-9]\d*$/.test(url.searchParams.get("staff") ?? "")
+        ? "/staff-detail" : url.pathname);
+    }
     load().catch((e) => setErr(e.message));
     if ("serviceWorker" in navigator)
       navigator.serviceWorker.ready
@@ -150,17 +155,26 @@ export default function Workspace({
           (day) => day.volunteerHours || day.meetingPlace || day.notes,
         )
       : [];
+  const scoped = data.sessions.filter(
+    (s) =>
+      !isScoped ||
+      (bits[0] === "groups"
+        ? s.group_id === id
+        : s.category === (bits[0] === "overall" ? "overall" : bits[1])),
+  );
+  const scopedAssign = isScoped && bits.at(-1) === "assign";
   const dates = [
     ...new Set([
-      ...data.sessions.map((s) => s.start_time.slice(0, 10)),
+      ...(scopedAssign ? scoped : data.sessions).map((s) => s.start_time.slice(0, 10)),
       ...(path === "/schedule" ? volunteerDays.map((day) => day.date) : []),
     ]),
   ].sort();
   const isSchedule = path === "/schedule";
-  const scheduleDate = params.get("date") ?? "";
+  const scheduleDate =
+    params.get("date") ?? eventDateTime(new Date(now).toISOString()).slice(0, 10);
   const date = isSchedule
     ? (dates.includes(scheduleDate) ? scheduleDate : "")
-    : listDate;
+    : scopedAssign && !dates.includes(listDate) ? (dates[0] ?? "") : listDate;
   function setScheduleFilters(filters: Record<string, string | null>) {
     const url = new URL(window.location.href);
     for (const [key, value] of Object.entries(filters)) {
@@ -169,13 +183,6 @@ export default function Workspace({
     }
     window.history.replaceState(null, "", url);
   }
-  const scoped = data.sessions.filter(
-    (s) =>
-      !isScoped ||
-      (bits[0] === "groups"
-        ? s.group_id === id
-        : s.category === (bits[0] === "overall" ? "overall" : bits[1])),
-  );
   const sessionPage = bits[0] === "sessions" && bits.length === 2;
   const viewedSession = sessionPage
     ? data.sessions.find((s) => s.id === id)
@@ -200,7 +207,7 @@ export default function Workspace({
       )
     : null;
   const query = search.trim().toLowerCase();
-  const filtered = Boolean(date || query || selectedStaff);
+  const filtered = Boolean((date && !scopedAssign) || query || selectedStaff);
   const listedSessions = personal ? sessionsFor(data, viewing) : scoped;
   const emptyHome = path === "/" && !listedSessions.length;
   const displayed = listedSessions.filter(
@@ -211,7 +218,9 @@ export default function Workspace({
         .toLowerCase()
         .includes(query),
   );
+  const staffEditor = adminArea && bits[0] === "staffs" && !!id;
   const management =
+    staffEditor ||
     staffing ||
     [
       "/staffs",
@@ -238,7 +247,7 @@ export default function Workspace({
   ].includes(path);
   return (
     <WorkspaceShell
-      path={path}
+      path={staffEditor ? "/staffs" : path}
       title={title}
       heading={titleOf || "スタッフ別担当"}
       onRefresh={() => task(load, "更新しました")}
@@ -322,9 +331,13 @@ export default function Workspace({
             <a href="/admin/algorithm">スタッフの配置へ進む</a>
           </p>
         </>
+      ) : staffEditor && (!viewing || viewing.name === "全体") ? (
+        <p>編集できるスタッフが見つかりません。 <a href="/admin/staffs">スタッフ一覧へ</a></p>
       ) : management ? (
         <Manager
-          path={path}
+          key={path}
+          path={staffEditor ? "/staffs" : path}
+          initialStaff={staffEditor ? viewing : undefined}
           data={data}
           task={task}
           feedback={feedback}
@@ -371,6 +384,7 @@ export default function Workspace({
               preview={!!previewMode}
             >
               <ShiftPreferenceSummary
+                hasEventDays={data.eventDays.length > 0}
                 canPreview={admin && canSwitchView}
                 online={online}
                 sessions={data.sessions}
@@ -473,7 +487,7 @@ export default function Workspace({
             ? staffList.map((st) => (
                   <section key={st.id}>
                     <h2>
-                      <a href={"/staffs/" + st.id}>{st.name}</a>
+                      <a href={"/staff-detail?staff=" + st.id}>{st.name}</a>
                     </h2>
                     {sessionsFor(data, st).length ? (
                       <ul>
@@ -530,7 +544,7 @@ export default function Workspace({
         <>
           <div className="filters">
             <label>
-              日程
+              {scopedAssign ? "対象日" : "日程"}
               <select
                 value={date}
                 onChange={(e) => {
@@ -538,7 +552,7 @@ export default function Workspace({
                   else setListDate(e.target.value);
                 }}
               >
-                <option value="">すべて</option>
+                {!scopedAssign && <option value="">すべて</option>}
                 {dates.map((d) => (
                   <option key={d}>{d}</option>
                 ))}
@@ -560,7 +574,7 @@ export default function Workspace({
                 className="light"
                 onClick={() => {
                   if (isSchedule) setScheduleFilters({ date: "all", staff: null });
-                  else setListDate("");
+                  else if (!scopedAssign) setListDate("");
                   setSearch("");
                   searchInput.current?.focus();
                 }}
@@ -600,12 +614,15 @@ export default function Workspace({
               </a>
             )}
           </div>
-          {bits[2] === "assign" || path === "/overall/assign" ? (
+          {scopedAssign ? (
             <Operations
+              key={date}
               admin={admin}
               path="/algorithm"
               data={data}
               sessions={scoped}
+              selectedDay={date}
+              scope={bits[0] === "groups" ? { group_id: id } : { category: bits[0] === "overall" ? "overall" : bits[1] }}
               task={task}
             />
           ) : null}

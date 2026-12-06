@@ -7,6 +7,40 @@ import { snapshot } from "../lib/db";
 import type { ShiftPreferences } from "../lib/shift-preferences";
 import { scheduler, loginFixture, request } from "./scheduler-fixture";
 
+test("availability becomes actionable for members and previewers when the first event date is added", async (t) => {
+  const env = await scheduler(t);
+  const db = env.DB;
+  await db.batch([
+    db.prepare("INSERT INTO staffs(id,name) VALUES(1,'Member')"),
+    db.prepare(`INSERT INTO login_accounts(email,role,staff_id) VALUES
+      ('member@example.test','staff',1), ('admin@example.test','admin',NULL)`),
+    db.prepare("INSERT INTO app_settings(key,value) VALUES('shift_preferences_accepting','1')"),
+  ]);
+  const member = await loginFixture(db, "member@example.test");
+  const admin = await loginFixture(db, "admin@example.test");
+  const response = await request(env, "/auth/shift-preview", "POST", { role: "staff" }, admin);
+  assert.equal(response.status, 204);
+  const marker = response.headers.getSetCookie().find((value) => value.startsWith("es_staff_view="));
+  assert.ok(marker);
+  const preview = admin + "; " + marker.split(";")[0];
+  async function count(cookie: string) {
+    const res = await request(env, "/api/todo-count", "GET", undefined, cookie);
+    assert.equal(res.status, 200);
+    return res.json<number>();
+  }
+
+  assert.equal(await count(member), 2); // Profile tasks remain actionable.
+  await db.prepare("UPDATE staffs SET bio='Hello', photo='/uploads/example.png' WHERE id=1").run();
+  assert.equal(await count(member), 0);
+  assert.equal(await count(preview), 0);
+  await db.prepare("INSERT INTO event_days(date) VALUES('2032-05-01')").run();
+  assert.equal(await count(member), 1);
+  assert.equal(await count(preview), 1);
+  await db.prepare("DELETE FROM event_days").run();
+  assert.equal(await count(member), 0);
+  assert.equal(await count(preview), 0);
+});
+
 test("empty daily replies and the hours submission are independent and survive an event restore", async (t) => {
   const env = await scheduler(t);
   const db = env.DB;

@@ -84,6 +84,26 @@ test(
   },
 );
 
+test(
+  "an empty event calendar shows the waiting state in the TODO list and the preference editor",
+  { tag: "@desktop" },
+  async ({ page }) => {
+    await page.route("**/api/workspace", async (route) => {
+      const response = await route.fetch();
+      const schedule = await response.json();
+      await route.fulfill({ response, json: { ...schedule, eventDays: [], sessions: [] } });
+    });
+    await page.goto("/todos");
+    const shifts = page.getByRole("region", { name: "セッション希望", exact: true });
+    await expect(shifts.getByText("開催日はまだ登録されていません。")).toBeVisible();
+    await expect(shifts.getByRole("link")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /プロフィール画像/ })).toBeVisible();
+    await page.goto("/shift-preferences?section=availability");
+    await expect(page.getByText("開催日はまだ登録されていません。")).toBeVisible();
+    await expect(page.getByRole("group", { name: "日ごとの活動希望" })).toHaveCount(0);
+  },
+);
+
 availabilityEditor(
   "availability bars show answered days and the selected day's schedule",
   { tag: "@mobile" },

@@ -18,6 +18,8 @@ import {
 } from "./db";
 import {
   plan,
+  scopedAssignmentIds,
+  type AssignmentScope,
   permittedRoles,
   conflicts,
   travelMinutes,
@@ -540,6 +542,57 @@ export async function resources(
           session: data.sessions.find((s) => s.id === a.session_id),
         })),
       );
+  }
+  if (resource === "assignments" && part === "clear" && !sub) {
+    check(staffId === undefined, "管理者権限が必要です", 403);
+    check(method === "POST", "Method not allowed", 405);
+    const body = await bodyOf(req);
+    check(
+      body && typeof body === "object" && !Array.isArray(body),
+      "解除する範囲を確認してください",
+    );
+    const { group_id, category, assignment_ids } = body;
+    const date = assignmentTargetDate(req);
+    let scope: AssignmentScope;
+    if (group_id !== undefined) {
+      check(
+        category === undefined &&
+          !date &&
+          data.groups.some((g) => g.id === group_id),
+        "グループを確認してください",
+      );
+      scope = { group_id };
+    } else {
+      check(
+        category === "overall"
+          ? !!date
+          : !date && data.categories.some((c) => c.key === category),
+        "カテゴリと対象日を確認してください",
+      );
+      scope = { category };
+    }
+    check(
+      Array.isArray(assignment_ids) &&
+        assignment_ids.length > 0 &&
+        assignment_ids.every((id) => Number.isSafeInteger(id) && id > 0),
+      "解除する配置を確認してください",
+    );
+    const expected = new Set(assignment_ids);
+    const current = scopedAssignmentIds(data, scope, date);
+    check(
+      assignment_ids.length === current.length &&
+        current.every((id) => expected.has(id)),
+      "対象の配置が変更されました。画面を更新してください",
+      409,
+    );
+    await write(db, version, [
+      db
+        .prepare(
+          "DELETE FROM assignments WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(JSON.stringify(current)),
+    ]);
+    return noContent();
   }
   if (
     resource === "assignments" &&

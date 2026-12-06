@@ -150,7 +150,7 @@ export async function previewPreferences(
   }
   const current = view(raw);
   if (countOnly) {
-    if (!current.accepting) return Response.json(0);
+    if (!current.accepting || !dates.length) return Response.json(0);
     const pendingDays = [...eligibleDays].filter(
       (day) =>
         rangesOnDay(day, current.availabilities).available.length > 0 &&

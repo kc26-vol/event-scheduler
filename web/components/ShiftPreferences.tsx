@@ -186,6 +186,8 @@ function ReceptionBadge({ accepting }: { accepting: boolean }) {
   );
 }
 
+const waitingForDates = "開催日はまだ登録されていません。";
+
 function ReceptionPeriod({ saved }: { saved: PreferenceWindow }) {
   if (!saved.showPeriod || !saved.opensAt || !saved.closesAt) return null;
   const bounds = [
@@ -321,11 +323,13 @@ export function ShiftPreferenceSummary({
                                          sessions,
                                          endpoint,
                                          canPreview,
+                                         hasEventDays,
                                        }: {
   online: boolean;
   sessions: Session[];
   endpoint: string;
   canPreview: boolean;
+  hasEventDays: boolean;
 }) {
   const {value, reload, error} = useRemoteValue<ShiftPreferences>(
     endpoint,
@@ -348,7 +352,9 @@ export function ShiftPreferenceSummary({
       <LoadError message={error} retry={reload}/>
       {!value && !error && <p className="shift-muted">登録状況を読み込み中…</p>}
       {value &&
-        (value.accepting && linked ? (
+        (value.accepting && linked && !hasEventDays ? (
+          <p className="shift-muted">{waitingForDates}</p>
+        ) : value.accepting && linked ? (
           <ShiftPreferenceTasks saved={value} sessions={sessions}/>
         ) : adminPreview ? (
           <div className="shift-task-intro">
@@ -420,7 +426,9 @@ export function MyShiftPreferences({
               </p>
             )}
           </section>
-          {saved.staffId !== null || saved.preview ? (
+          {saved.accepting && (saved.staffId !== null || saved.preview) && !days.length ? (
+            <p className="shift-muted">{waitingForDates}</p>
+          ) : saved.staffId !== null || saved.preview ? (
             <PreferenceEntry
               online={online}
               onSessionDetails={onSessionDetails}
