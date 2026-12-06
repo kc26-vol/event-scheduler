@@ -7,6 +7,7 @@ import {
   localSpeakerPortrait,
   officialSpeakerPortrait,
 } from "@/lib/speaker-portrait-source";
+import { canRequestSession } from "@/lib/preference-days";
 import { sessionSourceUrl } from "@/lib/session-source";
 import { activityTimestamp } from "@/lib/activity-timeline";
 import type { Schedule } from "@/lib/db";
@@ -167,6 +168,24 @@ export function SessionDetail({
   const endDate = Number.isFinite(end) ? dateFormat.format(end) : "";
   const minutes = Math.round((end - start) / 60_000);
   const team = staffFor(data, session);
+  const requesters =
+    admin && canRequestSession(session)
+      ? data.staffs
+          .flatMap((staff) => {
+            const request = staff.preferred_sessions.find(
+              (p) => p.session_id === session.id,
+            );
+            if (!request) return [];
+            const priority = request.priority > 0 ? request.priority : 1;
+            return [{ staff, priority }];
+          })
+          .sort(
+            (a, b) =>
+              a.priority - b.priority ||
+              a.staff.name.localeCompare(b.staff.name, "ja") ||
+              a.staff.id - b.staff.id,
+          )
+      : null;
   const panel = session.category === "panel";
   const speakerName = session.speaker?.trim() ?? "";
   const speakers = session.speakers ?? [];
@@ -314,6 +333,23 @@ export function SessionDetail({
                 </li>
               ))}
             </ul>
+          )}
+        </section>
+      )}
+      {requesters && (
+        <section aria-label="セッション希望者">
+          <h3>セッション希望者（{requesters.length}名）</h3>
+          {requesters.length ? (
+            <ul className={styles.members}>
+              {requesters.map(({ staff, priority }) => (
+                <li key={staff.id}>
+                  <a href={`/members/${staff.id}`}>{staff.name}</a>（第
+                  {priority}希望）
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>このセッションの希望者はまだいません。</p>
           )}
         </section>
       )}
