@@ -112,6 +112,13 @@ export async function prepare(
     Object.assign(config, authBindings(auth, workersUrl));
     config.vars.MCP_OPENWEBUI_CONNECTION_ID =
       target === "production" ? "lfstaff-prod" : "lfstaff-stg";
+    if (target === "production" && auth.GA_MEASUREMENT_ID) {
+      if (!/^G-[A-Z0-9]+$/.test(auth.GA_MEASUREMENT_ID))
+        throw Error(
+          "Expected a GA4 web stream measurement ID (G-…) for GA_MEASUREMENT_ID.",
+        );
+      config.vars.GA_MEASUREMENT_ID = auth.GA_MEASUREMENT_ID;
+    }
     if (target === "staging") config.vars.DEVELOPMENT_ROLE_SWITCH = "1";
   }
   if (target === "staging") {

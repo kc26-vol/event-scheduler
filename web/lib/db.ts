@@ -35,6 +35,7 @@ export interface Bindings {
   DEVELOPMENT_ROLE_SWITCH?: string;
   STAGING_MAIL_ONLY?: string;
   APP_ORIGIN?: string;
+  GA_MEASUREMENT_ID?: string;
   AUTH_EMAIL_FROM?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;

@@ -343,3 +343,28 @@ test("deployment seeds the target D1 once with a bound, normalized address", asy
     false,
   );
 });
+
+test("only the production Worker receives the analytics measurement ID", async () => {
+  const run = (target: string, measurementId?: string) =>
+    prepare(
+      target,
+      "a".repeat(32),
+      "token",
+      existingCloudflareResources as typeof fetch,
+      {
+        AUTH_EMAIL_FROM: "staff@example.org",
+        GA_MEASUREMENT_ID: measurementId,
+      },
+    );
+  const id = "G-0123456789";
+  assert.equal((await run("production", id)).config.vars.GA_MEASUREMENT_ID, id);
+  assert.equal(
+    (await run("staging", id)).config.vars.GA_MEASUREMENT_ID,
+    undefined,
+  );
+  assert.equal(
+    (await run("production")).config.vars.GA_MEASUREMENT_ID,
+    undefined,
+  );
+  await assert.rejects(run("production", "invalid"), /GA_MEASUREMENT_ID/);
+});
