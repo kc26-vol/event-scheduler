@@ -22,6 +22,7 @@ export const workspaceLinks = [
   ["/profile", "プロフィール設定", "profile"],
   ["/shift-preferences", "セッション希望", "shifts"],
   ["/schedule", "全体スケジュール", "schedule"],
+  ["/program", "セッション一覧", "sessions"],
   ["/members", "メンバー一覧", "members"],
   ["/attendance", "メンバー稼働状況", "schedule"],
   ["/staff-detail", "スタッフ別担当", "staff"],

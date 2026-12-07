@@ -6,6 +6,7 @@ import { PersonalDutyTimeline } from "./PersonalDutyTimeline";
 import { SidebarDuty, useDutyClock } from "./SidebarDuty";
 import { VenueLabel } from "./VenueLabel";
 import { useEffect, useState, useCallback, useRef } from "react";
+import { MemberSessionTable } from "./MemberSessionTable";
 import { Timetable, VolunteerSchedule } from "./Schedule";
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
@@ -316,6 +317,8 @@ export default function Workspace({
             <a href="/schedule">全体スケジュールへ</a>
           </p>
         )
+      ) : path === "/program" ? (
+        <MemberSessionTable data={data} onOpenSession={setDetail} />
       ) : bits[0] === "members" ? (
         id ? (
           <MemberProfile

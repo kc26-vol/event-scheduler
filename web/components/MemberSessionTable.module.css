@@ -1,0 +1,65 @@
+.day {
+  margin: 1rem 0 0.4rem;
+  font-size: 1.05rem;
+}
+
+.clock {
+  width: 3.6rem;
+}
+
+.room {
+  width: clamp(5rem, 20%, 14rem);
+}
+
+.program.program :is(th, td) {
+  padding: 0.38rem 0.45rem;
+  overflow-wrap: anywhere;
+}
+
+.program time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.program tbody tr {
+  cursor: pointer;
+}
+
+.title {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0.12rem 0;
+  background: none;
+  color: var(--primary-ink);
+  text-align: start;
+  font: inherit;
+  line-height: 1.4;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.title:hover {
+  text-decoration: underline;
+}
+
+.speakers,
+.endDate {
+  display: block;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.speakers {
+  margin-top: 0.12rem;
+}
+
+@container (max-width: 40rem) {
+  .clock {
+    width: 3rem;
+  }
+
+  .program.program :is(th, td) {
+    padding: 0.3rem;
+  }
+}

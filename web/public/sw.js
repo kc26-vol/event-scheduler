@@ -12,7 +12,7 @@ const portrait = (path) =>
   );
 const photo = (path) => upload(path) || portrait(path);
 const participantPage = (path) =>
-  /^\/(?:|schedule|staff-detail|venue|help|sessions\/[1-9]\d*|staffs\/\d+|rooms\/\d+\/roster)$/.test(
+  /^\/(?:|schedule|program|staff-detail|venue|help|sessions\/[1-9]\d*|staffs\/\d+|rooms\/\d+\/roster)$/.test(
     path,
   );
 
