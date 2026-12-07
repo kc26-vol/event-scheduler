@@ -194,5 +194,11 @@
 
 .widePage {
   composes: page;
-  max-width: 100rem;
+  max-width: none;
+  padding-inline: 0;
+}
+
+main:has(> .widePage) {
+  max-width: none;
+  padding-inline: 0.75rem;
 }
