@@ -600,11 +600,21 @@ test.describe("administrator", () => {
           ...st,
           availabilities: byId.get(st.id) ?? [],
         }));
+        const freeSession = {
+          ...base.sessions.find((session: { id: number }) => session.id === 3),
+          id: 9001,
+          title: "Free",
+          start_time: targetDate + "T10:30",
+          end_time: targetDate + "T11:00",
+        };
+        base.sessions.push(freeSession);
         // The second assignment predates the member's absence response.
         base.assignments = [
           { id: 501, session_id: 3, staff_id: 1, role: "session" },
           { id: 502, session_id: 3, staff_id: 4, role: "session" },
           { id: 503, session_id: 3, staff_id: 5, role: "session" },
+          { id: 504, session_id: freeSession.id, staff_id: 1, role: "session" },
+          { id: 505, session_id: freeSession.id, staff_id: 2, role: "session" },
         ];
         await route.fulfill({ json: base });
       });
@@ -710,7 +720,9 @@ test.describe("administrator", () => {
       await table
         .getByRole("button", { name: "10:30–11:00 のフリー 2人を表示" })
         .click();
-      await expect(row("検証 太郎")).toBeVisible();
+      await expect(
+        row("検証 太郎").getByRole("button", { name: "Free", exact: true }),
+      ).toBeVisible();
       await expect(row("検証 春")).toBeVisible();
       await expect(row("検証 花子")).toHaveCount(0);
 
