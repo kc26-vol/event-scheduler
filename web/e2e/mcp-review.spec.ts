@@ -121,9 +121,12 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
     operations: createSlots,
   });
   await page.goto(proposal.review_url);
-  const filled = page.locator("section").filter({
-    has: page.getByRole("heading", { name: "受付 1", exact: true }),
+  const timetable = page.locator(".timetable");
+  const cards = timetable.locator("button[aria-controls='review-slot-detail']");
+  const filled = cards.filter({
+    has: page.getByText("受付 1", { exact: true }),
   });
+  await expect(cards).toHaveCount(20);
   await expect(filled).toContainText("必要 2人 ／ 配置 2人");
   await expect(filled).toContainText("検証 太郎");
   expect(
@@ -132,7 +135,7 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
     ),
   ).toHaveLength(0);
   await page.getByRole("checkbox", { name: /人員不足のみ/ }).check();
-  await expect(page.getByRole("heading", { level: 3 })).toHaveCount(2);
+  await expect(cards).toHaveCount(2);
   await expect(
     page.getByRole("button", { name: "第1版を適用（全20件）" }),
   ).toBeVisible();
@@ -182,6 +185,12 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
     })),
   });
   await page.goto(batch.review_url);
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("09:00–09:15");
+  await expect(cards.last()).toContainText("09:15–09:30");
+  // The earlier, applied batch is visible as unchanged schedule context.
+  await expect(timetable.getByText("受付 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "持ち場別" }).click();
   await expect(
     page.getByRole("heading", { name: shiftTitle, exact: true }),
   ).toHaveCount(1);
@@ -205,6 +214,23 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
     ]),
   });
   await page.goto(swap.review_url);
+  await expect(cards.first().locator("del")).toContainText("検証 春");
+  await expect(cards.first().locator("ins")).toContainText("検証 海");
+  await expect(
+    cards.first().getByText("検証 太郎", { exact: true }),
+  ).toBeVisible();
+  const inspector = page.getByRole("complementary", { name: "枠の詳細" });
+  await cards.first().focus();
+  await expect(inspector).toContainText("09:00–09:15");
+  await cards.first().click();
+  await cards.last().hover();
+  await expect(cards.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(inspector).toContainText("09:00–09:15");
+  await page.keyboard.press("Escape");
+  await expect(cards.first()).toHaveAttribute("aria-pressed", "false");
+  await cards.last().focus();
+  await expect(inspector).toContainText("09:15–09:30");
+  await page.getByRole("button", { name: "持ち場別" }).click();
   const diff = page.getByRole("table", { name: shiftTitle + "の集約差分" });
   await expect(diff.locator("del")).toHaveText(/検証 春/);
   await expect(diff.locator("ins")).toHaveText(/検証 海/);
@@ -233,6 +259,22 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
       await page.request.delete("/api/sessions/" + slot.id),
     ).toBeOK();
   }
+  const move = await stage({
+    title: "受付時刻を変更",
+    operations: [
+      {
+        type: "reschedule_session",
+        session_id: created[3].id,
+        room_id: room.id,
+        start_time: "2026-12-06T14:30",
+        end_time: "2026-12-06T15:00",
+      },
+    ],
+  });
+  await page.goto(move.review_url);
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("↗ 移動元 · 13:00–13:30");
+  await expect(cards.last()).toContainText("↘ 移動先 · 14:30–15:00");
   for (const slot of created)
     await expect(
       await page.request.delete("/api/sessions/" + slot.id),

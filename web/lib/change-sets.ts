@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { check, HttpError, snapshot, write, type Bindings } from "./db";
 import { adminSession, readForAdmin } from "./admin-session";
+import { eventDateTime } from "./event-time";
 import { appOrigin } from "./app-origin";
 import {
   changePlan,
@@ -236,6 +237,13 @@ export async function reviewProposal(
   const { r, base } = await inspectProposal(env, actor, session, id, revision);
   let conflict = "",
     current: ChangeGroup[] = [];
+  const surrounding: {
+    key: string;
+    title: string;
+    room: string | null;
+    start: string;
+    end: string;
+  }[] = [];
   if (base.status === "pending_review") {
     const state = await snapshot(env.DB);
     try {
@@ -249,8 +257,38 @@ export async function reviewProposal(
       conflict = e.message;
     }
     if (conflict) current = currentFields(state.rows, base.groups);
+    else {
+      // Historical revisions only contain their own frozen changes. Surround
+      // pending proposals with untouched sessions from the same preview snapshot.
+      const days = new Set(
+        base.groups.flatMap(({ slot }) =>
+          slot
+            ? [
+                slot.after.start,
+                ...(slot.before ? [slot.before.start] : []),
+              ].map((t) => t.slice(0, 10))
+            : [],
+        ),
+      );
+      const affected = new Set(base.groups.map((g) => g.key));
+      const rooms = new Map(
+        state.rows.rooms.map((r) => [r.id, r.name + " (#" + r.id + ")"]),
+      );
+      for (const session of state.rows.sessions) {
+        const key = "sessions/" + session.id;
+        const start = eventDateTime(String(session.start_time));
+        if (affected.has(key) || !days.has(start.slice(0, 10))) continue;
+        surrounding.push({
+          key,
+          title: String(session.title),
+          room: rooms.get(session.room_id) ?? null,
+          start,
+          end: eventDateTime(String(session.end_time)),
+        });
+      }
+    }
   }
-  return { ...base, conflict, current };
+  return { ...base, conflict, current, surrounding };
 }
 export async function applyProposal(
   env: Bindings,

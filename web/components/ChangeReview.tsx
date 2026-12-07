@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { reviewProposal, adminProposalList } from "@/lib/change-sets";
 import { reviewBatches, type SlotGroup } from "@/lib/review-ranges";
+import ReviewTimetable from "./ReviewTimetable";
 import { Group, SlotDiff, StaffDiff } from "./ReviewDiff";
 import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
 import styles from "./ChangeReview.module.css";
@@ -27,7 +28,9 @@ export default function ChangeReview({
     [busy, setBusy] = useState(false),
     [err, setErr] = useState(""),
     [shortages, filter] = useState(false),
-    [mode, setMode] = useState<"slots" | "staff" | "fields">("slots");
+    [mode, setMode] = useState<"timetable" | "slots" | "staff" | "fields">(
+      "timetable",
+    );
   const heading = d ? "変更案の確認" : "変更案";
   async function apply() {
     if (!d || busy) return;
@@ -68,7 +71,11 @@ export default function ChangeReview({
       admin
       online={online}
     >
-      <div className={styles.page}>
+      <div
+        className={
+          hasSnapshots && mode === "timetable" ? styles.widePage : styles.page
+        }
+      >
         {!d ? (
           <>
             <h2>変更案一覧</h2>
@@ -148,17 +155,26 @@ export default function ChangeReview({
                 aria-label="差分の表示形式"
                 role="group"
               >
-                {(["slots", "staff", "fields"] as const).map((value, i) => (
-                  <button
-                    type="button"
-                    key={value}
-                    aria-pressed={mode === value}
-                    onClick={() => setMode(value)}
-                  >
-                    {["持ち場別", "担当者別", "項目別"][i]}
-                  </button>
-                ))}
+                {(["timetable", "slots", "staff", "fields"] as const).map(
+                  (value, i) => (
+                    <button
+                      type="button"
+                      key={value}
+                      aria-pressed={mode === value}
+                      onClick={() => setMode(value)}
+                    >
+                      {["タイムテーブル", "持ち場別", "担当者別", "項目別"][i]}
+                    </button>
+                  ),
+                )}
               </div>
+            )}
+            {hasSnapshots && mode === "timetable" && (
+              <ReviewTimetable
+                key={String(shortages)}
+                groups={slotBatches.flat()}
+                surrounding={shortages ? [] : d.surrounding}
+              />
             )}
             {hasSnapshots && mode === "staff" && (
               <StaffDiff batches={slotBatches} />
@@ -166,7 +182,7 @@ export default function ChangeReview({
             {batches.map((batch) => {
               const g = batch[0];
               if (hasSnapshots && g.slot && mode !== "fields") {
-                if (mode === "staff") return null;
+                if (mode === "staff" || mode === "timetable") return null;
                 return <SlotDiff key={g.key} groups={batch as SlotGroup[]} />;
               }
               return batch.map((group) => (
