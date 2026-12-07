@@ -3,7 +3,6 @@ import { currentTimePercent } from "@/lib/timetable-clock";
 import type { Schedule } from "@/lib/db";
 import {
   useEffect,
-  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -14,7 +13,7 @@ import { shortTime, staffFor } from "./client";
 import styles from "./VolunteerSchedule.module.css";
 import handoff from "./Handoff.module.css";
 import { StaffChip } from "./StaffChip";
-import { TimetableClockLabel } from "./TimetableClock";
+import { TimetableClockLabel, useTimetableViewport } from "./TimetableClock";
 import clockStyles from "./TimetableClock.module.css";
 import { VenueLabel } from "./VenueLabel";
 
@@ -156,14 +155,18 @@ export function VolunteerSchedule({ days }: { days: ActivityDay[] }) {
 
 function TimetableDay({
   day,
+  now,
+  end,
   roomCount,
   children,
 }: {
   day: string;
+  now: number;
+  end: number;
   roomCount: number;
   children: ReactNode;
 }) {
-  const viewport = useRef<HTMLDivElement>(null);
+  const viewport = useTimetableViewport(day, now, end);
   const [edges, setEdges] = useState({ left: false, right: false });
   useEffect(() => {
     const frame = viewport.current;
@@ -185,7 +188,7 @@ function TimetableDay({
       observer.disconnect();
       frame.removeEventListener("scroll", measure);
     };
-  }, []);
+  }, [viewport]);
   function move(direction: number) {
     const frame = viewport.current;
     const room = frame?.querySelector("thead th:nth-child(2)");
@@ -297,7 +300,13 @@ export function Timetable({
           );
           const rooms = data.rooms.filter((room) => activeRooms.has(room.id));
           return (
-            <TimetableDay key={day} day={day} roomCount={rooms.length}>
+            <TimetableDay
+              key={day}
+              day={day}
+              now={now}
+              end={dayEnd}
+              roomCount={rooms.length}
+            >
               <colgroup>
                 <col className="time-column" />
                 <col span={rooms.length} />

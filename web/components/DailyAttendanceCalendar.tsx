@@ -1,7 +1,14 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { eventDayLabel, nearestEventDate } from "@/lib/activity-days";
 import {
   buildDailyAttendance,
@@ -153,6 +160,27 @@ export default function DailyAttendanceCalendar({
       !showHours && activeDate ? buildDailyAttendance(data, activeDate) : null,
     [data, activeDate, showHours],
   );
+
+  const shiftViewport = useRef<HTMLDivElement>(null);
+  const positionedViewport = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const frame = shiftViewport.current;
+    if (!frame || !view || !now || positionedViewport.current === frame) return;
+    positionedViewport.current = frame;
+    if (view.date !== today) return;
+
+    const table = frame.querySelector("table")!;
+    const namesWidth = table.tHead!.rows[0].cells[0].getBoundingClientRect().width;
+    const elapsed =
+      now - activityTimestamp(view.date + "T00:00") - view.gridStartMs;
+    const fraction = Math.max(
+      0,
+      Math.min(1, elapsed / (view.gridEndMs - view.gridStartMs)),
+    );
+    const axisWidth = table.getBoundingClientRect().width - namesWidth;
+    frame.scrollLeft =
+      fraction * axisWidth - (frame.clientWidth - namesWidth) / 2;
+  });
 
   if (!dates.length) {
     return <p>開催日またはセッションがまだ登録されていません。</p>;
@@ -507,6 +535,8 @@ export default function DailyAttendanceCalendar({
 
       {visibleRows.length > 0 ? (
         <div
+          key={activeDate}
+          ref={shiftViewport}
           className={styles.scroll}
           role="region"
           aria-label="シフトテーブル"
