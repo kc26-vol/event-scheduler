@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import re
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from datetime import datetime
@@ -11,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
-from scripts.ossj_2026_program import EVENT_HOSTS, JST, SCHED_ID, calendar_events, local_time, open_official
+from scripts.ossj_2026_program import EVENT_HOSTS, JST, SCHED_ID, calendar_events, cancelled_event, local_time, open_official
 
 
 def calendar_entries(host, calendar):
@@ -21,8 +20,7 @@ def calendar_entries(host, calendar):
     for uid, event in entries.items():
         if not SCHED_ID.fullmatch(uid) or ("URL" in event and urlsplit(event["URL"]).hostname != host):
             raise ValueError("Invalid event UID or different Sched host")
-        event["cancelled"] = (event.get("STATUS", "").upper() == "CANCELLED" or
-                              re.match(r"^cancel(?:led|ed)\b", event.get("SUMMARY", "").strip(), re.I) is not None)
+        event["cancelled"] = cancelled_event(event)
         if not event["cancelled"]:
             event["start"], event["end"] = local_time(event["DTSTART"]), local_time(event["DTEND"])
             if event["end"] <= event["start"]:
