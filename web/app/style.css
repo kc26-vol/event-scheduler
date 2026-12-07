@@ -935,7 +935,7 @@ figure img {
   }
   .timetable .scrolltable {
     max-height: none;
-    overflow: visible;
+    overflow: clip visible;
   }
   .timetable-day-heading {
     padding: 0.45rem 0;
@@ -952,9 +952,11 @@ figure img {
     width: 3.5rem;
   }
   .timetable thead th,
-  .timetable thead th:first-child,
-  .timetable th[scope="rowgroup"] {
+  .timetable thead th:first-child {
     position: static;
+  }
+  .timetable th[scope="rowgroup"] {
+    position: relative;
   }
   .timetable td,
   .timetable .entry {

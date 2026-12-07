@@ -1,5 +1,5 @@
 import type { Schedule } from "../lib/db";
-import { expect, test } from "./fixture";
+import { expect, expectTimetableStroke, test } from "./fixture";
 
 test(
   "the schedule clock spans simultaneous rows, follows JST boundaries and stays with the time column",
@@ -62,13 +62,12 @@ test(
       return {
         center: chip.top + chip.height / 2 - group.top,
         height: group.height,
-        border: getComputedStyle(body, "::after").borderTopWidth,
       };
     });
     expect(Math.abs(geometry.center - geometry.height * 0.75)).toBeLessThan(2);
-    expect(geometry.border).toBe("2px");
 
     const region = page.getByRole("region", { name: /12月7日/ });
+    await expectTimetableStroke(region, marker);
     const before = await marker.boundingBox();
     await region.evaluate((frame) => {
       frame.scrollLeft = frame.scrollWidth;
@@ -78,6 +77,8 @@ test(
       .toBeGreaterThan(0);
     const after = await marker.boundingBox();
     expect(Math.abs(after!.x - before!.x)).toBeLessThan(2);
+
+    await expectTimetableStroke(region, marker);
 
     const dates = page.getByRole("combobox", { name: "日程" });
     await dates.selectOption("2026-12-08");
@@ -92,9 +93,21 @@ test(
     await expect(marker).toHaveAccessibleName("現在時刻 09:30");
     await expect(active).toHaveCSS("--now-position", "0%");
     await expect(active.getByRole("row")).toHaveCount(1);
+    await expectTimetableStroke(region, marker);
     // A simultaneous session from the preceding group continues until 10:00.
     await tick("09:45:00");
     await expect(active).toHaveCSS("--now-position", "50%");
+    await page.emulateMedia({ media: "print" });
+    const printedRow = (await active.boundingBox())!;
+    const printedLabel = (await marker.boundingBox())!;
+    expect(
+      Math.abs(
+        printedLabel.y +
+          printedLabel.height / 2 -
+          (printedRow.y + printedRow.height / 2),
+      ),
+    ).toBeLessThan(2);
+    await expectTimetableStroke(region, marker);
     await tick("10:00:00");
     await expect(marker).toHaveCount(0);
   },

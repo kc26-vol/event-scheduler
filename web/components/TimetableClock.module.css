@@ -1,20 +1,15 @@
-.currentRow {
-  position: relative;
-}
-
-.currentRow::after {
+/* The sticky time cell anchors both the label and the stroke in WebKit. */
+tr.currentRow > th[scope="row"]::before,
+tbody.currentRow > tr > th[scope="rowgroup"]::before {
   content: "";
   position: absolute;
   inset-inline: 0;
   top: var(--now-position);
-  border-top: 2px solid var(--timetable-now);
-  z-index: 1;
+  height: 2px;
+  /* Paint across the visible rooms without widening the horizontal scroll area. */
+  border-image: linear-gradient(var(--timetable-now) 0 0) fill 0 / 0 / 0 100vw 0
+    0;
   pointer-events: none;
-}
-
-tr.currentRow > th[scope="row"],
-tbody.currentRow > tr > th[scope="rowgroup"] {
-  z-index: 2;
 }
 
 .nowLabel {

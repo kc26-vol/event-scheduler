@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { Schedule } from "../lib/db";
-import { expect, test } from "./fixture";
+import { expect, expectTimetableStroke, test } from "./fixture";
 
 const keynote = "コミュニティ活動の始め方";
 const talk = "チームで進める開発";
@@ -260,6 +260,7 @@ test(
     }
 
     await expectLine("09:22", "09:15", 50);
+    await expectTimetableStroke(viewport, marker);
     await tickAt("09:23:00");
     await expectLine("09:23", "09:15", (8 / 15) * 100);
     if (isMobile) {
@@ -271,17 +272,7 @@ test(
       expect(scrolled).toBeGreaterThan(50);
       const after = await marker.boundingBox();
       expect(after!.x).toBeCloseTo(before!.x, 0);
-      const stroke = await marker.evaluate((el) => {
-        const row = el.closest("tr")!;
-        const line = getComputedStyle(row, "::after");
-        return {
-          border: parseFloat(line.borderTopWidth),
-          width: parseFloat(line.width),
-          rowWidth: row.getBoundingClientRect().width,
-        };
-      });
-      expect(stroke.border).toBeGreaterThan(0);
-      expect(Math.abs(stroke.width - stroke.rowWidth)).toBeLessThan(3);
+      await expectTimetableStroke(viewport, marker);
     }
 
     await page.getByRole("tab", { name: /12月8日/ }).click();
