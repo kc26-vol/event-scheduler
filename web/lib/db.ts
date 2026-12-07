@@ -30,6 +30,7 @@ export interface Bindings {
   IMAGES?: ImagesBinding;
   MCP_CLIENT_SECRET?: string;
   MCP_OPENWEBUI_CLIENT_SECRET?: string;
+  MCP_OPENWEBUI_CONNECTION_ID?: "lfstaff-prod" | "lfstaff-stg";
   GEOIP_ENABLED?: string;
   DEVELOPMENT_ROLE_SWITCH?: string;
   STAGING_MAIL_ONLY?: string;
