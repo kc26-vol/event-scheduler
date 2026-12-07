@@ -3,23 +3,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReviewSlot } from "@/lib/change-plan";
 import type { SlotGroup } from "@/lib/review-ranges";
+import {
+  buildDays,
+  reviewTime,
+  sameReviewTime,
+  slotMoved,
+  reviewMemberLabel,
+  type Entry,
+} from "@/lib/review-timetable";
 import { TimetableDay } from "./Schedule";
 import { Group, Roster } from "./ReviewDiff";
 import diff from "./ChangeReview.module.css";
 import styles from "./ReviewTimetable.module.css";
 
-type Entry = Pick<ReviewSlot, "room" | "start" | "end"> & {
-  key: string;
-  title: string;
-  group?: SlotGroup;
-  origin?: boolean;
-};
 function range(slot: Entry | ReviewSlot) {
   const end =
     slot.end.slice(0, 10) === slot.start.slice(0, 10)
-      ? slot.end.slice(11, 16)
-      : slot.end.slice(0, 16).replace("T", " ");
-  return slot.start.slice(11, 16) + "–" + end;
+      ? reviewTime(slot.end)
+      : slot.end.slice(0, 10) + " " + reviewTime(slot.end);
+  return reviewTime(slot.start) + "–" + end;
 }
 function locationLabel(slot: ReviewSlot) {
   return [slot.start.slice(0, 10), range(slot), slot.room ?? "会場未設定"].join(
@@ -29,6 +31,7 @@ function locationLabel(slot: ReviewSlot) {
 function RosterChanges({ group }: { group: SlotGroup }) {
   const { before, after } = group.slot;
   const old = before?.roster ?? [];
+  const roster = [...old, ...after.roster];
   const samePerson = (
     p: ReviewSlot["roster"][number],
     q: ReviewSlot["roster"][number],
@@ -44,7 +47,7 @@ function RosterChanges({ group }: { group: SlotGroup }) {
     <span className={styles.people}>
       {removed.map((p) => (
         <del key={p.id} className={diff.removed}>
-          − {p.name}
+          − {reviewMemberLabel(p, roster)}
         </del>
       ))}
       {removed.length > 0 && added.length > 0 && (
@@ -52,60 +55,18 @@ function RosterChanges({ group }: { group: SlotGroup }) {
       )}
       {added.map((p) => (
         <ins key={p.id} className={diff.added}>
-          ＋ {p.name}
+          ＋ {reviewMemberLabel(p, roster)}
         </ins>
       ))}
       {retained.map((p) => (
-        <span key={p.id}>{p.name}</span>
+        <span key={p.id}>{reviewMemberLabel(p, roster)}</span>
       ))}
     </span>
   );
 }
-function buildDays(groups: SlotGroup[], surrounding: Entry[]) {
-  const entries = [...surrounding];
-  for (const group of groups) {
-    const { before, after } = group.slot;
-    if (
-      before &&
-      (before.room !== after.room || before.start !== after.start)
-    ) {
-      entries.push({
-        ...before,
-        group,
-        key: group.key + "/from",
-        origin: true,
-        title:
-          group.fields.find((f) => f.key === "title")?.before ?? group.title,
-      });
-    }
-    entries.push({ ...after, key: group.key, title: group.title, group });
-  }
-  const days = new Map<
-    string,
-    { rooms: Set<string>; times: Map<string, Map<string, Entry[]>> }
-  >();
-  for (const entry of entries) {
-    const day = entry.start.slice(0, 10),
-      time = entry.start.slice(11, 16);
-    const room = entry.room ?? "会場未設定";
-    const schedule = days.get(day) ?? {
-      rooms: new Set<string>(),
-      times: new Map<string, Map<string, Entry[]>>(),
-    };
-    schedule.rooms.add(room);
-    const row = schedule.times.get(time) ?? new Map<string, Entry[]>();
-    const cell = row.get(room) ?? [];
-    cell.push(entry);
-    row.set(room, cell);
-    schedule.times.set(time, row);
-    days.set(day, schedule);
-  }
-  return days;
-}
 function SlotContent({ entry, group }: { entry: Entry; group: SlotGroup }) {
   const { before, after } = group.slot;
-  const moved =
-    before && (before.room !== after.room || before.start !== after.start);
+  const moved = before && slotMoved(before, after);
   const fields = before
     ? group.fields.filter(
         (f) =>
@@ -133,7 +94,7 @@ function SlotContent({ entry, group }: { entry: Entry; group: SlotGroup }) {
             : "移動元 " + locationLabel(before)}
         </span>
       )}
-      {before && !moved && before.end !== after.end && (
+      {before && !moved && !sameReviewTime(before.end, after.end) && (
         <span>
           <del className={diff.removed}>− {range(before)}</del>{" "}
           <ins className={diff.added}>＋ {range(after)}</ins>
@@ -210,8 +171,10 @@ export default function ReviewTimetable({
           .sort()
           .map((day) => {
             const { rooms, times } = days.get(day)!;
-            const columns = [...rooms].sort((a, b) =>
-              a.localeCompare(b, "ja", { numeric: true }),
+            const columns = [...rooms.keys()].sort((a, b) =>
+              rooms
+                .get(a)!
+                .localeCompare(rooms.get(b)!, "ja", { numeric: true }),
             );
             return (
               <TimetableDay day={day} key={day} roomCount={columns.length}>
@@ -224,7 +187,7 @@ export default function ReviewTimetable({
                     <th scope="col">開始</th>
                     {columns.map((room) => (
                       <th scope="col" key={room}>
-                        {room}
+                        {rooms.get(room)}
                       </th>
                     ))}
                   </tr>
