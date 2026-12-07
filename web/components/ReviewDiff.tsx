@@ -69,7 +69,7 @@ function DiffTable({
     </table>
   );
 }
-function Roster({
+export function Roster({
   slot,
   other,
   after,

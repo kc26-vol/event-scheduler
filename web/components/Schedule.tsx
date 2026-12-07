@@ -153,16 +153,16 @@ export function VolunteerSchedule({ days }: { days: ActivityDay[] }) {
   );
 }
 
-function TimetableDay({
+export function TimetableDay({
   day,
-  now,
-  end,
+  now = 0,
+  end = 0,
   roomCount,
   children,
 }: {
   day: string;
-  now: number;
-  end: number;
+  now?: number;
+  end?: number;
   roomCount: number;
   children: ReactNode;
 }) {
