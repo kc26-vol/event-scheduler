@@ -77,6 +77,7 @@ export function WorkHoursTable({
                   scope="colgroup"
                   colSpan={2}
                   key={date}
+                  data-today={date === today || undefined}
                   ref={date === initialDate ? firstDate : undefined}
                 >
                   <time
@@ -84,6 +85,7 @@ export function WorkHoursTable({
                     aria-current={date === today ? "date" : undefined}
                   >
                     {eventDayLabel(date)}
+                    {date === today && "（今日）"}
                   </time>
                 </th>
               ))}
@@ -94,8 +96,12 @@ export function WorkHoursTable({
             <tr>
               {[...dates, "total"].map((key) => (
                 <Fragment key={key}>
-                  <th scope="col">稼働時間</th>
-                  <th scope="col">Free担当</th>
+                  <th scope="col" data-today={key === today || undefined}>
+                    稼働時間
+                  </th>
+                  <th scope="col" data-today={key === today || undefined}>
+                    Free担当
+                  </th>
                 </Fragment>
               ))}
             </tr>
@@ -115,8 +121,12 @@ export function WorkHoursTable({
                     const day = byDay.get(date)!;
                     return (
                       <Fragment key={date}>
-                        <td>{durationLabel(day.workMinutes)}</td>
-                        <td>{durationLabel(day.freeMinutes)}</td>
+                        <td data-today={date === today || undefined}>
+                          {durationLabel(day.workMinutes)}
+                        </td>
+                        <td data-today={date === today || undefined}>
+                          {durationLabel(day.freeMinutes)}
+                        </td>
                       </Fragment>
                     );
                   })}
