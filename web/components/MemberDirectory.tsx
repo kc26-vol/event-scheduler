@@ -146,10 +146,9 @@ export function MemberProfileBody({
       : eventDateTime(new Date(now).toISOString()).slice(0, 10);
   const first = upcoming[0];
   const firstIndex = first ? all.indexOf(first) : all.length;
-  const history = dialog
-    ? all.slice(0, firstIndex).filter((session) => dutyDay(session) === day)
-    : [];
-  const showUpcoming = dialog || upcoming.length > 0;
+  const history = all.slice(0, firstIndex).filter((session) => dutyDay(session) === day);
+  const hasHistory = history.length > 0;
+  const showUpcoming = dialog || hasHistory || upcoming.length > 0;
   const previewItems = showUpcoming
     ? [...history, ...upcoming]
     : all.slice(0, upcomingLimit);
@@ -158,21 +157,19 @@ export function MemberProfileBody({
   const days = dutiesByDay(items);
   const list = useRef<HTMLDivElement>(null);
   const positioned = useRef<number | null>(null);
-  const hasHistory = history.length > 0;
+  const scrollable = !expanded && (dialog || hasHistory);
   useLayoutEffect(() => {
     const viewport = list.current;
-    if (
-      !dialog ||
-      !viewport ||
-      !items.length ||
-      positioned.current === member.id
-    )
+    if (!viewport) return;
+    if (!scrollable || !hasHistory) {
+      positioned.current = null;
+      viewport.style.removeProperty("--remaining-height");
       return;
-    // The parent opens the native dialog after its children mount.
-    const frame = requestAnimationFrame(() => {
+    }
+    if (positioned.current === member.id) return;
+    const position = () => {
       positioned.current = member.id;
       viewport.style.removeProperty("--remaining-height");
-      if (!hasHistory) return;
       const row = viewport.querySelector<HTMLElement>(
         `[data-duty="${first?.id}"]`,
       );
@@ -193,9 +190,15 @@ export function MemberProfileBody({
         Math.ceil(viewport.scrollHeight - offset) + "px",
       );
       viewport.scrollTop = offset;
-    });
+    };
+    if (!dialog) {
+      position();
+      return;
+    }
+    // The parent opens the native dialog after its children mount.
+    const frame = requestAnimationFrame(position);
     return () => cancelAnimationFrame(frame);
-  }, [dialog, hasHistory, member.id, first?.id, items.length]);
+  }, [dialog, scrollable, hasHistory, member.id, first?.id, items.length]);
 
   const bio = member.bio?.trim();
   const introduction = (
@@ -242,7 +245,7 @@ export function MemberProfileBody({
         {variant === "dialog" && (
           <div className={styles.bioPreview}>
             {introduction}
-            <a className={styles.profileLink} href={`/members/${member.id}`}>
+            <a className={styles.profileLink} href={`/members/${member.id}${from >= 0 ? "?from=" + all[from].id : ""}`}>
               プロフィール詳細を見る
             </a>
           </div>
@@ -258,7 +261,7 @@ export function MemberProfileBody({
               {expanded ? "すべての担当" : showUpcoming ? "直近の担当予定" : "担当予定"}
               {all.length > 0 && <small>（担当総数{all.length}件）</small>}
             </h3>
-            {!dialog && previewItems.length < all.length && (
+            {!dialog && (hasHistory || previewItems.length < all.length) && (
               <button
                 type="button"
                 className="light"
@@ -270,7 +273,7 @@ export function MemberProfileBody({
               </button>
             )}
           </div>
-          {hasHistory && (
+          {scrollable && hasHistory && (
             <p className={styles.scrollHint}>
               上にスクロールすると同日の前の担当を確認できます。
             </p>
@@ -278,10 +281,10 @@ export function MemberProfileBody({
           <div
             id={dialog ? undefined : "profile-duties"}
             ref={list}
-            className={dialog ? styles.dutyScroll : undefined}
-            role={dialog ? "region" : undefined}
-            aria-label={dialog ? "担当シフト一覧" : undefined}
-            tabIndex={dialog && items.length ? 0 : undefined}
+            className={scrollable ? styles.dutyScroll : undefined}
+            role={scrollable ? "region" : undefined}
+            aria-label={scrollable ? "担当シフト一覧" : undefined}
+            tabIndex={scrollable && items.length ? 0 : undefined}
           >
             {Array.from(days, ([day, shifts]) => (
               <div key={day} className={styles.shiftDay}>
@@ -304,7 +307,7 @@ export function MemberProfileBody({
                 </ul>
               </div>
             ))}
-            {(!items.length || (hasHistory && !first)) && (
+            {(!items.length || (scrollable && hasHistory && !first)) && (
               <p className={styles.placeholder}>
                 {all.length
                   ? "これ以降の担当予定はありません。"
@@ -480,6 +483,8 @@ export function MemberProfile({
   onOpenSession?: (session: Session) => void;
   offline?: boolean;
 }) {
+  const from = useSearchParams().get("from");
+  const fromSessionId = from && /^[1-9]\d*$/.test(from) ? Number(from) : undefined;
   return (
     <div className={styles.detail}>
       <a className={styles.back} href="/members">
@@ -487,11 +492,12 @@ export function MemberProfile({
       </a>
       {member ? (
         <MemberProfileBody
-          key={member.id}
+          key={member.id + ":" + (fromSessionId ?? "")}
           member={member}
           ownStaffId={ownStaffId}
           data={data}
           onOpenSession={onOpenSession}
+          fromSessionId={fromSessionId}
           offline={offline}
           variant="page"
         />
