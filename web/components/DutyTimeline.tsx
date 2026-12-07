@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { eventDayLabel } from "@/lib/activity-days";
 import { activityTimestamp } from "@/lib/event-time";
 import {
@@ -6,13 +6,11 @@ import {
   durationLabel,
   dutyPosition,
   dutyDay,
-  workHoursLabel,
   untilDuty,
 } from "@/lib/duty-timeline";
-import { memberDailyWorkHours } from "@/lib/daily-presence";
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
-import { api, shortTime, staffFor } from "./client";
+import { shortTime, staffFor } from "./client";
 import { StaffChip } from "./StaffChip";
 import { Handoff } from "./Schedule";
 import { VenueLabel } from "./VenueLabel";
@@ -24,11 +22,8 @@ export function DutyTimeline({
   now,
   open,
   staffId,
-  room,
-  hoursSource,
   initialDate,
   from,
-  autoFocus = false,
 }: {
   data: Schedule;
   sessions: Session[];
@@ -36,46 +31,11 @@ export function DutyTimeline({
   now: number;
   open: (s: Session) => void;
   staffId: number | null;
-  room?: boolean;
-  hoursSource: "workspace" | "attendance" | null;
   initialDate?: string | null;
   from?: number;
-  autoFocus?: boolean;
 }) {
   const { current, next, anchor } = dutyPosition(sessions, now);
   const source = sessions.find((s) => s.id === from);
-  const [sharedHours, setSharedHours] = useState<{
-    workspace: Schedule;
-    staffId: number;
-    byDay: ReturnType<typeof memberDailyWorkHours>["byDay"];
-  } | null>(null);
-  useEffect(() => {
-    if (hoursSource !== "attendance" || staffId === null) return;
-    let active = true;
-    // Only the shared calendar supplies another member's all-hands attendance windows.
-    api<Schedule>("/api/attendance")
-      .then((attendance) => {
-        if (active) {
-          setSharedHours({
-            workspace: data,
-            staffId,
-            byDay: memberDailyWorkHours(attendance, staffId).byDay,
-          });
-        }
-      })
-      .catch(() => {
-        if (active) setSharedHours(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [data, hoursSource, staffId]);
-  const hoursByDay = useMemo(() => {
-    if (hoursSource === "workspace") return memberDailyWorkHours(data, staffId).byDay;
-    if (hoursSource === "attendance" && sharedHours?.workspace === data && sharedHours.staffId === staffId)
-      return sharedHours.byDay;
-    return null;
-  }, [data, hoursSource, sharedHours, staffId]);
   const days = [...new Set(sessions.map(dutyDay))];
   const requestedDay = initialDate === "all" ? "" : initialDate;
   if (
@@ -96,7 +56,7 @@ export function DutyTimeline({
       : days.includes(initialDate ?? "")
         ? initialDate
         : null) ??
-    (room && days.includes(today) ? today : dayOf(anchor)) ??
+    (days.includes(today) ? today : dayOf(anchor)) ??
     days.at(-1);
   const [choice, setChoice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -107,14 +67,14 @@ export function DutyTimeline({
   const lastJump = useRef(-1);
   const target = jump ? anchor : (source ?? anchor);
   useEffect(() => {
-    if (!target || lastJump.current === jump || (!autoFocus && !jump)) return;
+    if (!target || lastJump.current === jump) return;
     const row = list.current?.querySelector<HTMLElement>(
       '[data-duty="' + target.id + '"]',
     );
     if (!row) return;
     row.scrollIntoView({ block: "nearest" });
     lastJump.current = jump;
-  }, [autoFocus, target?.id, day, jump]);
+  }, [target?.id, day, jump]);
   const query = search.trim().toLowerCase();
   const groups = days
     .filter((d) => !day || day === d)
@@ -122,10 +82,9 @@ export function DutyTimeline({
       const { rows, minutes } = dailyDuties(
         sessions.filter((s) => dayOf(s) === date),
       );
-      const hours = hoursByDay?.get(date);
       return {
         date,
-        timeLabel: room ? "計 " + durationLabel(minutes) : hours && workHoursLabel(hours),
+        minutes,
         count: rows.length,
         rows: rows.filter(({ session: s }) =>
           [s.title, s.speaker, s.room?.name]
@@ -180,80 +139,78 @@ export function DutyTimeline({
               </button>
             )}
           </div>
-          {groups.map(({ date, timeLabel, count, rows }) => (
+          {groups.map(({ date, minutes, count, rows }) => (
             <section key={date}>
               <h3>
                 {eventDayLabel(date)}{" "}
                 <small>
-                  {count}件{timeLabel && " · " + timeLabel}
+                  {count}件 · 計 {durationLabel(minutes)}
                 </small>
               </h3>
-              {rows.map(({ session: s, gap }) => {
+              {rows.map(({ session: s }) => {
                 const active =
                   activityTimestamp(s.start_time) <= now &&
                   now < activityTimestamp(s.end_time);
                 const state = active ? "進行中" : s.id === next?.id ? "次" : "";
                 const team = staffFor(data, s);
                 return (
-                  <Fragment key={s.id}>
-                    {!room && !query && gap >= 15 && (
-                      <p className="duty-gap">空き {durationLabel(gap)}</p>
-                    )}
-                    <article
-                      className="shift"
-                      data-duty={s.id}
-                      data-active={!!state || undefined}
-                    >
-                      <time>
-                        {date}
-                        <strong>
-                          {shortTime(s.start_time)} – {shortTime(s.end_time)}
-                        </strong>
-                        {state && (
-                          <b className="duty-state">
-                            {state}
-                            {state === "次" && " · " + untilDuty(s, now)}
-                          </b>
+                  <article
+                    key={s.id}
+                    className="shift"
+                    data-duty={s.id}
+                    data-active={!!state || undefined}
+                  >
+                    <time>
+                      {date}
+                      <strong>
+                        {shortTime(s.start_time)} – {shortTime(s.end_time)}
+                      </strong>
+                      {state && (
+                        <b className="duty-state">
+                          {state}
+                          {state === "次" && " · " + untilDuty(s, now)}
+                        </b>
+                      )}
+                    </time>
+                    <div>
+                      <button className="titlebutton" onClick={() => open(s)}>
+                        {s.title}
+                      </button>
+                      <p>
+                        {s.speaker}{" "}
+                        {s.room && (
+                          <a
+                            href={
+                              "/rooms/" + s.room_id + "/roster?from=" + s.id
+                            }
+                          >
+                            <VenueLabel room={s.room} />
+                          </a>
                         )}
-                      </time>
-                      <div>
-                        <button className="titlebutton" onClick={() => open(s)}>
-                          {s.title}
-                        </button>
-                        <p>
-                          {s.speaker}{" "}
-                          {s.room && (
-                            <a
-                              href={
-                                "/rooms/" + s.room_id + "/roster?from=" + s.id
-                              }
-                            >
-                              <VenueLabel room={s.room} />
-                            </a>
-                          )}
-                        </p>
-                        {room &&
-                          staffId !== null &&
-                          (s.required_staff === -1 ||
-                            team.some((st) => st.id === staffId)) && (
-                            <strong>自分の担当</strong>
-                          )}
-                        {s.required_staff === -1 ? (
-                          <p>全員参加</p>
-                        ) : (
-                          <div className="chips">
-                            {team.map((st) => (
-                              <StaffChip key={st.id} staff={st} sessionId={s.id} />
-                            ))}
-                            {room &&
-                              !team.length &&
-                              (s.required_staff ? "未配置" : "配置不要")}
-                          </div>
+                      </p>
+                      {staffId !== null &&
+                        (s.required_staff === -1 ||
+                          team.some((st) => st.id === staffId)) && (
+                          <strong>自分の担当</strong>
                         )}
-                        <Handoff data={data} session={s} />
-                      </div>
-                    </article>
-                  </Fragment>
+                      {s.required_staff === -1 ? (
+                        <p>全員参加</p>
+                      ) : (
+                        <div className="chips">
+                          {team.map((st) => (
+                            <StaffChip
+                              key={st.id}
+                              staff={st}
+                              sessionId={s.id}
+                            />
+                          ))}
+                          {!team.length &&
+                            (s.required_staff ? "未配置" : "配置不要")}
+                        </div>
+                      )}
+                      <Handoff data={data} session={s} />
+                    </div>
+                  </article>
                 );
               })}
               {!rows.length && (

@@ -34,7 +34,7 @@ export function StaffChip({
   const name = formatMemberName(staff.name);
   const target = href ?? `/members/${staff.id}`;
   const profileLink =
-    target === `/members/${staff.id}` && preview
+    href === undefined && preview
       ? {
           "aria-haspopup": "dialog" as const,
           onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {

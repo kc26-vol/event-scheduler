@@ -466,6 +466,30 @@ test(
   },
 );
 
+test(
+  "a member profile expands all past and upcoming duties in chronological order",
+  { tag: ["@desktop", "@mobile"] },
+  async ({ page }) => {
+    await loadPersonalDuties(page);
+    await page.clock.setFixedTime(new Date("2026-12-07T10:45:00+09:00"));
+    await page.goto("/members/4");
+    const recent = page.getByRole("region", { name: "直近の担当予定" });
+    await expect(recent.locator("article[data-duty]")).toHaveCount(5);
+    await recent.getByRole("button", { name: "すべての担当を見る" }).click();
+    const all = page.getByRole("region", { name: "すべての担当" });
+    const cards = all.locator("article[data-duty]");
+    await expect(cards).toHaveCount(7);
+    expect(
+      await cards.evaluateAll((rows) =>
+        rows.map((row) => row.getAttribute("data-duty")),
+      ),
+    ).toEqual(["1", "3", "4", "5", "6", "7", "8"]);
+    await all.getByRole("button", { name: "折りたたむ" }).click();
+    await expect(recent.locator("article[data-duty]")).toHaveCount(5);
+    await expect(recent.locator('[data-duty="1"], [data-duty="8"]')).toHaveCount(0);
+  },
+);
+
 test.describe("admin menu during preview", () => {
   test.use({ storageState: ".e2e/admin-preview.json" });
   test.afterEach(async ({ request }) => {
@@ -524,23 +548,15 @@ test(
 );
 
 test(
-  "old shared staff links keep the requested member and date in the read-only schedule",
+  "staff can use their home page and cannot open removed or administrative staff pages",
   { tag: "@desktop" },
   async ({ page }) => {
-    await page.goto("/?staff=2&date=2026-12-07#day");
-    await expect(page).toHaveURL(
-      /\/staff-detail\?staff=2&date=2026-12-07#day$/,
-    );
-    await expect(
-      page.getByRole("combobox", { name: "表示するスタッフ" }),
-    ).toHaveValue("2");
-    await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue(
-      "2026-12-07",
-    );
-    await page.goto("/staffs/2");
-    await expect(page).toHaveURL(/\/staffs\/2$/);
-    await expect(page.getByRole("heading", { name: "担当一覧" })).toBeVisible();
-    await page.goto("/admin/staffs/2");
+    await page.goto("/?staff=2");
+    await expect(page.getByRole("region", { name: "自分の担当", exact: true })).toBeVisible();
+    for (const path of ["/staff-detail", "/staffs/2", "/admin/staffs/2"]) {
+      const response = await page.goto(path);
+      expect(response?.status(), path).toBe(404);
+    }
     await expect(page.getByRole("dialog", { name: "編集" })).toHaveCount(0);
     await expect(page.getByRole("table", { name: "スタッフ一覧" })).toHaveCount(
       0,
@@ -713,15 +729,14 @@ test.describe("partial automatic assignment", () => {
 });
 
 test(
-  "personal and member schedules count overlapping Free time for the person being viewed",
+  "personal duties count overlapping work and Free time for the signed-in member",
   { tag: ["@desktop", "@mobile"] },
   async ({ page }) => {
     let attendanceReads = 0;
-    const scheduleApi = /\/api\/(?:workspace|attendance|offline)$/;
-    await page.route(scheduleApi, async (route) => {
-      const shared =
-        new URL(route.request().url()).pathname === "/api/attendance";
-      if (shared) attendanceReads++;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/attendance") attendanceReads++;
+    });
+    await page.route("**/api/workspace", async (route) => {
       const response = await route.fetch();
       const data: Schedule = await response.json();
       const day = "2026-12-07T";
@@ -762,20 +777,14 @@ test(
         { id: 2, session_id: 72, staff_id: 1, role: "session" },
         { id: 3, session_id: 71, staff_id: 2, role: "session" },
       ];
-      // The workspace can see the viewer's windows. Only the attendance read
-      // can see that their colleague will attend half of the all-hands session.
-      const window = (start: string, end: string) => ({
-        id: 1,
-        start_time: day + start,
-        end_time: day + end,
-        kind: "available" as const,
-      });
       data.staffs.find((s) => s.id === 1)!.availabilities = [
-        window("09:00", "12:00"),
+        {
+          id: 1,
+          start_time: day + "09:00",
+          end_time: day + "12:00",
+          kind: "available",
+        },
       ];
-      const colleague = data.staffs.find((s) => s.id === 2)!;
-      colleague.availabilities = shared ? [window("13:15", "13:45")] : [];
-      if (shared) colleague.name = "集計用の名前";
       await route.fulfill({ response, json: data });
     });
     await page.goto("/");
@@ -790,30 +799,6 @@ test(
     await expect(
       own.locator('[data-duty="72"]').getByText("運営シフト", { exact: true }),
     ).toBeVisible();
-
     expect(attendanceReads).toBe(0);
-    await page.goto("/staff-detail?staff=2&date=2026-12-07");
-    const member = page.getByRole("region", { name: "担当一覧" });
-    const colleagueTotals = "2件 · 稼働時間 30分 · Free担当 2時間";
-    await expect(member.getByText(colleagueTotals)).toBeVisible();
-    await expect(member.getByRole("link", { name: "検証 太郎" })).toBeVisible();
-    await page
-      .getByRole("combobox", { name: "表示するスタッフ" })
-      .selectOption("1");
-    await expect(
-      member.getByText("3件 · 稼働時間 2時間 · Free担当 1時間"),
-    ).toBeVisible();
-    await page.goto("/staffs/2?date=2026-12-07");
-    await expect(member.getByText(colleagueTotals)).toBeVisible();
-
-    const sharedReads = attendanceReads;
-    await page.goto("/staff-detail?staff=2&date=2026-12-07&offline=1");
-    await expect(member.getByRole("heading", { level: 3 })).toContainText(
-      "2件",
-    );
-    await expect(member.getByRole("heading", { level: 3 })).not.toContainText(
-      "稼働時間",
-    );
-    expect(attendanceReads).toBe(sharedReads);
   },
 );

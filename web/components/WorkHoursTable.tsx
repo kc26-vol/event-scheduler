@@ -108,7 +108,7 @@ export function WorkHoursTable({
                   <th scope="row">
                     <StaffChip
                       staff={staff}
-                      href={`/staff-detail?staff=${staff.id}&date=all`}
+                      href={`/members/${staff.id}`}
                     />
                   </th>
                   {dates.map((date) => {

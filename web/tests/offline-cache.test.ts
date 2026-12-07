@@ -182,6 +182,11 @@ test("offline HTML and JSON are accessible during portrait downloads and repeat 
     await w.firstImage;
     w.setNetwork(false);
     assert.equal(await (await w.visit("/sessions/2")).text(), shell(sessionA));
+    for (const route of ["/program", "/members", "/members/2"]) {
+      assert.equal(await (await w.visit(route)).text(), shell(sessionA), route);
+    }
+    assert.equal(w.visit("/admin/staffs/2"), undefined);
+    assert.equal(w.visit("/api/member-profile", "cors"), undefined);
     assert.equal(
       await (await w.visit("/_next/static/boot.js", "cors")).text(),
       "/* synthetic boot */",

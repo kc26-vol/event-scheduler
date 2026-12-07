@@ -337,7 +337,7 @@
   font-weight: 500;
   color: var(--muted);
 }
-.sectionHeader a {
+.sectionHeader button {
   font-size: 0.85rem;
 }
 .shiftDay h4 {

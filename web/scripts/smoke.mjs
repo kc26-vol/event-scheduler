@@ -1767,22 +1767,17 @@ try {
       worker.kill("SIGTERM");
       await stopped;
       await assert.rejects(fetch(url + "/api/health"));
-      const response = await page.goto(url + "/staff-detail");
+      const response = await page.goto(url + "/members");
       assert.equal(response?.fromServiceWorker(), true);
-      await page
-        .getByRole("heading", { name: "スタッフ別担当", exact: true })
-        .waitFor();
-      await page
-        .getByRole("option", { name: "Crew" })
-        .waitFor({ state: "attached" });
+      await page.getByRole("heading", { name: "メンバー一覧", exact: true }).waitFor();
+      await page.getByRole("link", { name: /Crew/ }).first().waitFor();
       assert.equal(await page.locator('a[href="/todos"]').count(), 0);
-      const legacySchedule = await page.goto(url + "/?staff=" + who.id);
-      assert.equal(legacySchedule?.fromServiceWorker(), true);
-      const selectedStaff = page.getByRole("combobox", { name: "表示するスタッフ" });
-      await selectedStaff.locator("option:checked").filter({ hasText: "Crew" }).waitFor({ state: "attached" });
-      assert.equal(await selectedStaff.inputValue(), String(who.id));
+      const profile = await page.goto(url + "/members/" + who.id);
+      assert.equal(profile?.fromServiceWorker(), true);
+      await page.getByRole("heading", { name: "Crew", exact: true }).waitFor();
+      assert.equal(await page.getByRole("link", { name: "プロフィールを編集" }).count(), 0);
       console.log(
-        "Chrome email sign-in, legacy registration links, staff-only access, timetable and first offline staff-page visit passed.",
+        "Chrome email sign-in, legacy registration links, staff-only access, timetable and first offline member-profile visit passed.",
       );
     } finally {
       await browser.close();
