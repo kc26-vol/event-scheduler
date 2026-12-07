@@ -357,3 +357,23 @@
   font-size: 0.86rem;
   font-weight: 600;
 }
+
+.dutyScroll {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  max-block-size: min(48dvh, 26rem, var(--remaining-height, 100vh));
+  scrollbar-gutter: stable;
+}
+.dutyScroll h4 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-block: 0;
+  padding-block: 0.35rem;
+  background: var(--surface);
+}
+.scrollHint {
+  margin: 0 0 0.35rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}

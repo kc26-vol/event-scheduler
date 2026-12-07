@@ -6,11 +6,12 @@ import { formatMemberName } from "./client";
 import styles from "./StaffChip.module.css";
 
 export const MemberPreviewContext = createContext<
-  ((person: Pick<Staff, "id" | "name">) => void) | null
+  ((person: Pick<Staff, "id" | "name">, sessionId?: number) => void) | null
 >(null);
 
 export function StaffChip({
   staff,
+  sessionId,
   href,
   note,
   warning = false,
@@ -19,6 +20,7 @@ export function StaffChip({
   removeDisabled = false,
 }: {
   staff: Pick<Staff, "id" | "name"> & { photo?: string | null };
+  sessionId?: number;
   href?: string;
   note?: ReactNode;
   warning?: boolean;
@@ -47,7 +49,7 @@ export function StaffChip({
               return;
             event.preventDefault();
             event.currentTarget.focus({ preventScroll: true });
-            preview(staff);
+            preview(staff, sessionId);
           },
         }
       : {};

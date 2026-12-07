@@ -86,7 +86,7 @@ export function Handoff({
                   <span>全員参加</span>
                 ) : (
                   staffFor(data, item).map((st) => (
-                    <StaffChip key={st.id} staff={st} />
+                    <StaffChip key={st.id} staff={st} sessionId={item.id} />
                   ))
                 )}
               </div>

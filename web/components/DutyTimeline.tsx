@@ -205,7 +205,7 @@ export function DutyTimeline({
                         ) : (
                           <div className="chips">
                             {team.map((st) => (
-                              <StaffChip key={st.id} staff={st} />
+                              <StaffChip key={st.id} staff={st} sessionId={s.id} />
                             ))}
                             {room &&
                               !team.length &&

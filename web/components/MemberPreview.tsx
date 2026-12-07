@@ -7,7 +7,7 @@ import { api } from "./client";
 import { MemberPreviewContext } from "./StaffChip";
 import { MemberDialog, MemberProfileBody } from "./MemberDirectory";
 
-type Person = Pick<Staff, "id" | "name">;
+type Person = Pick<Staff, "id" | "name"> & { sessionId?: number };
 export function MemberPreviewProvider({
   children,
   data,
@@ -25,11 +25,11 @@ export function MemberPreviewProvider({
   const pending = useRef(false);
   const schedule = data ?? shared;
 
-  function open({ id, name }: Person) {
+  function open({ id, name }: Person, sessionId?: number) {
     setPeople((previous) => {
       const index = previous.findIndex((person) => person.id === id);
       return index < 0
-        ? [...previous, { id, name }]
+        ? [...previous, { id, name, sessionId }]
         : previous.slice(0, index + 1);
     });
     if (schedule || pending.current) return;
@@ -60,6 +60,7 @@ export function MemberPreviewProvider({
                 ownStaffId={ownStaffId}
                 data={schedule}
                 variant="dialog"
+                fromSessionId={person.sessionId}
                 offline={offline}
                 onClose={close}
               />
@@ -79,7 +80,7 @@ export function MemberPreviewProvider({
                   <button
                     type="button"
                     className="light"
-                    onClick={() => open(person)}
+                    onClick={() => open(person, person.sessionId)}
                   >
                     再読み込み
                   </button>

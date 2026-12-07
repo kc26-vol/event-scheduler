@@ -219,6 +219,132 @@ test(
 );
 
 test(
+  "a co-worker preview opens at the selected duty and scrolls independently through earlier duties that day",
+  { tag: ["@desktop", "@mobile", "@webkit"] },
+  async ({ page }) => {
+    const response = await page.request.get("/api/workspace");
+    await expect(response).toBeOK();
+    const data: Schedule = await response.json();
+    const start = Date.parse("2026-12-07T07:00:00+09:00");
+    // The first morning duties are on December 6 in UTC, but December 7 at the event.
+    const shiftAt = (id: number, time: number) => ({
+      ...data.sessions[0],
+      id,
+      title: `会場担当 ${id}`,
+      start_time: new Date(time).toISOString(),
+      end_time: new Date(time + 15 * 60000).toISOString(),
+      required_staff: 3,
+    });
+    data.sessions = [
+      shiftAt(99, start - 8 * 3600000),
+      ...Array.from({ length: 18 }, (_, i) =>
+        shiftAt(100 + i, start + i * 30 * 60000),
+      ),
+    ];
+    data.assignments = data.sessions.flatMap((session) =>
+      [1, 2, 4].map((staff_id) => ({
+        id: session.id * 10 + staff_id,
+        session_id: session.id,
+        staff_id,
+        role: "session",
+      })),
+    );
+    await page.route("**/api/workspace", (route) =>
+      route.fulfill({ json: data }),
+    );
+    await page.clock.setFixedTime(new Date("2026-12-07T09:05:00+09:00"));
+    await page.goto("/");
+
+    const home = page.getByRole("region", { name: "自分の担当", exact: true });
+    // The current duty is 104. Open a later card to distinguish the chosen duty from the clock.
+    const chip = home
+      .locator('[data-duty="109"]')
+      .getByRole("link", { name: "検証 海", exact: true });
+    await chip.scrollIntoViewIfNeeded();
+    await chip.focus();
+    const background = await page.evaluate(() => window.scrollY);
+    expect(background).toBeGreaterThan(0);
+    const member = page.getByRole("dialog", { name: "検証 海", exact: true });
+    const list = member.getByRole("region", {
+      name: "担当シフト一覧",
+      exact: true,
+    });
+    const focal = list.locator('[data-duty="109"]');
+    const earliest = list.locator('[data-duty="100"]');
+    const identity = member.getByRole("heading", {
+      name: "検証 海",
+      exact: true,
+    });
+    const expectAtFocal = async () => {
+      await expect(identity).toBeInViewport({ ratio: 1 });
+      await expect(focal).toBeInViewport({ ratio: 0.8 });
+      await expect
+        .poll(() => list.evaluate((el) => el.scrollTop))
+        .toBeGreaterThan(0);
+      await expect(earliest).not.toBeInViewport();
+    };
+    await chip.click();
+    await expectAtFocal();
+    const ids = await list
+      .locator("article[data-duty]")
+      .evaluateAll((rows) =>
+        rows.map((row) => Number(row.getAttribute("data-duty"))),
+      );
+    expect(ids).toEqual(Array.from({ length: 14 }, (_, i) => 100 + i));
+
+    await list.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(earliest).toBeInViewport({ ratio: 0.8 });
+    await expect(focal).not.toBeInViewport();
+    await expect(identity).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
+      background,
+      0,
+    );
+
+    // Switch to a second co-worker from the now-visible earlier card.
+    const otherChip = earliest.getByRole("link", {
+      name: "検証 太郎",
+      exact: true,
+    });
+    await otherChip.click();
+    const other = page.getByRole("dialog", { name: "検証 太郎", exact: true });
+    const otherList = other.getByRole("region", {
+      name: "直近の担当予定",
+      exact: true,
+    });
+    await expect(
+      other.getByRole("heading", { name: "検証 太郎", exact: true }),
+    ).toBeInViewport();
+    await expect(otherList.locator('[data-duty="100"]')).toBeInViewport({
+      ratio: 0.8,
+    });
+    await expect(otherList.locator("article[data-duty]")).toHaveCount(5);
+    await expect(otherList.locator('[data-duty="104"]')).toHaveCount(1);
+    await other.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(otherChip).toBeFocused();
+    await expect(earliest).toBeInViewport();
+    expect(await list.evaluate((el) => el.scrollTop)).toBeCloseTo(0, 0);
+    await member.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(chip).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
+      background,
+      0,
+    );
+
+    await chip.click();
+    await expectAtFocal();
+    await member.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(chip).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
+      background,
+      0,
+    );
+  },
+);
+
+test(
   "co-worker chips preview the chosen member and restore the duty row on close",
   { tag: ["@desktop", "@mobile", "@webkit"] },
   async ({ page }) => {

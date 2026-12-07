@@ -349,6 +349,7 @@ export function SessionDetail({
                 <li key={assignment.id}>
                   <StaffChip
                     staff={member}
+                    sessionId={session.id}
                     note={outOfHours ? "活動可能時間外" : undefined}
                     warning={outOfHours}
                     onRemove={
