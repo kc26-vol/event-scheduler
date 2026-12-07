@@ -1,8 +1,9 @@
-import { useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { durationLabel, untilDuty } from "@/lib/duty-timeline";
 import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
 import { sessionKind, type Session } from "@/lib/types";
+import { talksStartingDuringShift } from "@/lib/session-program";
 import { shortTime, staffFor } from "./client";
 import { Handoff } from "./Schedule";
 import { StaffChip } from "./StaffChip";
@@ -26,6 +27,10 @@ export function DutyCard({
   onOpenSession?: (session: Session) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const talks = useMemo(
+    () => talksStartingDuringShift(session, data.sessions),
+    [session, data.sessions],
+  );
   const start = activityTimestamp(session.start_time);
   const end = activityTimestamp(session.end_time);
   const state =
@@ -107,6 +112,39 @@ export function DutyCard({
             {durationLabel(Math.max(0, Math.round((end - start) / 60000)))}
           </span>
         </div>
+        {talks.length > 0 && (
+          <div
+            className={styles.talks}
+            role="group"
+            aria-label="シフト中に始まる講演"
+          >
+            <strong>シフト中に始まる講演</strong>
+            <ul>
+              {talks.map((talk) => {
+                const local = eventDateTime(talk.start_time);
+                const afterMidnight =
+                  local.slice(0, 10) !==
+                  eventDateTime(session.start_time).slice(0, 10);
+                return (
+                  <li key={talk.id}>
+                    <time dateTime={talk.start_time}>
+                      {afterMidnight &&
+                        `${Number(local.slice(5, 7))}/${Number(local.slice(8, 10))} `}
+                      {shortTime(local)}
+                    </time>
+                    {onOpenSession ? (
+                      <button type="button" onClick={() => onOpenSession(talk)}>
+                        {talk.title}
+                      </button>
+                    ) : (
+                      <a href={`/sessions/${talk.id}`}>{talk.title}</a>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         {allHands && <p className={styles.allHands}>全員参加</p>}
         {team.length > 0 && (
           <div
@@ -116,7 +154,11 @@ export function DutyCard({
           >
             <span aria-hidden="true">w/</span>
             {(expanded ? team : team.slice(0, 4)).map((member) => (
-              <StaffChip key={member.id} staff={member} sessionId={session.id} />
+              <StaffChip
+                key={member.id}
+                staff={member}
+                sessionId={session.id}
+              />
             ))}
             {team.length > 4 && (
               <button
