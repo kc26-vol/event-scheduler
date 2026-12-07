@@ -35,13 +35,97 @@ test(
   },
 );
 
+for (const role of ["staff", "admin"]) {
+  test.describe(role + " attendance bookmarks", () => {
+    test.use({ storageState: `.e2e/${role}.json` });
+
+    test(
+      "the shared route preserves the old bookmark, view, date and browser history",
+      { tag: projects },
+      async ({ page, isMobile }) => {
+        const date = "2026-12-08";
+        const nextDay = "2026-12-09";
+        const bookmark =
+          "/admin/attendance?date=" +
+          date +
+          "&view=attendance&tag=morning&tag=afternoon";
+        const nav = await openNavigation(page, isMobile);
+        await expect(
+          nav.getByRole("link", { name: "メンバー稼働状況" }),
+        ).toHaveAttribute("href", path);
+        const redirect = await page.request.get(bookmark, { maxRedirects: 0 });
+        expect(redirect.status()).toBe(308);
+        const shifts = page.getByRole("button", {
+          name: "シフトテーブル",
+          exact: true,
+        });
+        const hours = page.getByRole("button", {
+          name: "担当時間一覧",
+          exact: true,
+        });
+        const day = page.getByRole("combobox", { name: "日程" });
+        const hoursTable = page.getByRole("table", {
+          name: "メンバー別の担当時間",
+        });
+
+        async function expectView(
+          view: "shifts" | "attendance",
+          selected: string,
+        ) {
+          await expect(page).toHaveURL((url) => {
+            const tags = url.searchParams.getAll("tag");
+            return (
+              url.pathname === path &&
+              url.searchParams.get("view") === view &&
+              url.searchParams.get("date") === selected &&
+              tags.length === 2 &&
+              tags[0] === "morning" &&
+              tags[1] === "afternoon"
+            );
+          });
+          if (view === "shifts") {
+            await expect(shifts).toHaveAttribute("aria-pressed", "true");
+            await expect(day).toHaveValue(selected);
+          } else {
+            await expect(hours).toHaveAttribute("aria-pressed", "true");
+            await expect(hoursTable).toBeVisible();
+          }
+        }
+
+        const [projection] = await Promise.all([
+          page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === "/api/attendance",
+          ),
+          page.goto(bookmark),
+        ]);
+        expect(projection.status()).toBe(200);
+        await expectView("attendance", date);
+        await shifts.click();
+        await expectView("shifts", date);
+        await day.selectOption(nextDay);
+        await expectView("shifts", nextDay);
+        await hours.click();
+        await expectView("attendance", nextDay);
+        await page.goBack();
+        await expectView("shifts", nextDay);
+        await page.goForward();
+        await expectView("attendance", nextDay);
+        await page.reload();
+        await expectView("attendance", nextDay);
+      },
+    );
+  });
+}
+
 // Enough days to require horizontal scrolling on desktop as well as on phones.
 // December 15 is equidistant from the 13th and 17th.
 const matrixDates = Array.from({ length: 29 }, (_, i) => i + 1)
   .filter((day) => day < 14 || day > 16)
   .map((day) => `2026-12-${String(day).padStart(2, "0")}`);
 
-async function mockHours(page: Page, endpoint: string) {
+async function mockHours(page: Page) {
+  const endpoint = "/api/attendance";
   const response = await page.request.get(endpoint);
   await expect(response).toBeOK();
   const data: Schedule = await response.json();
@@ -134,7 +218,7 @@ test.describe("work-hour comparison", () => {
     "members compare every date and keep their scroll position across name filters and refreshes",
     { tag: projects },
     async ({ page }) => {
-      const data = await mockHours(page, "/api/attendance");
+      const data = await mockHours(page);
       await page.clock.setFixedTime(new Date("2026-12-18T00:15:00+09:00"));
       await page.goto(path + "?date=2026-12-10");
       await expect(
@@ -274,14 +358,14 @@ test.describe("work-hour comparison", () => {
       "admin attendance opens work hours at today in Japan or the closest event date, preferring the future on ties",
       { tag: projects },
       async ({ page }) => {
-        await mockHours(page, "/api/workspace");
+        await mockHours(page);
         for (const [today, target] of [
           ["2026-12-18", "2026-12-18"],
           ["2026-12-14", "2026-12-13"],
           ["2026-12-15", "2026-12-17"],
         ]) {
           await page.clock.setFixedTime(new Date(today + "T00:15:00+09:00"));
-          await page.goto("/admin/attendance");
+          await page.goto(path);
           await expect(
             page.getByRole("button", { name: "シフトテーブル", exact: true }),
           ).toHaveAttribute("aria-pressed", "true");
@@ -313,7 +397,7 @@ test.describe("administrator", () => {
     { tag: projects },
     async ({ page }) => {
       const targetDate = "2026-12-07";
-      await page.route("**/api/workspace", async (route) => {
+      await page.route("**/api/attendance", async (route) => {
         const upstream = await route.fetch();
         const base = await upstream.json();
         base.availabilities = undefined;

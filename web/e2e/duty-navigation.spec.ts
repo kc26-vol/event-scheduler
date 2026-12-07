@@ -678,7 +678,9 @@ test.describe("existing admin bookmarks", () => {
         expect(target.searchParams.getAll("day")).toEqual(["one", "two"]);
       }
       await page.goto("/attendance?date=2026-12-07");
-      await expect(page).toHaveURL(/\/admin\/attendance\?date=2026-12-07$/);
+      await expect(page).toHaveURL(
+        (url) => url.pathname === "/attendance" && url.searchParams.get("date") === "2026-12-07",
+      );
       await page.goto("/accounts?add=admin#form");
       await expect(page).toHaveURL(/\/admin\/accounts\?add=admin#form$/);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(

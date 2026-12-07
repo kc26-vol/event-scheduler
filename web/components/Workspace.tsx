@@ -78,7 +78,7 @@ export default function Workspace({
     [detail, setDetail] = useState<Session | null>(null);
   useTodoAnchors(path, ready && !offlineShell);
   const scheduleEndpoint =
-    initialPath === "/attendance" && !admin
+    initialPath === "/attendance"
       ? "/api/attendance"
       : offlineShell
         ? "/api/offline"

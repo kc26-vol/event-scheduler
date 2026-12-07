@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useMemo, useState, type CSSProperties } from "react";
 import { eventDayLabel, nearestEventDate } from "@/lib/activity-days";
 import {
@@ -27,6 +28,13 @@ type FilterMode =
   | "slot_present"
   | "slot_free"
   | "absent_or_unanswered";
+
+function setAttendanceParam(key: "date" | "view", value: string) {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get(key) === value) return;
+  url.searchParams.set(key, value);
+  window.history.pushState(null, "", url);
+}
 
 function searchKey(value: string) {
   return value.normalize("NFKC").toLocaleLowerCase("ja").replace(/\s+/g, "");
@@ -104,12 +112,10 @@ export default function DailyAttendanceCalendar({
   onOpenSession?: (session: Session) => void;
 }) {
   const dates = useMemo(() => dailyAttendanceDates(data), [data]);
-  const [selectedDate, setSelectedDate] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    return new URLSearchParams(window.location.search).get("date") ?? "";
-  });
+  const params = useSearchParams();
+  const selectedDate = params.get("date");
+  const showHours = params.get("view") === "attendance";
   const [query, setQuery] = useState("");
-  const [showHours, setShowHours] = useState(false);
   const [userFilter, setUserFilter] = useState<FilterMode | null>(null);
   const [slotStart, setSlotStart] = useState("");
   const [slotEnd, setSlotEnd] = useState("");
@@ -149,14 +155,14 @@ export default function DailyAttendanceCalendar({
       <button
         type="button"
         aria-pressed={!showHours}
-        onClick={() => setShowHours(false)}
+        onClick={() => setAttendanceParam("view", "shifts")}
       >
         シフトテーブル
       </button>
       <button
         type="button"
         aria-pressed={showHours}
-        onClick={() => setShowHours(true)}
+        onClick={() => setAttendanceParam("view", "attendance")}
       >
         担当時間一覧
       </button>
@@ -279,7 +285,7 @@ export default function DailyAttendanceCalendar({
           <select
             value={view.date}
             onChange={(e) => {
-              setSelectedDate(e.target.value);
+              setAttendanceParam("date", e.target.value);
               setSlotStart("");
               setSlotEnd("");
             }}
