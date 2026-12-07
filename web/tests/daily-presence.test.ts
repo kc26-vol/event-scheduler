@@ -9,6 +9,8 @@ import {
   dailyAttendanceDates,
   dayOffsetMs,
   evaluateTimeSelection,
+  memberDailyWorkHours,
+  memberWorkHours,
   offsetClock,
   timelineAxisBounds,
 } from "../lib/daily-presence";
@@ -241,6 +243,18 @@ test("buildDailyAttendance computes unique bento headcount, 30-min slot counts, 
   assert.deepEqual(dailyAttendanceDates(data), [date]);
   const attendance = buildDailyAttendance(data, date);
 
+  assert.deepEqual(
+    attendance.rows.map((r) => [r.workMinutes, r.freeMinutes]),
+    [
+      [90, 0],
+      [30, 0],
+      [0, 0],
+      [90, 0],
+      [60, 0],
+      [0, 0],
+    ],
+  );
+
   // Unique participating count (bento count): staff 1 (full), 2 (break), 3 (late/early), 4 (unanswered with shift) = 4 unique people!
   assert.equal(attendance.summary.uniqueParticipatingCount, 4);
   assert.equal(attendance.summary.fullCount, 1);
@@ -289,6 +303,125 @@ test("buildDailyAttendance computes unique bento headcount, 30-min slot counts, 
   // 12:00–12:30: staff 2 is on mid-day break; staff 1 & 3 are present and free -> 2 present, 2 free.
   assert.equal(slotAt("12:00").presentCount, 2);
   assert.equal(slotAt("12:00").freeCount, 2);
+});
+
+test("overnight work and FREE duty use daily attendance windows and overlap only once", () => {
+  const firstDay = "2031-06-01",
+    secondDay = "2031-06-02",
+    thirdDay = "2031-06-03";
+  const emptyRows = Object.fromEntries(
+    tables.map((t) => [t, [] as Row[]]),
+  ) as Rows;
+  const duty = (
+    id: number,
+    title: string,
+    start_time: string,
+    end_time: string,
+    required_staff: number,
+  ) => ({
+    id,
+    title,
+    speaker: "",
+    room_id: 1,
+    start_time,
+    end_time,
+    required_staff,
+  });
+  const data = view({
+    ...emptyRows,
+    staffs: [1, 2, 3, 4].map((id) => ({ id, name: String(id) })),
+    event_days: [{ date: firstDay }, { date: thirdDay }],
+    sessions: [
+      // JST 23:00–01:00, crossing into a day with no event_days entry.
+      duty(1, " ＦＲＥＥ ", firstDay + "T14:00Z", firstDay + "T16:00Z", -1),
+      duty(2, "受付", firstDay + "T23:45", secondDay + "T00:15", 2),
+      duty(3, "交替", firstDay + "T23:50", secondDay + "T00:05", 1),
+      duty(4, "FREE", firstDay + "T23:30", secondDay + "T00:30", 1),
+    ],
+    assignments: [
+      { id: 1, staff_id: 1, session_id: 2 },
+      { id: 2, staff_id: 1, session_id: 3 },
+      { id: 3, staff_id: 1, session_id: 4 },
+      { id: 4, staff_id: 2, session_id: 2 },
+    ],
+    staff_availabilities: [
+      {
+        staff_id: 1,
+        kind: "available",
+        start_time: firstDay + "T23:20",
+        end_time: secondDay + "T00:40",
+      },
+      {
+        staff_id: 2,
+        kind: "unavailable",
+        start_time: firstDay + "T00:00",
+        end_time: secondDay + "T00:00",
+      },
+      {
+        staff_id: 3,
+        kind: "available",
+        start_time: secondDay + "T00:05",
+        end_time: secondDay + "T00:25",
+      },
+    ],
+  });
+  assert.deepEqual(dailyAttendanceDates(data), [firstDay, secondDay, thirdDay]);
+  const expected = [
+    [
+      [15, 25],
+      [15, 25],
+    ], // all-hands clipped to available windows; individual overlaps
+    [
+      [15, 0],
+      [15, 45],
+    ], // absent then unanswered with an assignment
+    [
+      [0, 0],
+      [0, 20],
+    ], // only confirmed on the unlisted day
+    [
+      [0, 0],
+      [0, 0],
+    ], // unanswered with no assignments
+  ];
+  const totals = memberWorkHours(data);
+  const calendars = [firstDay, secondDay].map((date) =>
+    buildDailyAttendance(data, date),
+  );
+  for (const [i, days] of expected.entries()) {
+    const id = i + 1;
+    const { byDay, total } = memberDailyWorkHours(data, id);
+    for (const [n, date] of [firstDay, secondDay].entries()) {
+      const [workMinutes, freeMinutes] = days[n];
+      const row = calendars[n].rows[i];
+      assert.deepEqual(byDay.get(date), { workMinutes, freeMinutes });
+      assert.deepEqual([row.workMinutes, row.freeMinutes], days[n]);
+    }
+    assert.deepEqual(byDay.get(thirdDay), { workMinutes: 0, freeMinutes: 0 });
+    assert.deepEqual(total, {
+      workMinutes: days[0][0] + days[1][0],
+      freeMinutes: days[0][1] + days[1][1],
+    });
+    assert.deepEqual(totals.get(id), total);
+  }
+  assert.deepEqual(memberDailyWorkHours(data, null), {
+    byDay: new Map(),
+    total: { workMinutes: 0, freeMinutes: 0 },
+  });
+  assert.equal(memberDailyWorkHours(data, 99).byDay.size, 0);
+  data.sessions = [data.sessions.find((s) => s.id === 2)!];
+  data.sessions[0].start_time = firstDay + "T23:59:40";
+  data.sessions[0].end_time = secondDay + "T00:00:20";
+  assert.deepEqual(memberWorkHours(data).get(1), {
+    workMinutes: 1,
+    freeMinutes: 0,
+  });
+  assert.deepEqual(memberDailyWorkHours(data, 1).total, {
+    workMinutes: 1,
+    freeMinutes: 0,
+  });
+  data.sessions[0].end_time = secondDay + "T00:00:00";
+  assert.deepEqual(dailyAttendanceDates(data), [firstDay, thirdDay]);
 });
 
 test("members can read a teammate's attendance without receiving private staff fields or changing their answers", async (t) => {

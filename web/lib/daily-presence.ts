@@ -1,8 +1,9 @@
 import { activityDays } from "./activity-days";
 import { assignmentExclusions, rangesOnDay } from "./activity-timeline";
 import type { Schedule } from "./db";
-import { activityTimestamp, eventDateTime } from "./event-time";
+import { activityTimestamp } from "./event-time";
 import type { AvailabilityRange, Staff } from "./types";
+import { summarizeWorkHours } from "./work-hours";
 
 function withinAvailability(
   availabilities: AvailabilityRange[],
@@ -301,6 +302,8 @@ export type StaffDailyAttendance = {
   availability: "available" | "absent" | "unanswered";
   participating: boolean;
   unansweredWithShift: boolean;
+  workMinutes: number;
+  freeMinutes: number;
   presence: DayPresenceClassification;
   windows: PositionedWindow[];
   shifts: Required<
@@ -343,19 +346,183 @@ export type DailyAttendanceView = {
   };
 };
 
+type AttendanceData = Pick<
+  Schedule,
+  "eventDays" | "sessions" | "staffs" | "assignments"
+>;
+type Session = Schedule["sessions"][number];
+type ClippedDuty = {
+  session: Session;
+  title: string;
+  startMs: number;
+  endMs: number;
+};
+type DayDuties = {
+  allHands: ClippedDuty[];
+  assignments: Map<number, ClippedDuty[]>;
+};
+
+const japanOffsetMs = 9 * 3_600_000;
+const jstMidnight = (time: number) =>
+  Math.floor((time + japanOffsetMs) / dayLengthMs) * dayLengthMs -
+  japanOffsetMs;
+const dateAtMidnight = (time: number) =>
+  new Date(time + japanOffsetMs).toISOString().slice(0, 10);
+
 export function dailyAttendanceDates(
   data: Pick<Schedule, "eventDays" | "sessions">,
 ): string[] {
-  return [
-    ...new Set([
-      ...data.eventDays.map((d) => d.date),
-      ...data.sessions.map((s) => eventDateTime(s.start_time).slice(0, 10)),
-    ]),
-  ].sort();
+  const dates = new Set(data.eventDays.map((d) => d.date));
+  for (const session of data.sessions) {
+    const start = activityTimestamp(session.start_time);
+    const end = activityTimestamp(session.end_time);
+    for (let day = jstMidnight(start); day < end; day += dayLengthMs) {
+      dates.add(dateAtMidnight(day));
+    }
+  }
+  return [...dates].sort();
+}
+
+function indexDuties(
+  data: AttendanceData,
+  {
+    midnight: selectedMidnight,
+    staffId,
+  }: { midnight?: number; staffId?: number } = {},
+) {
+  const staffBySession = new Map<number, number[]>();
+  for (const { session_id, staff_id } of data.assignments) {
+    if (staffId !== undefined && staff_id !== staffId) continue;
+    const assigned = staffBySession.get(session_id) ?? [];
+    assigned.push(staff_id);
+    staffBySession.set(session_id, assigned);
+  }
+  const days = new Map<number, DayDuties>();
+  for (const session of data.sessions) {
+    const assigned = staffBySession.get(session.id) ?? [];
+    if (session.required_staff !== -1 && !assigned.length) continue;
+    const start = activityTimestamp(session.start_time);
+    const end = activityTimestamp(session.end_time);
+    const first = selectedMidnight ?? jstMidnight(start);
+    const last =
+      selectedMidnight === undefined ? end : Math.min(end, first + dayLengthMs);
+    for (let midnight = first; midnight < last; midnight += dayLengthMs) {
+      const startMs = Math.max(0, start - midnight);
+      const endMs = Math.min(dayLengthMs, end - midnight);
+      if (!(startMs < endMs)) continue;
+      const day: DayDuties = days.get(midnight) ?? {
+        allHands: [],
+        assignments: new Map<number, ClippedDuty[]>(),
+      };
+      days.set(midnight, day);
+      const duty = { session, title: session.title, startMs, endMs };
+      if (session.required_staff === -1) {
+        day.allHands.push(duty);
+      } else {
+        for (const id of assigned) {
+          const list = day.assignments.get(id) ?? [];
+          list.push(duty);
+          day.assignments.set(id, list);
+        }
+      }
+    }
+  }
+  return days;
+}
+
+function dayAvailability(
+  ranges: ReturnType<typeof rangesOnDay>,
+): StaffDailyAttendance["availability"] {
+  if (ranges.available.length) return "available";
+  if (
+    ranges.unavailable.length === 1 &&
+    ranges.unavailable[0].start === 0 &&
+    ranges.unavailable[0].end === dayLengthMs
+  )
+    return "absent";
+  return "unanswered";
+}
+
+function memberDuties(
+  day: DayDuties | undefined,
+  staffId: number,
+  ranges: ReturnType<typeof rangesOnDay>,
+) {
+  const individual = day?.assignments.get(staffId) ?? [];
+  const availability = dayAvailability(ranges);
+  const unansweredWithShift =
+    availability === "unanswered" && individual.length > 0;
+  const participating = availability === "available" || unansweredWithShift;
+  const shifts = [...individual];
+  if (participating && day) {
+    for (const duty of day.allHands) {
+      if (!ranges.available.length) {
+        shifts.push(duty);
+        continue;
+      }
+      for (const window of ranges.available) {
+        const startMs = Math.max(duty.startMs, window.start);
+        const endMs = Math.min(duty.endMs, window.end);
+        if (startMs < endMs) shifts.push({ ...duty, startMs, endMs });
+      }
+    }
+  }
+  return { shifts, availability, unansweredWithShift, participating };
+}
+
+function spansOnDay(day: DayDuties, date: string, staff: Staff) {
+  return day.allHands.length
+    ? memberDuties(day, staff.id, rangesOnDay(date, staff.availabilities))
+        .shifts
+    : (day.assignments.get(staff.id) ?? []);
+}
+
+type WorkHours = ReturnType<typeof summarizeWorkHours>;
+
+function totalForStaff(
+  days: Map<number, DayDuties>,
+  staff: Staff,
+  byDay?: Map<string, WorkHours>,
+) {
+  const spans: { title: string; startMs: number; endMs: number }[] = [];
+  for (const [midnight, duties] of days) {
+    if (!duties.allHands.length && !duties.assignments.has(staff.id)) continue;
+    const date = dateAtMidnight(midnight);
+    const shifts = spansOnDay(duties, date, staff);
+    byDay?.set(date, summarizeWorkHours(shifts));
+    for (const { title, startMs, endMs } of shifts)
+      spans.push({
+        title,
+        startMs: midnight + startMs,
+        endMs: midnight + endMs,
+      });
+  }
+  // Round once for the full event, including duties split at midnight.
+  return summarizeWorkHours(spans);
+}
+
+export function memberWorkHours(data: AttendanceData) {
+  const days = indexDuties(data);
+  return new Map(
+    data.staffs.map((staff) => [staff.id, totalForStaff(days, staff)]),
+  );
+}
+
+export function memberDailyWorkHours(
+  data: AttendanceData,
+  staffId: number | null,
+) {
+  const byDay = new Map<string, WorkHours>();
+  const staff = data.staffs.find((person) => person.id === staffId);
+  if (!staff) return { byDay, total: { workMinutes: 0, freeMinutes: 0 } };
+  for (const date of dailyAttendanceDates(data))
+    byDay.set(date, { workMinutes: 0, freeMinutes: 0 });
+  const days = indexDuties(data, { staffId: staff.id });
+  return { byDay, total: totalForStaff(days, staff, byDay) };
 }
 
 export function buildDailyAttendance(
-  data: Pick<Schedule, "eventDays" | "sessions" | "staffs" | "assignments">,
+  data: AttendanceData,
   date: string,
 ): DailyAttendanceView {
   const days = activityDays(data.sessions, data.eventDays);
@@ -366,44 +533,16 @@ export function buildDailyAttendance(
   const meetingPlace = matchedDay?.meetingPlace ?? "";
   const midnight = Date.parse(date + "T00:00:00+09:00");
 
-  const sessionsById = new Map(data.sessions.map((s) => [s.id, s]));
-  const assignmentsByStaff = new Map<number, number[]>();
-  for (const a of data.assignments) {
-    const list = assignmentsByStaff.get(a.staff_id) ?? [];
-    list.push(a.session_id);
-    assignmentsByStaff.set(a.staff_id, list);
-  }
-
-  const dayAllHands = data.sessions.flatMap((s) => {
-    if (s.required_staff !== -1) return [];
-    const startMs = Math.max(0, activityTimestamp(s.start_time) - midnight);
-    const endMs = Math.min(
-      dayLengthMs,
-      activityTimestamp(s.end_time) - midnight,
-    );
-    return startMs < endMs
-      ? [
-          {
-            sessionId: s.id,
-            title: s.title,
-            roomName: s.room?.name ?? "",
-            startMs,
-            endMs,
-          },
-        ]
-      : [];
-  });
-
+  const duties = indexDuties(data, { midnight }).get(midnight);
   const rows: StaffDailyAttendance[] = data.staffs.map((staff) => {
     const dayRanges = rangesOnDay(date, staff.availabilities);
     const rawWindows = dayRanges.available;
-    const isAbsent =
-      !rawWindows.length &&
-      dayRanges.unavailable.length === 1 &&
-      dayRanges.unavailable[0].start === 0 &&
-      dayRanges.unavailable[0].end === dayLengthMs;
-    const availability: "available" | "absent" | "unanswered" =
-      rawWindows.length > 0 ? "available" : isAbsent ? "absent" : "unanswered";
+    const {
+      shifts: spans,
+      availability,
+      unansweredWithShift,
+      participating,
+    } = memberDuties(duties, staff.id, dayRanges);
 
     const baseWindows: TimeWindow[] = rawWindows.map((w) => ({
       start: offsetClock(w.start),
@@ -425,83 +564,32 @@ export function buildDailyAttendance(
         (idx === rawWindows.length - 1 && presence.early),
     }));
 
-    const individualShifts: StaffDailyAttendance["shifts"] = [];
-    for (const sessionId of assignmentsByStaff.get(staff.id) ?? []) {
-      const s = sessionsById.get(sessionId);
-      if (!s || s.required_staff === -1) continue;
-      const startMs = Math.max(0, activityTimestamp(s.start_time) - midnight);
-      const endMs = Math.min(
-        dayLengthMs,
-        activityTimestamp(s.end_time) - midnight,
-      );
-      if (startMs >= endMs) continue;
-      individualShifts.push({
-        sessionId: s.id,
-        title: s.title,
-        roomName: s.room?.name ?? "",
+    const shifts = spans
+      .map(({ session, title, startMs, endMs }) => ({
+        sessionId: session.id,
+        title,
+        roomName: session.room?.name ?? "",
         start: offsetClock(startMs),
         end: offsetClock(endMs),
         startMs,
         endMs,
-        allHands: false,
-        outOfHours: !withinAvailability(
-          staff.availabilities,
-          s.start_time,
-          s.end_time,
-        ),
-      });
-    }
-
-    const unansweredWithShift =
-      availability === "unanswered" && individualShifts.length > 0;
-    const participating = availability === "available" || unansweredWithShift;
-
-    const allHandsForStaff: StaffDailyAttendance["shifts"] = [];
-    if (participating) {
-      for (const ah of dayAllHands) {
-        if (windows.length > 0) {
-          for (const w of windows) {
-            const startMs = Math.max(ah.startMs, w.startMs);
-            const endMs = Math.min(ah.endMs, w.endMs);
-            if (startMs < endMs) {
-              allHandsForStaff.push({
-                sessionId: ah.sessionId,
-                title: ah.title,
-                roomName: ah.roomName,
-                start: offsetClock(startMs),
-                end: offsetClock(endMs),
-                startMs,
-                endMs,
-                allHands: true,
-                outOfHours: false,
-              });
-            }
-          }
-        } else {
-          allHandsForStaff.push({
-            sessionId: ah.sessionId,
-            title: ah.title,
-            roomName: ah.roomName,
-            start: offsetClock(ah.startMs),
-            end: offsetClock(ah.endMs),
-            startMs: ah.startMs,
-            endMs: ah.endMs,
-            allHands: true,
-            outOfHours: false,
-          });
-        }
-      }
-    }
-
-    const shifts = [...individualShifts, ...allHandsForStaff].sort(
-      (a, b) => a.startMs - b.startMs || a.endMs - b.endMs,
-    );
+        allHands: session.required_staff === -1,
+        outOfHours:
+          session.required_staff !== -1 &&
+          !withinAvailability(
+            staff.availabilities,
+            session.start_time,
+            session.end_time,
+          ),
+      }))
+      .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 
     return {
       staff,
       availability,
       participating,
       unansweredWithShift,
+      ...summarizeWorkHours(shifts),
       presence,
       windows,
       shifts,
