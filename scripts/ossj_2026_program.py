@@ -111,7 +111,7 @@ def calendar_events(calendar):
             event = None
         elif event is not None:
             key, _, value = line.partition(":")
-            if key in ("UID", "SUMMARY", "DESCRIPTION", "DTSTART", "DTEND", "LOCATION", "CATEGORIES", "URL"):
+            if key in ("UID", "SUMMARY", "DESCRIPTION", "DTSTART", "DTEND", "LOCATION", "CATEGORIES", "URL", "STATUS"):
                 event[key] = re.sub(
                     r"\\([nN,;\\])",
                     lambda m: "\n" if m[1].lower() == "n" else m[1],
@@ -210,6 +210,8 @@ def joint_program(sources):
                 "description": event.get("DESCRIPTION", "").strip(),
                 "start_time": start,
                 "end_time": end,
+                "official_start_time": start,
+                "official_end_time": end,
                 "group_id": None,
                 "kind": "program",
                 "program_format": program_format(provider, track, event["SUMMARY"]),

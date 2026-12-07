@@ -39,6 +39,32 @@ cd web
 node --import tsx scripts/import-ossj-speakers.ts ../backups/ossj-2026-program.zip
 ```
 
+### 既存の担当表に公式の講演時刻を反映する
+
+管理画面からイベントのバックアップ ZIP（バージョン6または7）を取得し、`local-data/` に置きます。公式時刻はシフトの勤務時刻とは別の項目に保存します。更新した時刻と、確認済みの講演の組み合わせは次回のバックアップ・復元にも引き継がれます。
+
+公式カレンダーを `local-data/calendars/<公式ホスト名>/all.ics` に用意し、次のコマンドで更新予定件数と要確認のセッションIDを確認します。OSS Japan と ONE Summit Japan の両方のファイルを使います。公式サイトから直接取得する場合は `--source-dir local-data/calendars` を `--fetch` に置き換えてください。
+
+```sh
+uv run python -m scripts.refresh_official_session_times local-data/backup.zip --source-dir local-data/calendars
+```
+
+通常は開催元と公式UID、講演名が一致する枠を更新します。複数講演をまとめた担当や名称を変更した枠は公式日程を確認し、手元の JSON ファイルで対象を指定します。以下の値は形式を示す架空の例です。`anchor_uid` は担当枠に登録済みの正規UID、`title` は現在の担当名、`member_uids` は同じ開催元の公式カレンダーから確認したUIDです。登録した複数講演の最初の開始と最後の終了が公式時間になります。公式日程から消えた講演や中止の講演は要確認として扱い、保存済みの値を維持します。
+
+```json
+[{"provider":"ossjapan2026.sched.com","anchor_uid":"example-anchor","title":"サンプル担当","member_uids":["example-anchor","example-next"]}]
+```
+
+次の例では、元の ZIP を残したまま、写真などを引き継ぐ新しい ZIP と、運用中の D1 に適用できる差分 SQL を出力します。確認済みの対応表がなければ `--bundles` を省略できます。片方の出力だけが必要な場合は `--output` または `--sql` のいずれかを指定します。
+
+```sh
+uv run python -m scripts.refresh_official_session_times local-data/backup.zip \
+  --source-dir local-data/calendars --bundles local-data/bundles.json \
+  --output local-data/updated.zip --sql local-data/official-hours.d1.sql
+```
+
+運用中の DB にはマイグレーション `0012_official_session_hours.sql` の適用後に、対象の環境と生成した SQL を確認して `wrangler d1 execute DB --remote --file=…` で反映できます。SQL は開催元・正規UID・担当名・勤務時刻・更新前の公式情報を照合します。別の編集が入った枠はスキップするので、新しいバックアップから再確認してください。カレンダー・対応表・出力 ZIP・SQL は `local-data/` など Git 管理外に保管します。
+
 ### 主な機能
 
 メニューの「メンバー稼働状況」から、ログインしたメンバー全員が日別の参加予定、在席時間、担当シフトと空き時間を確認できます。

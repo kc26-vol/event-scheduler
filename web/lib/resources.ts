@@ -6,6 +6,7 @@ import {
 import {
   check,
   eventTalkTimes,
+  officialEventUids,
   HttpError,
   insert,
   write,
@@ -64,7 +65,7 @@ export const columns = {
   session_external_ids: "session_id provider external_id is_canonical",
   venue_maps: "title image order",
   sessions:
-    "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time room_id required_staff kind program_format category english_required required_english_staff group_id",
+    "title description notes speaker speaker_kana speaker_photo speaker_org speaker_title speaker_profile start_time end_time official_start_time official_end_time official_event_uids room_id required_staff kind program_format category english_required required_english_staff group_id",
   staffs:
     "name slack_name photo bio english_ok role max_hours experience_count emergency_contact",
   lt_talks:
@@ -110,6 +111,15 @@ export function fields(table: Table, body: Record<string, unknown>): Row {
         "枠の種類を確認してください",
       );
       row.kind = value;
+    } else if (key === "official_event_uids") {
+      const uids = officialEventUids(value);
+      row[key] = uids.length ? JSON.stringify(uids) : null;
+    } else if (key === "official_start_time" || key === "official_end_time") {
+      check(
+        value === null || typeof value === "string",
+        "公式の講演時刻を確認してください",
+      );
+      row[key] = value;
     } else if (key === "role" && Array.isArray(value))
       row.role = value.map(String).join(",");
     else if (
@@ -149,6 +159,17 @@ export function fields(table: Table, body: Record<string, unknown>): Row {
       check(typeof value === "string", "文字列を入力してください");
       row[key] = value;
     }
+  }
+  if ("official_start_time" in row || "official_end_time" in row) {
+    const start = row.official_start_time;
+    const end = row.official_end_time;
+    check(
+      (start === null && end === null) ||
+        (typeof start === "string" &&
+          typeof end === "string" &&
+          activityTimestamp(start) < activityTimestamp(end)),
+      "公式の開始時刻と終了時刻を両方指定してください",
+    );
   }
   return row;
 }

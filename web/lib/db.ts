@@ -135,6 +135,21 @@ const assignmentSettingKeys = [
   builtinSessionRoleSetting,
 ] as const;
 
+export function officialEventUids(value: unknown): string[] {
+  if (value == null) return [];
+  check(
+    Array.isArray(value) &&
+      value.every((uid) => typeof uid === "string" && uid.trim()),
+    "公式イベントのUIDは空でない文字列の配列で指定してください",
+  );
+  const uids = value.map((uid: string) => uid.trim());
+  check(
+    new Set(uids).size === uids.length,
+    "公式イベントのUIDが重複しています",
+  );
+  return uids;
+}
+
 export function view(
   rows: Rows,
   times: "event" | "stored" = "event",
@@ -164,25 +179,34 @@ export function view(
     externalIds.set(sessionId, keys);
   }
   const sessions: Session[] = rows.sessions
-    .map(
-      ({ speakers_json, ...r }) =>
-        ({
-          ...r,
-          external_ids: externalIds.get(Number(r.id)) ?? [],
-          start_time: sessionTime(String(r.start_time)),
-          end_time: sessionTime(String(r.end_time)),
-          room: roomMap.get(Number(r.room_id)) ?? null,
-          required_english_staff: requiredEnglishStaff(r),
-          english_required: requiredEnglishStaff(r) > 0,
-          speakers: JSON.parse(String(speakers_json ?? "[]")),
-          lt_talks: rows.lt_talks
-            .filter((t) => t.session_id === r.id)
-            .map((t) => (times === "stored" ? t : eventTalkTimes(t)))
-            .sort(
-              (a, b) => Number(a.order) - Number(b.order),
-            ) as unknown as LTTalk[],
-        }) as Session,
-    )
+    .map(({ speakers_json, ...r }) => {
+      const official =
+        typeof r.official_start_time === "string" &&
+        typeof r.official_end_time === "string"
+          ? { start: r.official_start_time, end: r.official_end_time }
+          : null;
+      return {
+        ...r,
+        external_ids: externalIds.get(Number(r.id)) ?? [],
+        start_time: sessionTime(String(r.start_time)),
+        end_time: sessionTime(String(r.end_time)),
+        official_start_time: official ? sessionTime(official.start) : null,
+        official_end_time: official ? sessionTime(official.end) : null,
+        official_event_uids: r.official_event_uids == null
+          ? []
+          : officialEventUids(JSON.parse(String(r.official_event_uids))),
+        room: roomMap.get(Number(r.room_id)) ?? null,
+        required_english_staff: requiredEnglishStaff(r),
+        english_required: requiredEnglishStaff(r) > 0,
+        speakers: JSON.parse(String(speakers_json ?? "[]")),
+        lt_talks: rows.lt_talks
+          .filter((t) => t.session_id === r.id)
+          .map((t) => (times === "stored" ? t : eventTalkTimes(t)))
+          .sort(
+            (a, b) => Number(a.order) - Number(b.order),
+          ) as unknown as LTTalk[],
+      } as Session;
+    })
     .sort((a, b) => startKey(a).localeCompare(startKey(b)));
   const bySession = new Map(sessions.map((s) => [s.id, s]));
   const config = settings(rows.app_settings);

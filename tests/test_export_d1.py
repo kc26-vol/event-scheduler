@@ -45,7 +45,11 @@ def test_current_event_round_trip(tmp_path):
             INSERT INTO login_accounts(email,role,staff_id) VALUES('sample@example.test','staff',27);
         """)
         note = "quoted 'schedule'\nline\x00end"
-        db.execute("UPDATE sessions SET notes=?,program_format='talk' WHERE id=32", (note,))
+        db.execute(
+            "UPDATE sessions SET notes=?,program_format='talk',official_start_time=?,official_end_time=?,"
+            "official_event_uids=? WHERE id=32",
+            (note, "2030-05-10T02:00", "2030-05-10T02:20", json.dumps(["example-opening", "example-talk"])),
+        )
     export(source, output)
     assert stat.S_IMODE(output.stat().st_mode) == 0o600
     with sqlite3.connect(":memory:") as restored, sqlite3.connect(source) as original:
@@ -140,9 +144,30 @@ def test_event_without_english_levels_or_program_formats_keeps_its_original_data
         assert restored.execute("SELECT english_ok,english_level FROM staffs ORDER BY id").fetchall() == [
             (1, None), (0, None)
         ]
-        assert restored.execute("SELECT kind,program_format FROM sessions ORDER BY id").fetchall() == [
-            ("program", "other"), ("volunteer", "other"),
+        assert restored.execute(
+            "SELECT kind,program_format,official_start_time,official_end_time,official_event_uids FROM sessions ORDER BY id"
+        ).fetchall() == [
+            ("program", "other", None, None, None), ("volunteer", "other", None, None, None),
         ]
+
+
+def test_official_times_without_a_source_uid_list_are_preserved(tmp_path):
+    source, output = tmp_path / "previous.sqlite", tmp_path / "current.sql"
+    with sqlite3.connect(source) as db:
+        create_current_schema(db)
+        db.execute("ALTER TABLE sessions DROP COLUMN official_event_uids")
+        db.execute("INSERT INTO rooms(id,name,capacity) VALUES(1,'Example venue',10)")
+        db.execute(
+            "INSERT INTO sessions(title,speaker,room_id,start_time,end_time,official_start_time,official_end_time) "
+            "VALUES('Example','',1,'2030-05-10T08:00','2030-05-10T09:00','2030-05-10T08:10','2030-05-10T08:40')"
+        )
+    export(source, output)
+    with sqlite3.connect(":memory:") as restored:
+        create_current_schema(restored)
+        restored.executescript(output.read_text())
+        assert restored.execute("SELECT official_start_time,official_end_time,official_event_uids FROM sessions").fetchone() == (
+            "2030-05-10T08:10", "2030-05-10T08:40", None,
+        )
 
 
 @pytest.mark.parametrize(("kind", "format_value"), [("program", "unknown"), ("volunteer", "keynote")])
