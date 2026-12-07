@@ -5,12 +5,18 @@ import { api, shortTime } from "./client";
 export function useDutyClock() {
   const [now, setNow] = useState(0);
   useEffect(() => {
-    const tick = () => setNow(Date.now());
+    let timer: number;
+    const tick = () => {
+      window.clearTimeout(timer);
+      const instant = Date.now();
+      setNow(instant);
+      // Align updates to the timetable's wall clock even when opened mid-minute.
+      timer = window.setTimeout(tick, 30_000 - (instant % 30_000));
+    };
     tick();
-    const timer = window.setInterval(tick, 30000);
     document.addEventListener("visibilitychange", tick);
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", tick);
     };
   }, []);
