@@ -94,7 +94,7 @@ test("email and linked providers issue fixed three-week sessions with matching o
   }
 });
 
-test("local sign-in prints a single-use link without sending email", async (t) => {
+test("local sign-in prints a single-use link and code without sending email", async (t) => {
   const env = { ...(await scheduler(t)), APP_ORIGIN: "http://localhost:3000" };
   const email = "admin@example.test";
   await seedLocalAdmin(env.DB, email);
@@ -111,7 +111,11 @@ test("local sign-in prints a single-use link without sending email", async (t) =
     await request(local, "/auth/register", "POST", {
       email: "unknown@example.test",
     });
-    assert.equal(info.mock.callCount(), 1);
+    assert.equal(info.mock.callCount(), 2);
+    assert.match(
+      info.mock.calls[1].arguments[0],
+      /^Local sign-in code: [0-9]{4} [0-9]{4}$/,
+    );
     const [line] = info.mock.calls[0].arguments;
     const token =
       /^Local sign-in link: http:\/\/localhost:3000\/login#token=(\S+)$/.exec(

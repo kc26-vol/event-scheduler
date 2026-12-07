@@ -1,6 +1,6 @@
 // Playwright webServer. Each run owns a new local D1, R2 and set of browser sessions.
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { once } from "node:events";
 import {
   access,
@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { visualFixtureOrigin } from "./visual-origin.mjs";
+import { emailCodeVerifier } from "../lib/email-login-code.ts";
+import { loginEmail } from "../lib/login-email.ts";
 
 const web = fileURLToPath(new URL("../", import.meta.url));
 const origin = visualFixtureOrigin();
@@ -66,6 +68,11 @@ const identities = [
   { file: "admin-preview", account: 2 },
   { file: "member-editor", account: 5 },
   { file: "rated-editor", account: 6 },
+];
+const inboxes = [
+  ["desktop", "staff@example.test"],
+  ["mobile", "editor@example.test"],
+  ["mobile-webkit", "rated-editor@example.test"],
 ];
 const digest = (s) => createHash("sha256").update(s).digest("hex");
 
@@ -127,6 +134,22 @@ try {
       mode: 0o600,
     });
   }
+  // Each browser redeems its own synthetic inbox code against the real Worker.
+  for (const [project, email] of inboxes) {
+    const raw = randomBytes(32).toString("hex");
+    const tokenHash = digest(raw);
+    const code = "0" + randomInt(10_000_000).toString().padStart(7, "0");
+    const verifier = await emailCodeVerifier(email, tokenHash, code);
+    sql.push(`INSERT INTO login_links(token_hash,account_id,email,sent_at,expires_at,code_verifier)
+      SELECT '${tokenHash}',account_id,email,unixepoch(),${expires},'${verifier}'
+      FROM login_account_emails WHERE email='${email}';`);
+    const { html } = loginEmail(origin.origin + "/login#token=" + raw, code);
+    await writeFile(
+      join(auth, project + "-inbox.json"),
+      JSON.stringify({ email, html }),
+      { mode: 0o600 },
+    );
+  }
   const file = join(state, "fixture.sql");
   await writeFile(file, sql.join("\n"), { mode: 0o600 });
   await wrangler(["d1", "execute", "DB", "--file", file]);
@@ -165,10 +188,10 @@ try {
 } catch (error) {
   if (!abort.signal.aborted) throw error;
 } finally {
-  await Promise.all(
-    identities.map(({ file }) =>
-      rm(join(auth, file + ".json"), { force: true }),
-    ),
-  );
+  const authFiles = [
+    ...identities.map(({ file }) => file),
+    ...inboxes.map(([project]) => project + "-inbox"),
+  ];
+  await Promise.all(authFiles.map((file) => rm(join(auth, file + ".json"), { force: true })));
   await rm(state, { recursive: true, force: true });
 }

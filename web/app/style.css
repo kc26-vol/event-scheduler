@@ -568,7 +568,17 @@ figure img {
   min-height: 2.9rem;
   font-weight: 600;
 }
-.auth-email-start:hover {
+.auth-card .auth-code {
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.15em;
+}
+.auth-email-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.auth-email-start:enabled:hover {
   background: var(--primary-hover);
 }
 .auth-methods {
