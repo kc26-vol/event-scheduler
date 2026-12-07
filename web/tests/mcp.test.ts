@@ -133,6 +133,24 @@ test("ChatGPT OAuth, staging, immutable reviews and browser-only atomic Apply", 
       .status,
     400,
   );
+  const prodRedirect =
+    "https://chat.shion1305.com/oauth/clients/mcp:lfstaff-prod/callback";
+  for (const [connectionId, allowed, rejected] of [
+    ["lfstaff-prod", prodRedirect, webRedirect],
+    ["lfstaff-stg", webRedirect, prodRedirect],
+  ] as const) {
+    for (const redirectUri of [allowed, rejected]) {
+      webQuery.set("redirect_uri", redirectUri);
+      const response = await handle(
+        new Request(origin + "/oauth/authorize?" + webQuery, {
+          headers: { cookie: admin },
+        }),
+        { ...env, MCP_OPENWEBUI_CONNECTION_ID: connectionId },
+        ["oauth", "authorize"],
+      );
+      assert.equal(response.status, redirectUri === allowed ? 200 : 400);
+    }
+  }
   webQuery.set("redirect_uri", webRedirect);
   const webAuth = "/oauth/authorize?" + webQuery;
   assert.equal(

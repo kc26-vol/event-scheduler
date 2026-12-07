@@ -17,8 +17,7 @@ export function mcpClients(env: Bindings) {
       id: "event-scheduler-openwebui",
       name: "Open WebUI",
       secret: env.MCP_OPENWEBUI_CLIENT_SECRET,
-      callback:
-        "https://chat.shion1305.com/oauth/clients/mcp:lfstaff-stg/callback",
+      callback: `https://chat.shion1305.com/oauth/clients/mcp:${env.MCP_OPENWEBUI_CONNECTION_ID ?? "lfstaff-stg"}/callback`,
     },
   ].filter((client) => client.secret);
 }

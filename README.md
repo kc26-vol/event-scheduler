@@ -262,17 +262,17 @@ MIT
 3. 管理者としてログインし「接続を許可する」を選択します。接続は認可コードと PKCE を使用します。コールバックは `https://chatgpt.com/connector_platform_oauth_redirect` です。
 4. 例として「明日の9時から12時まで受付枠を1時間ずつ作り、各枠に2人ずつ配置して」と依頼します。新規枠は `create_session` の `kind: "volunteer"` で作成し、担当者を指定するときは `staff_ids`、残りの必要人数を自動で埋めるときは `auto_fill: true` を指定します。既存枠の空きは `fill_shift` で補えます。枠と具体的な担当者を一つの案に保存し、人数が足りない枠は確認画面に表示します。適用後は同じ会話で変更案の状態を確認できます。
 
-### Open WebUI からステージングの変更案を作成する
+### Open WebUI から変更案を作成する
 
-運営メンバーは `chat.shion1305.com` に Keycloak でサインインし、ステージングのスケジューラー管理者として自分の MCP 接続を認可します。利用者ごとに `schedule:stage` を付与します。反映にはレビューリンクから管理者の Apply が必要です。
+運営メンバーは `chat.shion1305.com` に Keycloak でサインインし、接続先の環境のスケジューラー管理者として自分の MCP 接続を認可します。利用者ごとに `schedule:stage` を付与します。反映にはレビューリンクから管理者の Apply が必要です。
 
-ステージングの GitHub Environment に `MCP_OPENWEBUI_CLIENT_SECRET` を設定してデプロイします。Open WebUI 0.13 の管理画面では MCP (Streamable HTTP) と OAuth 2.1 (Static) を選択します。
+接続先の GitHub Environment に Open WebUI と同じ `MCP_OPENWEBUI_CLIENT_SECRET` を設定してデプロイします。Open WebUI 0.13 の管理画面では MCP (Streamable HTTP) と OAuth 2.1 (Static) を選択します。
 
-| 設定 | 値 |
-| --- | --- |
-| MCP URL | `https://stg.lfstaff.shion.dev/mcp` |
-| Connection ID | `lfstaff-stg` |
-| OAuth Client ID | `event-scheduler-openwebui` |
-| Redirect URI | `https://chat.shion1305.com/oauth/clients/mcp:lfstaff-stg/callback` |
+| 設定 | Staging | Production |
+| --- | --- | --- |
+| MCP URL | `https://stg.lfstaff.shion.dev/mcp` | `https://lfstaff.shion.dev/mcp` |
+| Connection ID | `lfstaff-stg` | `lfstaff-prod` |
+| OAuth Client ID | `event-scheduler-openwebui` | `event-scheduler-openwebui` |
+| Redirect URI | `https://chat.shion1305.com/oauth/clients/mcp:lfstaff-stg/callback` | `https://chat.shion1305.com/oauth/clients/mcp:lfstaff-prod/callback` |
 
 Open WebUI の OIDC ログインとメンバー登録手順は [インスタンスの運用手順](https://github.com/Shion1305/k8s-GitOps/tree/main/openwebui) を参照してください。

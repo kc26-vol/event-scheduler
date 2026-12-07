@@ -110,6 +110,8 @@ export async function prepare(
     "https://" + name + "." + domain.subdomain + ".workers.dev";
   if (auth) {
     Object.assign(config, authBindings(auth, workersUrl));
+    config.vars.MCP_OPENWEBUI_CONNECTION_ID =
+      target === "production" ? "lfstaff-prod" : "lfstaff-stg";
     if (target === "staging") config.vars.DEVELOPMENT_ROLE_SWITCH = "1";
   }
   if (target === "staging") {
