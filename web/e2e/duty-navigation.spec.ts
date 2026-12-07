@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Schedule } from "../lib/db";
 import { test, expect } from "./fixture";
 
@@ -218,40 +218,113 @@ test(
   },
 );
 
+async function loadSameDayShifts(page: Page) {
+  const response = await page.request.get("/api/workspace");
+  await expect(response).toBeOK();
+  const data: Schedule = await response.json();
+  const start = Date.parse("2026-12-07T07:00:00+09:00");
+  // The first morning duties are on December 6 in UTC, but December 7 at the event.
+  const shiftAt = (id: number, time: number) => ({
+    ...data.sessions[0],
+    id,
+    title: `会場担当 ${id}`,
+    start_time: new Date(time).toISOString(),
+    end_time: new Date(time + 15 * 60000).toISOString(),
+    required_staff: 3,
+  });
+  data.sessions = [
+    shiftAt(99, start - 8 * 3600000),
+    ...Array.from({ length: 18 }, (_, i) =>
+      shiftAt(100 + i, start + i * 30 * 60000),
+    ),
+  ];
+  data.assignments = data.sessions.flatMap((session) =>
+    [1, 2, 4].map((staff_id) => ({
+      id: session.id * 10 + staff_id,
+      session_id: session.id,
+      staff_id,
+      role: "session",
+    })),
+  );
+  await page.route("**/api/workspace", (route) =>
+    route.fulfill({ json: data }),
+  );
+}
+
+async function expectFirstDuty(list: Locator, id: number) {
+  // Ignore a row when only a sliver remains above the anchored duty's date heading.
+  await expect
+    .poll(() =>
+      list.evaluate((region) => {
+        const top = region.getBoundingClientRect().top;
+        const first = Array.from(
+          region.querySelectorAll("article[data-duty]"),
+        ).find((row) => {
+          const bounds = row.getBoundingClientRect();
+          return bounds.top + bounds.height / 2 >= top;
+        });
+        return first?.getAttribute("data-duty");
+      }),
+    )
+    .toBe(String(id));
+}
+
+test(
+  "a direct member profile starts at the ongoing or next duty and restores the focal row after expanding",
+  { tag: ["@desktop", "@mobile", "@webkit"] },
+  async ({ page }) => {
+    await loadSameDayShifts(page);
+    const recent = page.getByRole("region", {
+      name: "直近の担当予定",
+      exact: true,
+    });
+    const list = recent.getByRole("region", {
+      name: "担当シフト一覧",
+      exact: true,
+    });
+    for (const [time, duty] of [
+      ["12:05", 110],
+      ["12:20", 111],
+    ] as const) {
+      await page.clock.setFixedTime(new Date(`2026-12-07T${time}:00+09:00`));
+      await page.goto("/members/4");
+      await expectFirstDuty(list, duty);
+      await expect(list.locator(`[data-duty="${duty}"]`)).toHaveAttribute(
+        "data-state",
+        duty === 110 ? "current" : "next",
+      );
+      await expect(list.locator('[data-duty="99"]')).toHaveCount(0);
+
+      await list.scrollIntoViewIfNeeded();
+      const background = await page.evaluate(() => window.scrollY);
+      await list.evaluate((region) => {
+        region.scrollTop = 0;
+      });
+      await expectFirstDuty(list, 100);
+      expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
+        background,
+        0,
+      );
+
+      await recent.getByRole("button", { name: "すべての担当を見る" }).click();
+      const all = page.getByRole("region", {
+        name: "すべての担当",
+        exact: true,
+      });
+      await expect(all.locator("article[data-duty]")).toHaveCount(19);
+      await expect(all.locator('[data-duty="99"]')).toHaveCount(1);
+      await all.getByRole("button", { name: "折りたたむ" }).click();
+      await expectFirstDuty(list, duty);
+      await expect(list.locator('[data-duty="99"]')).toHaveCount(0);
+    }
+  },
+);
+
 test(
   "a co-worker preview opens at the selected duty and scrolls independently through earlier duties that day",
   { tag: ["@desktop", "@mobile", "@webkit"] },
   async ({ page }) => {
-    const response = await page.request.get("/api/workspace");
-    await expect(response).toBeOK();
-    const data: Schedule = await response.json();
-    const start = Date.parse("2026-12-07T07:00:00+09:00");
-    // The first morning duties are on December 6 in UTC, but December 7 at the event.
-    const shiftAt = (id: number, time: number) => ({
-      ...data.sessions[0],
-      id,
-      title: `会場担当 ${id}`,
-      start_time: new Date(time).toISOString(),
-      end_time: new Date(time + 15 * 60000).toISOString(),
-      required_staff: 3,
-    });
-    data.sessions = [
-      shiftAt(99, start - 8 * 3600000),
-      ...Array.from({ length: 18 }, (_, i) =>
-        shiftAt(100 + i, start + i * 30 * 60000),
-      ),
-    ];
-    data.assignments = data.sessions.flatMap((session) =>
-      [1, 2, 4].map((staff_id) => ({
-        id: session.id * 10 + staff_id,
-        session_id: session.id,
-        staff_id,
-        role: "session",
-      })),
-    );
-    await page.route("**/api/workspace", (route) =>
-      route.fulfill({ json: data }),
-    );
+    await loadSameDayShifts(page);
     await page.clock.setFixedTime(new Date("2026-12-07T09:05:00+09:00"));
     await page.goto("/");
 
@@ -335,12 +408,14 @@ test(
 
     await chip.click();
     await expectAtFocal();
-    await member.getByRole("button", { name: "閉じる", exact: true }).click();
-    await expect(chip).toBeFocused();
-    expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(
-      background,
-      0,
-    );
+    await member.getByRole("link", { name: "プロフィール詳細を見る" }).click();
+    await expect(page).toHaveURL(/\/members\/4\?from=109$/);
+    const profileList = page.getByRole("region", {
+      name: "担当シフト一覧",
+      exact: true,
+    });
+    await expectFirstDuty(profileList, 109);
+    await expect(profileList.locator('[data-duty="99"]')).toHaveCount(0);
   },
 );
 
@@ -405,7 +480,7 @@ test(
     await expect(otherChip).toBeFocused();
     await otherChip.click();
     await other.getByRole("link", { name: "プロフィール詳細を見る" }).click();
-    await expect(page).toHaveURL(/\/members\/2$/);
+    await expect(page).toHaveURL(/\/members\/2\?from=3$/);
     await expect(
       page.getByRole("heading", { name: "検証 太郎", exact: true }),
     ).toBeVisible();
