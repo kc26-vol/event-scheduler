@@ -122,7 +122,7 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
   });
   await page.goto(proposal.review_url);
   const timetable = page.locator(".timetable");
-  const cards = timetable.locator("button[aria-controls='review-slot-detail']");
+  const cards = timetable.locator("button[data-change='true']");
   const filled = cards.filter({
     has: page.getByText("受付 1", { exact: true }),
   });
@@ -275,6 +275,95 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
   await expect(cards).toHaveCount(2);
   await expect(cards.first()).toContainText("↗ 移動元 · 13:00–13:30");
   await expect(cards.last()).toContainText("↘ 移動先 · 14:30–15:00");
+  const day = "2026-12-08T";
+  const session = {
+    type: "create_session",
+    kind: "program",
+    room_id: room.id,
+    required_staff: 0,
+    start_time: day + "08:00",
+  };
+  const original = await stage({
+    title: "時刻目盛りの確認用プログラム",
+    operations: [
+      { ...session, title: "Welcome Tea & Coffee", end_time: day + "09:00" },
+      {
+        ...session,
+        title: "Registration & Badge Pick-Up",
+        end_time: day + "17:20",
+      },
+    ],
+  });
+  await page.goto(original.review_url);
+  await page.getByRole("button", { name: "第1版を適用（全2件）" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "適用済み" }),
+  ).toBeVisible();
+  const overlay = await stage({
+    title: "開場前の会場対応",
+    operations: [
+      {
+        ...session,
+        kind: "volunteer",
+        title: "会場対応｜Welcome Tea & Coffee",
+        start_time: day + "07:55",
+        end_time: day + "09:00",
+        required_staff: 1,
+      },
+    ],
+  });
+  await page.goto(overlay.review_url);
+  const shift = cards.first();
+  const tea = timetable.getByRole("button", {
+    name: /^08:00–09:00 Welcome Tea/,
+  });
+  const registration = timetable.getByRole("button", {
+    name: /^08:00–17:20 Registration/,
+  });
+  const tick = async (time: string) =>
+    (await timetable.getByText(time, { exact: true }).boundingBox())!.y;
+  const start = await tick("08:00");
+  const step = (await tick("08:30")) - start;
+  expect(step).toBeGreaterThan(0);
+  expect(await timetable.getByText("07:55", { exact: true }).count()).toBe(0);
+  for (const [card, offset, duration] of [
+    [shift, -5, 65],
+    [tea, 0, 60],
+    [registration, 0, 560],
+  ] as const) {
+    const rect = (await card.boundingBox())!;
+    expect(Math.abs(rect.y - (start + (step * offset) / 30))).toBeLessThan(1);
+    expect(Math.abs(rect.height - (step * duration) / 30)).toBeLessThan(1);
+  }
+  const boxes = await Promise.all(
+    [shift, tea, registration].map((card) => card.boundingBox()),
+  );
+  boxes.sort((a, b) => a!.x - b!.x);
+  expect(boxes[0]!.x + boxes[0]!.width).toBeLessThanOrEqual(boxes[1]!.x);
+  expect(boxes[1]!.x + boxes[1]!.width).toBeLessThanOrEqual(boxes[2]!.x);
+  await shift.click();
+  await expect(inspector).toContainText("07:55–09:00");
+  await expect(
+    inspector.getByRole("button", { name: "固定を解除" }),
+  ).toBeVisible();
+  await tea.click();
+  await expect(inspector).toContainText("既存の枠（変更なし）");
+  await expect(inspector).toContainText("08:00–09:00");
+  const programs = (await (await page.request.get("/api/sessions")).json()) as {
+    id: number;
+    room_id: number;
+    title: string;
+  }[];
+  for (const item of programs.filter(
+    (s) =>
+      s.room_id === room.id &&
+      ["Welcome Tea & Coffee", "Registration & Badge Pick-Up"].includes(
+        s.title,
+      ),
+  ))
+    await expect(
+      await page.request.delete("/api/sessions/" + item.id),
+    ).toBeOK();
   for (const slot of created)
     await expect(
       await page.request.delete("/api/sessions/" + slot.id),
