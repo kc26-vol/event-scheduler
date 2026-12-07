@@ -178,3 +178,36 @@
     padding: 0.5rem 0.45rem 0.5rem 0.25rem;
   }
 }
+
+.talks {
+  margin-block-start: 0.5rem;
+  font-size: 0.8rem;
+}
+.talks strong {
+  color: var(--muted);
+}
+.talks ul {
+  margin: 0.2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.talks li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.5rem;
+  padding-block: 0.15rem;
+}
+.talks time {
+  font-variant-numeric: tabular-nums;
+}
+.talks :is(button, a) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary-ink);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
