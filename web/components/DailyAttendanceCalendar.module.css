@@ -539,3 +539,90 @@ button.shiftBlock:hover {
     font-size: 0.64rem;
   }
 }
+
+.viewSwitch {
+  display: inline-flex;
+  max-width: 100%;
+  margin-bottom: 1rem;
+  padding: 0.15rem;
+  gap: 0.15rem;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.viewSwitch button {
+  padding: 0.38rem 0.8rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.viewSwitch button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.hoursNote {
+  max-width: 62rem;
+  margin: 0.35rem 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.hoursScroll {
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+}
+
+.hoursTable {
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.hoursTable :is(th, td) {
+  padding: 0.38rem clamp(0.35rem, 1.5vw, 1.1rem);
+  border: 0;
+  border-bottom: 1px solid var(--outline);
+}
+
+.hoursTable thead th {
+  background: var(--surface-tint);
+  font-size: 0.78rem;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.hoursTable th[rowspan],
+.hoursTable th[scope="row"] {
+  position: sticky;
+  left: 0;
+  min-width: 7rem;
+  max-width: 14rem;
+  text-align: left;
+}
+
+.hoursTable th[scope="row"] {
+  background: var(--surface);
+}
+
+.hoursTable th[scope="colgroup"],
+.hoursTable thead tr:nth-child(2) th:nth-child(odd),
+.hoursTable tbody td:nth-child(even) {
+  border-left: 1px solid var(--outline);
+}
+
+.hoursTable tbody td {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.hoursTable tbody tr:last-child > * {
+  border-bottom: 0;
+}

@@ -39,6 +39,10 @@ export function durationLabel(minutes: number) {
   );
 }
 
+export function workHoursLabel(hours?: { workMinutes: number; freeMinutes: number }) {
+  return `稼働 ${durationLabel(hours?.workMinutes ?? 0)} · Free ${durationLabel(hours?.freeMinutes ?? 0)}`;
+}
+
 export function untilDuty(session: DutySlot, now: number) {
   const minutes = Math.ceil(
     (activityTimestamp(session.start_time) - now) / 60000,

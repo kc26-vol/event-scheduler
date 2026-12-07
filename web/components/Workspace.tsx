@@ -497,7 +497,7 @@ export default function Workspace({
                     now={now}
                     open={setDetail}
                     room={roster}
-                    staffId={staffId}
+                    staffId={roster ? staffId : viewing?.id ?? null}
                     autoFocus={roster}
                     initialDate={params.get("date")}
                     from={roster ? Number(params.get("from")) : undefined}

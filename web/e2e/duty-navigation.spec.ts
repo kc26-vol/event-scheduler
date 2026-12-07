@@ -100,7 +100,7 @@ test(
     await expect(current).toBeInViewport();
     await expect(next).toHaveAttribute("data-state", "next");
     await expect(home.getByText("空き 30分")).toBeVisible();
-    await expect(home.getByText(/2件.*計.*1時間50分/)).toBeVisible();
+    await expect(home.getByText(/2件.*稼働 1時間50分.*Free 0分/)).toBeVisible();
 
     const lastDay = days.getByRole("button", { name: /12\/9/ });
     await lastDay.click();
@@ -711,3 +711,46 @@ test.describe("partial automatic assignment", () => {
     },
   );
 });
+
+test(
+  "personal and member schedules count overlapping Free time for the person being viewed",
+  { tag: ["@desktop", "@mobile"] },
+  async ({ page }) => {
+    await page.route("**/api/workspace", async (route) => {
+      const response = await route.fetch();
+      const data: Schedule = await response.json();
+      const day = "2026-12-07T";
+      data.sessions = [
+        {
+          ...data.sessions[0],
+          id: 71,
+          title: "Free",
+          start_time: day + "09:00",
+          end_time: day + "11:00",
+          required_staff: 2,
+        },
+        {
+          ...data.sessions[0],
+          id: 72,
+          title: "受付",
+          start_time: day + "10:00",
+          end_time: day + "12:00",
+          required_staff: 1,
+        },
+      ];
+      data.assignments = [
+        { id: 1, session_id: 71, staff_id: 1, role: "session" },
+        { id: 2, session_id: 72, staff_id: 1, role: "session" },
+        { id: 3, session_id: 71, staff_id: 2, role: "session" },
+      ];
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto("/");
+    const own = page.getByRole("region", { name: "自分の担当" });
+    await expect(own.getByText("2件 · 稼働 2時間 · Free 1時間")).toBeVisible();
+
+    await page.goto("/staff-detail?staff=2&date=2026-12-07");
+    const member = page.getByRole("region", { name: "担当一覧" });
+    await expect(member.getByText("1件 · 稼働 0分 · Free 2時間")).toBeVisible();
+  },
+);

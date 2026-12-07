@@ -1,12 +1,15 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { eventDayLabel } from "@/lib/activity-days";
 import { activityTimestamp } from "@/lib/event-time";
 import {
   dailyDuties,
   durationLabel,
   dutyPosition,
+  dutyDay,
+  workHoursLabel,
   untilDuty,
 } from "@/lib/duty-timeline";
+import { memberDailyWorkHours } from "@/lib/daily-presence";
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
 import { shortTime, staffFor } from "./client";
@@ -39,19 +42,23 @@ export function DutyTimeline({
 }) {
   const { current, next, anchor } = dutyPosition(sessions, now);
   const source = sessions.find((s) => s.id === from);
-  const days = [...new Set(sessions.map((s) => s.start_time.slice(0, 10)))];
+  const hoursByDay = useMemo(
+    () => (room ? null : memberDailyWorkHours(data, staffId).byDay),
+    [data, room, staffId],
+  );
+  const days = [...new Set(sessions.map(dutyDay))];
   const requestedDay = initialDate === "all" ? "" : initialDate;
   if (
     requestedDay &&
     !days.includes(requestedDay) &&
     (data.eventDays.some((d) => d.date === requestedDay) ||
-      data.sessions.some((s) => s.start_time.slice(0, 10) === requestedDay))
+      data.sessions.some((s) => dutyDay(s) === requestedDay))
   ) {
     days.push(requestedDay);
     days.sort();
   }
   const today = new Date(now + 9 * 3600000).toISOString().slice(0, 10);
-  const dayOf = (s?: Session) => s?.start_time.slice(0, 10);
+  const dayOf = (s?: Session) => s && dutyDay(s);
   const preferred =
     dayOf(source) ??
     (initialDate === "all"
@@ -87,7 +94,9 @@ export function DutyTimeline({
       );
       return {
         date,
-        minutes,
+        timeLabel: hoursByDay
+          ? workHoursLabel(hoursByDay.get(date))
+          : "計 " + durationLabel(minutes),
         count: rows.length,
         rows: rows.filter(({ session: s }) =>
           [s.title, s.speaker, s.room?.name]
@@ -142,12 +151,12 @@ export function DutyTimeline({
               </button>
             )}
           </div>
-          {groups.map(({ date, minutes, count, rows }) => (
+          {groups.map(({ date, timeLabel, count, rows }) => (
             <section key={date}>
               <h3>
                 {eventDayLabel(date)}{" "}
                 <small>
-                  {count}件 · 計 {durationLabel(minutes)}
+                  {count}件 · {timeLabel}
                 </small>
               </h3>
               {rows.map(({ session: s, gap }) => {
