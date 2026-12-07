@@ -1,16 +1,119 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { eventDayLabel } from "@/lib/activity-days";
-import { activityTimestamp, eventDateTime } from "@/lib/event-time";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { useSearchParams } from "next/navigation";
+import { eventDayLabel, nearestEventDate } from "@/lib/activity-days";
+import { eventDateTime } from "@/lib/event-time";
+import { isFreeDuty } from "@/lib/free-duty";
 import type { Schedule } from "@/lib/db";
-import { sessionKind, type Session } from "@/lib/types";
+import { sessionKind, type Room, type Session } from "@/lib/types";
+import { officialProgramTimes } from "./OfficialProgramTimeRange";
 import { VenueLabel } from "./VenueLabel";
-import compact from "./CompactSessionTable.module.css";
 import styles from "./MemberSessionTable.module.css";
 
 const normalize = (value: string) =>
   value.normalize("NFKC").trim().toLocaleLowerCase("ja");
+
+type Entry = {
+  session: Session;
+  room: Room | null;
+  start: string;
+  end: string;
+  official: boolean;
+  speakers: string;
+  terms: string;
+};
+
+function groupProgram(data: Schedule) {
+  const rooms = new Map(data.rooms.map((room) => [room.id, room]));
+  const byDay = new Map<string, Entry[]>();
+  for (const session of data.sessions) {
+    if (
+      sessionKind(session) !== "program" ||
+      session.category === "overall" ||
+      isFreeDuty(session.title)
+    )
+      continue;
+    const official = officialProgramTimes(session);
+    const start = eventDateTime(official?.start ?? session.start_time);
+    const end = eventDateTime(official?.end ?? session.end_time);
+    const room = session.room ?? rooms.get(session.room_id) ?? null;
+    const speakers = [
+      ...new Set(
+        [
+          ...(session.speakers?.length
+            ? session.speakers.map((person) => person.name)
+            : [session.speaker]),
+          ...(session.lt_talks ?? []).map((talk) => talk.speaker),
+        ].filter(Boolean),
+      ),
+    ].join("、");
+    const terms = normalize([session.title, speakers, room?.name].join(" "));
+    const day = start.slice(0, 10);
+    const entries = byDay.get(day) ?? [];
+    entries.push({
+      session,
+      room,
+      start,
+      end,
+      official: !!official,
+      speakers,
+      terms,
+    });
+    byDay.set(day, entries);
+  }
+  return byDay;
+}
+
+function timetable(entries: Entry[], venueOrder: Room[]) {
+  const venues = new Map<number | null, Room | null>();
+  const slots = new Map<string, Map<number | null, Entry[]>>();
+  for (const entry of entries) {
+    const id = entry.room?.id ?? null;
+    venues.set(id, entry.room);
+    const time = entry.start.slice(0, 16);
+    const slot = slots.get(time) ?? new Map<number | null, Entry[]>();
+    const sessions = slot.get(id) ?? [];
+    sessions.push(entry);
+    slot.set(id, sessions);
+    slots.set(time, slot);
+  }
+  const orderedRooms = venueOrder.filter((room) => venues.has(room.id));
+  for (const room of orderedRooms) venues.delete(room.id);
+  const rooms = [...orderedRooms, ...venues.values()];
+  const times = [...slots.keys()].sort();
+  const occupiedUntil = new Map<number | null, number>();
+  const rows = times.map((time, index) => {
+    const cells = rooms.flatMap((room) => {
+      const id = room?.id ?? null;
+      if ((occupiedUntil.get(id) ?? 0) > index) return [];
+      const sessions = slots.get(time)!.get(id) ?? [];
+      let next = index + 1;
+      // Carry a session through subsequent time rows, leaving room for overlapping starts.
+      if (sessions.length) {
+        const end = sessions
+          .reduce((latest, s) => (s.end > latest ? s.end : latest), "")
+          .slice(0, 16);
+        while (
+          next < times.length &&
+          times[next] < end &&
+          !slots.get(times[next])!.has(id)
+        )
+          next++;
+        occupiedUntil.set(id, next);
+      }
+      return [{ id, sessions, span: next - index }];
+    });
+    return { time, cells };
+  });
+  return { rooms, rows };
+}
 
 export function MemberSessionTable({
   data,
@@ -19,93 +122,86 @@ export function MemberSessionTable({
   data: Schedule;
   onOpenSession: (session: Session) => void;
 }) {
-  const [date, setDate] = useState("");
   const [search, setSearch] = useState("");
-  const byDay = useMemo(() => {
-    const program = data.sessions
-      .filter(
-        (session) =>
-          sessionKind(session) === "program" &&
-          session.category !== "overall" &&
-          normalize(session.title) !== "free",
-      )
-      .map((session) => {
-        const start = eventDateTime(session.start_time);
-        const end = eventDateTime(session.end_time);
-        const credits = session.speakers?.map((speaker) => speaker.name) ?? [];
-        const speakers = [
-          ...new Set(
-            [
-              ...(credits.length ? credits : [session.speaker]),
-              ...(session.lt_talks ?? []).map((talk) => talk.speaker),
-            ].filter(Boolean),
-          ),
-        ].join("、");
-        const terms = normalize(
-          [session.title, speakers, session.room?.name].join(" "),
+  const params = useSearchParams();
+  const tabs = useRef<HTMLDivElement>(null);
+  const byDay = useMemo(() => groupProgram(data), [data]);
+  const days = [...byDay.keys()].sort();
+  const requestedDay = params.get("date");
+  const day =
+    requestedDay && byDay.has(requestedDay)
+      ? requestedDay
+      : nearestEventDate(
+          days,
+          eventDateTime(new Date().toISOString()).slice(0, 10),
         );
-        return {
-          session,
-          start,
-          end,
-          speakers,
-          terms,
-          instant: activityTimestamp(session.start_time),
-        };
-      })
-      .sort(
-        (a, b) =>
-          a.instant - b.instant ||
-          (a.session.room?.name ?? "").localeCompare(
-            b.session.room?.name ?? "",
-            "ja",
-          ) ||
-          a.session.id - b.session.id,
-      );
-    const groups = new Map<string, typeof program>();
-    for (const row of program) {
-      const day = row.start.slice(0, 10);
-      const rows = groups.get(day);
-      if (rows) rows.push(row);
-      else groups.set(day, [row]);
-    }
-    return groups;
-  }, [data.sessions]);
+  const words = normalize(search).split(/\s+/).filter(Boolean);
+  const { rooms, rows } = timetable(
+    (byDay.get(day) ?? []).filter((entry) =>
+      words.every((word) => entry.terms.includes(word)),
+    ),
+    data.rooms,
+  );
 
-  const selected = byDay.has(date) ? date : "";
-  const query = normalize(search).split(/\s+/).filter(Boolean);
-  const visible = [...byDay]
-    .filter(([day]) => !selected || day === selected)
-    .map(([day, rows]) => ({
-      day,
-      rows: rows.filter((row) =>
-        query.every((word) => row.terms.includes(word)),
-      ),
-    }))
-    .filter(({ rows }) => rows.length);
+  useLayoutEffect(() => {
+    const strip = tabs.current;
+    const active = strip?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!strip || !active) return;
+    const item = active.getBoundingClientRect();
+    const area = strip.getBoundingClientRect();
+    if (item.left < area.left) strip.scrollLeft += item.left - area.left;
+    else if (item.right > area.right)
+      strip.scrollLeft += item.right - area.right;
+  }, [day]);
+
+  function selectDay(date: string) {
+    if (date === day) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("date", date);
+    window.history.pushState(null, "", url);
+  }
 
   return (
-    <section className={compact.shell} aria-label="セッション一覧">
-      {!byDay.size ? (
+    <section className={styles.shell} aria-label="セッション一覧">
+      {!days.length ? (
         <p>セッションはまだ登録されていません。</p>
       ) : (
         <>
-          <div className={compact.filters}>
-            <label>
-              日付
-              <select
-                value={selected}
-                onChange={(event) => setDate(event.target.value)}
-              >
-                <option value="">すべての日付</option>
-                {[...byDay.keys()].map((day) => (
-                  <option key={day} value={day}>
-                    {eventDayLabel(day)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={compact.search}>
+          <div className={styles.toolbar}>
+            <div
+              ref={tabs}
+              className={styles.tabs}
+              role="tablist"
+              aria-label="開催日"
+            >
+              {days.map((date, index) => (
+                <button
+                  key={date}
+                  id={"program-day-" + date}
+                  type="button"
+                  role="tab"
+                  aria-selected={date === day}
+                  aria-controls="program-day-panel"
+                  tabIndex={date === day ? 0 : -1}
+                  onClick={() => selectDay(date)}
+                  onKeyDown={(event) => {
+                    const next = {
+                      ArrowRight: (index + 1) % days.length,
+                      ArrowLeft: (index + days.length - 1) % days.length,
+                      Home: 0,
+                      End: days.length - 1,
+                    }[event.key];
+                    if (next === undefined) return;
+                    event.preventDefault();
+                    tabs.current?.querySelectorAll("button")[next]?.focus();
+                    selectDay(days[next]);
+                  }}
+                >
+                  {eventDayLabel(date)}
+                </button>
+              ))}
+            </div>
+            <label className={styles.search}>
               検索
               <input
                 type="search"
@@ -115,81 +211,104 @@ export function MemberSessionTable({
               />
             </label>
           </div>
-          {visible.length ? (
-            visible.map(({ day, rows }) => {
-              const heading = eventDayLabel(day);
-              return (
-                <div key={day}>
-                  <h2 className={styles.day}>
-                    <time dateTime={day}>{heading}</time>
-                  </h2>
-                  <table
-                    className={compact.table + " " + styles.program}
-                    aria-label={heading + "のセッション一覧"}
-                  >
-                    <colgroup>
-                      <col className={styles.clock} />
-                      <col className={styles.clock} />
-                      <col className={styles.room} />
-                      <col />
-                    </colgroup>
-                    <thead>
-                      <tr>
-                        <th scope="col">開始</th>
-                        <th scope="col">終了</th>
-                        <th scope="col">会場</th>
-                        <th scope="col">セッション名</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map(({ session, start, end, speakers }) => (
-                        <tr
-                          key={session.id}
-                          onClick={() => onOpenSession(session)}
-                        >
-                          <td>
-                            <time dateTime={session.start_time}>
-                              {start.slice(11, 16)}
-                            </time>
-                          </td>
-                          <td>
-                            <time dateTime={session.end_time}>
-                              {day !== end.slice(0, 10) && (
-                                <small className={styles.endDate}>
-                                  {Number(end.slice(5, 7))}/
-                                  {Number(end.slice(8, 10))}{" "}
-                                </small>
-                              )}
-                              {end.slice(11, 16)}
-                            </time>
-                          </td>
-                          <td>
-                            {session.room ? (
-                              <VenueLabel room={session.room} />
-                            ) : (
-                              "未設定"
-                            )}
-                          </td>
-                          <td>
-                            <button type="button" className={styles.title}>
-                              {session.title}
-                            </button>
-                            {speakers && (
-                              <small className={styles.speakers}>
-                                {speakers}
-                              </small>
-                            )}
-                          </td>
-                        </tr>
+          <div
+            id="program-day-panel"
+            role="tabpanel"
+            aria-labelledby={"program-day-" + day}
+          >
+            {!rows.length ? (
+              <p>条件に一致するセッションはありません。</p>
+            ) : (
+              <div
+                className={styles.viewport}
+                key={day}
+                role="region"
+                aria-label="会場別タイムテーブル"
+                tabIndex={0}
+              >
+                <table
+                  className={styles.program}
+                  aria-label={eventDayLabel(day) + "のセッション一覧"}
+                  style={{ "--room-count": rooms.length } as CSSProperties}
+                >
+                  <colgroup>
+                    <col className={styles.clock} />
+                    <col span={rooms.length} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">開始</th>
+                      {rooms.map((room) => (
+                        <th scope="col" key={room?.id ?? "unknown"}>
+                          {room ? <VenueLabel room={room} /> : "会場未設定"}
+                        </th>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              );
-            })
-          ) : (
-            <p>条件に一致するセッションはありません。</p>
-          )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(({ time, cells }) => (
+                      <tr key={time}>
+                        <th scope="row">
+                          <time dateTime={time + "+09:00"}>
+                            {time.slice(11)}
+                          </time>
+                        </th>
+                        {cells.map(({ id, sessions, span }) => (
+                          <td key={id ?? "unknown"} rowSpan={span}>
+                            {sessions.map(
+                              ({ session, start, end, official, speakers }) => (
+                                <button
+                                  type="button"
+                                  key={session.id}
+                                  className={styles.card}
+                                  aria-label={session.title}
+                                  aria-describedby={
+                                    `program-time-${session.id}` +
+                                    (speakers
+                                      ? ` program-speakers-${session.id}`
+                                      : "")
+                                  }
+                                  onClick={() => onOpenSession(session)}
+                                >
+                                  <span
+                                    className={styles.range}
+                                    id={`program-time-${session.id}`}
+                                  >
+                                    <time dateTime={start}>
+                                      {start.slice(11, 16)}
+                                    </time>
+                                    –
+                                    <time dateTime={end}>
+                                      {end.slice(0, 10) !== day &&
+                                        end.slice(5, 10).replace("-", "/") +
+                                          " "}
+                                      {end.slice(11, 16)}
+                                    </time>
+                                    {!official && "（シフト枠）"}
+                                  </span>
+                                  <strong className={styles.title}>
+                                    {session.title}
+                                  </strong>
+                                  {speakers && (
+                                    <span
+                                      className={styles.speakers}
+                                      id={`program-speakers-${session.id}`}
+                                    >
+                                      {speakers}
+                                    </span>
+                                  )}
+                                </button>
+                              ),
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </>
       )}
     </section>
