@@ -101,6 +101,10 @@ export interface Session {
   speaker_title: string;
   speaker_profile: string;
   speakers?: SessionSpeaker[];
+  official_start_time?: string | null;
+  official_end_time?: string | null;
+  /** Constituent event UIDs within this session's canonical source provider. */
+  official_event_uids?: string[];
   start_time: string;
   end_time: string;
   room_id: number;

@@ -59,6 +59,8 @@ def test_public_agenda_imports_facts_with_jst_roles_and_no_staffing_assumptions(
     ]
     assert session["start_time"] == "2026-12-07T07:30:00"
     assert session["end_time"] == "2026-12-07T08:00:00"
+    assert session["official_start_time"] == "2026-12-07T07:30:00"
+    assert session["official_end_time"] == "2026-12-07T08:00:00"
     assert session["required_staff"] == 0
     room, = data["rooms"]
     assert room == {"id": session["room_id"], "name": "Hall A, Annexe (4F)", "floor": 4, "capacity": 0}
@@ -66,6 +68,13 @@ def test_public_agenda_imports_facts_with_jst_roles_and_no_staffing_assumptions(
     assert session["group_id"] is None and data["session_groups"] == []
     assert data["categories"][0]["key"] == session["category"]
     assert not data["staffs"] and not data["assignments"]
+
+
+@pytest.mark.parametrize("marker", ["STATUS:CANCELLED", "SUMMARY:CANCELLED - Example"])
+def test_cancelled_program_keeps_its_staffing_slot_without_official_program_hours(marker):
+    session, = program(CALENDAR.replace("END:VEVENT", marker + "\nEND:VEVENT"), LISTING)["sessions"]
+    assert (session["start_time"], session["end_time"]) == ("2026-12-07T07:30:00", "2026-12-07T08:00:00")
+    assert session["official_start_time"] is None and session["official_end_time"] is None
 
 
 @pytest.mark.parametrize(("provider", "track", "title", "expected"), [

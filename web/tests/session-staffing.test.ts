@@ -442,3 +442,173 @@ test("current backups preserve explicit shift kinds, staffing counts, ranks and 
   await assert.rejects(load, { status: 400 });
   await verify(["volunteer", "program"]);
 });
+
+test("official program hours and constituent UIDs survive staffing edits and archives independently of duty hours", async (t) => {
+  const { env, call, create, list } = await fixture(t);
+  const official = {
+    official_start_time: "2030-05-10T00:15:00Z",
+    official_end_time: "2030-05-10T00:45:00Z",
+  };
+  const uids = ["fixture-opening", "fixture-talk"];
+  const talk = await create("program", {
+    program_format: "talk",
+    ...official,
+    official_event_uids: [uids[0], " " + uids[1] + " "],
+  });
+  assert.deepEqual(talk.official_event_uids, uids);
+  await env.DB.prepare(
+    "INSERT INTO session_external_ids(session_id,provider,external_id,is_canonical) VALUES(?, 'fixture.sched.com', ?, 1)",
+  ).bind(talk.id, uids[0]).run();
+  assert.equal(talk.official_start_time, "2030-05-10T09:15:00+09:00");
+  assert.equal(talk.official_end_time, "2030-05-10T09:45:00+09:00");
+  assert.equal(talk.start_time, start);
+  assert.equal(talk.end_time, end);
+
+  const url = sessions + "/" + talk.id;
+  const edit = {
+    title: "Updated talk",
+    start_time: "2030-05-10T10:30",
+    end_time: "2030-05-10T11:30",
+  };
+  assert.equal((await call(url, "PUT", edit)).status, 200);
+  const state = await snapshot(env.DB);
+  assert.equal(
+    state.rows.sessions[0].official_start_time,
+    official.official_start_time,
+  );
+  assert.equal(
+    state.rows.sessions[0].official_end_time,
+    official.official_end_time,
+  );
+  assert.equal(state.rows.sessions[0].official_event_uids, JSON.stringify(uids));
+  for (const invalid of [
+    { official_event_uids: JSON.stringify(uids) },
+    { official_event_uids: [uids[0], " "] },
+    { official_event_uids: [uids[0], 3] },
+    { official_event_uids: [uids[0], " " + uids[0]] },
+    { official_start_time: null },
+    { official_end_time: official.official_end_time },
+    { ...official, official_start_time: null },
+    { ...official, official_end_time: "invalid" },
+    { ...official, official_end_time: official.official_start_time },
+    { ...official, official_end_time: "2030-05-10T09:14:00+09:00" },
+  ]) {
+    assert.equal((await call(url, "PUT", invalid)).status, 400);
+  }
+  assert.equal((await snapshot(env.DB)).version, state.version);
+  const files = unzipSync(await backup(env, state.rows));
+  const archive = JSON.parse(strFromU8(files["data.json"]));
+  assert.equal(
+    archive.sessions[0].official_start_time,
+    official.official_start_time,
+  );
+  assert.equal(
+    archive.sessions[0].official_end_time,
+    official.official_end_time,
+  );
+  assert.deepEqual(archive.sessions[0].official_event_uids, uids);
+  const load = async () => {
+    files["data.json"] = strToU8(JSON.stringify(archive));
+    const file = new File([new Uint8Array(zipSync(files)).buffer], "event.zip");
+    await restore(env, file, (await snapshot(env.DB)).version);
+  };
+
+  assert.equal(
+    (
+      await call(url, "PUT", {
+        official_start_time: null,
+        official_end_time: null,
+        official_event_uids: [],
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await list())[0].official_start_time, null);
+  assert.deepEqual((await list())[0].official_event_uids, []);
+  archive.sessions[0].official_event_uids = { uid: uids[0] };
+  await assert.rejects(load, { status: 400, message: /UID/ });
+  assert.deepEqual((await list())[0].official_event_uids, []);
+  archive.sessions[0].official_event_uids = uids;
+  delete archive.sessions[0].official_end_time;
+  await assert.rejects(load, { status: 400 });
+  archive.sessions[0].official_end_time = "2030-05-10T00:05:00Z";
+  await assert.rejects(load, { status: 400 });
+  archive.sessions[0].official_end_time = official.official_end_time;
+  await load();
+  const [restored] = await list();
+  assert.equal(restored.start_time, edit.start_time);
+  assert.equal(restored.end_time, edit.end_time);
+  assert.equal(restored.official_start_time, talk.official_start_time);
+  assert.equal(restored.official_end_time, talk.official_end_time);
+  assert.deepEqual(restored.official_event_uids, uids);
+  assert.equal(restored.external_ids?.[0].provider, "fixture.sched.com");
+  assert.equal((await call(url, "PUT", { official_event_uids: null })).status, 200);
+  assert.deepEqual((await list())[0].official_event_uids, []);
+  assert.equal((await list())[0].official_start_time, talk.official_start_time);
+});
+
+test("a legacy archive leaves official hours unset until entered, even with an external ID", async (t) => {
+  const { env, call, create, staff } = await fixture(t);
+  const talk = await create("program", { program_format: "talk" });
+  const shift = await create("volunteer", { required_staff: 1 });
+  const state = await snapshot(env.DB);
+  const files = unzipSync(await backup(env, state.rows));
+  const archive = JSON.parse(strFromU8(files["data.json"]));
+  for (const session of archive.sessions) {
+    delete session.official_start_time;
+    delete session.official_end_time;
+    delete session.official_event_uids;
+  }
+  const provider = "fixture.sched.com";
+  const uid = "example-program-item";
+  archive.session_external_ids = [
+    { session_id: talk.id, provider, external_id: uid, is_canonical: 1 },
+  ];
+  files["data.json"] = strToU8(JSON.stringify(archive));
+  await restore(
+    env,
+    new File([new Uint8Array(zipSync(files)).buffer], "old.zip"),
+    state.version,
+  );
+
+  const current = await snapshot(env.DB);
+  assert.equal(
+    current.rows.sessions.find((s) => s.id === talk.id)?.official_start_time,
+    null,
+  );
+  const workspace = await call("/api/workspace", "GET", undefined, staff);
+  assert.equal(workspace.status, 200);
+  const records = ((await workspace.json()) as { sessions: Session[] })
+    .sessions;
+  const memberTalk = records.find((s) => s.id === talk.id)!;
+  assert.equal(memberTalk.start_time, start);
+  assert.equal(memberTalk.end_time, end);
+  assert.equal(memberTalk.official_start_time, null);
+  assert.equal(memberTalk.official_end_time, null);
+  assert.deepEqual(memberTalk.official_event_uids, []);
+  assert.equal(memberTalk.external_ids?.[0].external_id, uid);
+  assert.equal(
+    records.find((s) => s.id === shift.id)?.official_start_time,
+    null,
+  );
+  const exported = JSON.parse(
+    strFromU8(unzipSync(await backup(env, current.rows))["data.json"]),
+  );
+  const archivedTalk = exported.sessions.find((s: Session) => s.id === talk.id);
+  assert.equal(
+    archivedTalk.official_start_time,
+    memberTalk.official_start_time,
+  );
+  assert.equal(archivedTalk.official_end_time, memberTalk.official_end_time);
+
+  const override = {
+    official_start_time: "2030-05-10T09:20",
+    official_end_time: "2030-05-10T09:40",
+  };
+  const edited = await call(sessions + "/" + talk.id, "PUT", override);
+  assert.equal(edited.status, 200);
+  assert.equal(
+    ((await edited.json()) as Session).official_start_time,
+    override.official_start_time,
+  );
+});

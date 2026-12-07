@@ -111,7 +111,7 @@ def calendar_events(calendar):
             event = None
         elif event is not None:
             key, _, value = line.partition(":")
-            if key in ("UID", "SUMMARY", "DESCRIPTION", "DTSTART", "DTEND", "LOCATION", "CATEGORIES", "URL"):
+            if key in ("UID", "SUMMARY", "DESCRIPTION", "DTSTART", "DTEND", "LOCATION", "CATEGORIES", "URL", "STATUS"):
                 event[key] = re.sub(
                     r"\\([nN,;\\])",
                     lambda m: "\n" if m[1].lower() == "n" else m[1],
@@ -120,6 +120,11 @@ def calendar_events(calendar):
     if event is not None or not events:
         raise ValueError("Incomplete or empty Sched calendar")
     return events
+
+
+def cancelled_event(event):
+    return (event.get("STATUS", "").upper() == "CANCELLED" or
+            re.match(r"^cancel(?:led|ed)\b", event.get("SUMMARY", "").strip(), re.I) is not None)
 
 
 def local_time(value):
@@ -180,6 +185,7 @@ def joint_program(sources):
 
     rooms, days, tracks, sessions, external_ids, aliases = {}, set(), {}, [], [], []
     for _, provider, uid, event, people in sorted(items, key=lambda item: item[:3]):
+        cancelled = cancelled_event(event)
         start, end = local_time(event["DTSTART"]), local_time(event["DTEND"])
         if end <= start:
             raise ValueError(f"Invalid time range for event {uid}")
@@ -210,6 +216,8 @@ def joint_program(sources):
                 "description": event.get("DESCRIPTION", "").strip(),
                 "start_time": start,
                 "end_time": end,
+                "official_start_time": None if cancelled else start,
+                "official_end_time": None if cancelled else end,
                 "group_id": None,
                 "kind": "program",
                 "program_format": program_format(provider, track, event["SUMMARY"]),

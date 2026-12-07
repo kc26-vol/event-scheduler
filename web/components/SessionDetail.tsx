@@ -1,6 +1,7 @@
 "use client";
 
 import { VenueLabel } from "./VenueLabel";
+import { officialProgramTimeRange } from "./OfficialProgramTimeRange";
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import {
@@ -205,6 +206,7 @@ export function SessionDetail({
     session.external_ids,
   );
   const volunteer = sessionKind(session) === "volunteer";
+  const officialTime = officialProgramTimeRange(session);
   const category = data.categories.find(
     (c) => c.key === session.category,
   )?.label;
@@ -451,9 +453,9 @@ export function SessionDetail({
 
       <dl className={styles.facts}>
         <div>
-          <dt>日時</dt>
+          <dt>{officialTime ? "シフト" : "日時"}</dt>
           <dd>
-            {date && <time dateTime={session.start_time}>{date}</time>}
+            {date && <time className={styles.sessionDate} dateTime={session.start_time}>{date}</time>}
             <strong>
               {clock(session.start_time)}
               {clock(session.end_time) &&
@@ -462,6 +464,12 @@ export function SessionDetail({
             {minutes > 0 && <small>{minutes}分</small>}
           </dd>
         </div>
+        {officialTime && (
+          <div>
+            <dt>公式プログラム</dt>
+            <dd>{officialTime}</dd>
+          </div>
+        )}
         {session.room && (
           <div>
             <dt>会場</dt>

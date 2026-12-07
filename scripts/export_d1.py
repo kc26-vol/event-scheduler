@@ -61,6 +61,12 @@ def export(source: Path, output: Path) -> None:
                 schema.pop("program_format", None)
             if table == "sessions" and "required_english_staff" not in source_schema:
                 schema.pop("required_english_staff", None)
+            # Older schedules contain duty times only. Let both official times default to NULL.
+            if table == "sessions" and {"official_start_time", "official_end_time"}.isdisjoint(source_schema):
+                schema.pop("official_start_time")
+                schema.pop("official_end_time")
+            if table == "sessions" and "official_event_uids" not in source_schema:
+                schema.pop("official_event_uids")
             if table == "staff_availability_submissions" and "submission_method" not in source_schema:
                 schema.pop("submission_method", None)
             if not physical_table or not schema or source_schema != schema:
