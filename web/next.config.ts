@@ -40,11 +40,14 @@ const config: NextConfig = {
       "accounts",
       "response-status",
     ];
-    return pages.map((page) => ({
-      source: "/" + page,
-      destination: "/admin/" + page.replace(/\(manage\|assign\)/g, ""),
-      permanent: true,
-    }));
+    return [
+      { source: "/admin/attendance", destination: "/attendance", permanent: true },
+      ...pages.map((page) => ({
+        source: "/" + page,
+        destination: "/admin/" + page.replace(/\(manage\|assign\)/g, ""),
+        permanent: true,
+      })),
+    ];
   },
   async headers() {
     return [

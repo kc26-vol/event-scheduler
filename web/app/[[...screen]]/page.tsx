@@ -19,7 +19,7 @@ export default async function Page({
   const staffEditorBookmark = !adminArea && /^\/staffs\/[1-9]\d*$/.test(path);
   if (
     adminArea
-      ? !/^\/(|sessions(?:\/[1-9]\d*)?|staffing|volunteer-shifts|staffs(?:\/[1-9]\d*)?|attendance|rooms|venue-maps|groups|categories|(?:groups\/\d+|categories\/[\w-]+|overall)\/(?:manage|assign)|algorithm|settings|backup|export|public-api)$/.test(
+      ? !/^\/(|sessions(?:\/[1-9]\d*)?|staffing|volunteer-shifts|staffs(?:\/[1-9]\d*)?|rooms|venue-maps|groups|categories|(?:groups\/\d+|categories\/[\w-]+|overall)\/(?:manage|assign)|algorithm|settings|backup|export|public-api)$/.test(
           path,
         )
       : !participantPage(path) && !staffEditorBookmark
@@ -50,7 +50,7 @@ export default async function Page({
   // Shared staff and session bookmarks lead administrators to the editor.
   if (
     admin && !adminArea &&
-    (staffEditorBookmark || path === "/attendance" || /^\/sessions\/[1-9]\d*$/.test(path))
+    (staffEditorBookmark || /^\/sessions\/[1-9]\d*$/.test(path))
   ) {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
