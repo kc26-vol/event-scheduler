@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Schedule } from "../lib/db";
 import { expect, test } from "./fixture";
 
@@ -35,112 +35,241 @@ test(
   },
 );
 
-test(
-  "members compare daily and whole-event work and assigned Free time across the full roster",
-  { tag: projects },
-  async ({ page }) => {
-    await page.route("**/api/attendance", async (route) => {
-      const upstream = await route.fetch();
-      const data: Schedule = await upstream.json();
-      const session = data.sessions[0];
-      data.sessions = [
-        {
-          ...session,
-          id: 10,
-          title: "受付",
-          start_time: "2026-12-07T09:00",
-          end_time: "2026-12-07T10:00",
-        },
-        {
-          ...session,
-          id: 11,
-          title: "Free",
-          start_time: "2026-12-07T09:30",
-          end_time: "2026-12-07T10:30",
-        },
-        {
-          ...session,
-          id: 12,
-          title: "案内",
-          start_time: "2026-12-08T11:00",
-          end_time: "2026-12-08T12:30",
-        },
-        {
-          ...session,
-          id: 13,
-          title: "Free",
-          start_time: "2026-12-08T08:00",
-          end_time: "2026-12-08T08:45",
-        },
+// Enough days to require horizontal scrolling on desktop as well as on phones.
+// December 15 is equidistant from the 13th and 17th.
+const matrixDates = Array.from({ length: 29 }, (_, i) => i + 1)
+  .filter((day) => day < 14 || day > 16)
+  .map((day) => `2026-12-${String(day).padStart(2, "0")}`);
+
+async function mockHours(page: Page, endpoint: string) {
+  const response = await page.request.get(endpoint);
+  await expect(response).toBeOK();
+  const data: Schedule = await response.json();
+  data.eventDays = matrixDates
+    .map((date) => ({ ...data.eventDays[0], date }))
+    .reverse();
+  const shift = data.sessions[0];
+  data.sessions = [
+    {
+      ...shift,
+      id: 10,
+      title: "受付",
+      start_time: "2026-12-07T09:00",
+      end_time: "2026-12-07T10:00",
+    },
+    {
+      ...shift,
+      id: 11,
+      title: "Free",
+      start_time: "2026-12-07T09:30",
+      end_time: "2026-12-07T10:30",
+    },
+    {
+      ...shift,
+      id: 12,
+      title: "案内",
+      start_time: "2026-12-08T11:00",
+      end_time: "2026-12-08T12:30",
+    },
+    {
+      ...shift,
+      id: 13,
+      title: "Free",
+      start_time: "2026-12-08T08:00",
+      end_time: "2026-12-08T08:45",
+    },
+  ];
+  data.assignments = data.sessions.map(({ id }) => ({
+    id,
+    session_id: id,
+    staff_id: id === 13 ? 2 : 1,
+    role: "session",
+  }));
+  data.staffs = data.staffs.map((staff) => ({
+    ...staff,
+    availabilities:
+      staff.id === 3
+        ? [
+            {
+              id: 1,
+              start_time: "2026-12-07T08:00",
+              end_time: "2026-12-07T18:00",
+              kind: "available",
+            },
+          ]
+        : [],
+  }));
+  await page.route("**" + endpoint, (route) => route.fulfill({ json: data }));
+  return data;
+}
+
+async function expectFirstVisibleDate(table: Locator, day: string) {
+  const header = table.locator(`th:has(time[datetime="${day}"])`);
+  await expect(header).toHaveCount(1);
+  await expect
+    .poll(() =>
+      header.evaluate((th) => {
+        const table = th.closest("table")!;
+        const scroller = table.parentElement!;
+        const name = table.querySelector("thead th[rowspan]")!;
+        const offset =
+          th.getBoundingClientRect().left - name.getBoundingClientRect().right;
+        const desired = Math.max(
+          0,
+          Math.min(
+            scroller.scrollLeft + offset,
+            scroller.scrollWidth - scroller.clientWidth,
+          ),
+        );
+        return Math.abs(desired - scroller.scrollLeft);
+      }),
+    )
+    .toBeLessThan(3);
+}
+
+test.describe("work-hour comparison", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test(
+    "members compare every date and keep their scroll position across name filters and refreshes",
+    { tag: projects },
+    async ({ page }) => {
+      const data = await mockHours(page, "/api/attendance");
+      await page.clock.setFixedTime(new Date("2026-12-18T00:15:00+09:00"));
+      await page.goto(path + "?date=2026-12-10");
+      await expect(
+        page.getByRole("button", { name: "シフトテーブル", exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("combobox", { name: "日程" })).toHaveValue(
+        "2026-12-10",
+      );
+      await page.getByRole("button", { name: "担当時間一覧" }).click();
+      const table = page.getByRole("table", { name: "メンバー別の担当時間" });
+      await expect(page.getByRole("combobox", { name: "日程" })).toHaveCount(0);
+      await expectFirstVisibleDate(table, "2026-12-10");
+      const groups = table.getByRole("row").first().getByRole("columnheader");
+      await expect(groups.last()).toHaveText("全日程");
+      expect(
+        await groups
+          .locator("time")
+          .evaluateAll((times) => times.map((t) => t.getAttribute("datetime"))),
+      ).toEqual(matrixDates);
+      await expect(
+        table.getByRole("row").nth(1).getByRole("columnheader"),
+      ).toHaveText(
+        Array.from({ length: matrixDates.length + 1 }, () => [
+          "稼働時間",
+          "Free担当",
+        ]).flat(),
+      );
+
+      const cells = (name: string) =>
+        table.getByRole("row", { name: new RegExp(name) }).getByRole("cell");
+      const expectedHours = (
+        days: Record<string, string[]>,
+        total: string[],
+      ) => [
+        ...matrixDates.flatMap((date) => days[date] ?? ["0分", "0分"]),
+        ...total,
       ];
-      data.assignments = data.sessions.map(({ id }) => ({
-        id,
-        session_id: id,
-        staff_id: id === 13 ? 2 : 1,
-        role: "session",
-      }));
-      data.staffs = data.staffs.map((staff) => ({
-        ...staff,
-        availabilities:
-          staff.id === 3
-            ? [
-                {
-                  id: 1,
-                  start_time: "2026-12-07T08:00",
-                  end_time: "2026-12-07T18:00",
-                  kind: "available",
-                },
-              ]
-            : [],
-      }));
-      await route.fulfill({ json: data });
-    });
-    await page.goto(path + "?date=2026-12-07");
-    const calendar = page.getByRole("table", {
-      name: "メンバー稼働状況カレンダー",
-    });
-    await expect(calendar.getByRole("row", { name: /検証 太郎/ })).toHaveCount(
-      0,
+      await expect(table.getByRole("rowheader")).toHaveCount(5);
+      await expect(cells("検証 花子")).toHaveText(
+        expectedHours(
+          {
+            "2026-12-07": ["1時間", "30分"],
+            "2026-12-08": ["1時間30分", "0分"],
+          },
+          ["2時間30分", "30分"],
+        ),
+      );
+      await expect(cells("検証 太郎")).toHaveText(
+        expectedHours({ "2026-12-08": ["0分", "45分"] }, ["0分", "45分"]),
+      );
+      // Neither an available but unassigned member nor an unanswered member has Free duty.
+      for (const name of ["検証 春", "検証 海"])
+        await expect(cells(name)).toHaveText(expectedHours({}, ["0分", "0分"]));
+
+      const nameHeader = table.getByRole("rowheader").first();
+      const before = await nameHeader.boundingBox();
+      const scroll = table.locator("..");
+      const previous = await scroll.evaluate((el) => el.scrollLeft);
+      const manual = await scroll.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+        return el.scrollLeft;
+      });
+      expect(manual - previous).toBeGreaterThan(100);
+      const after = await nameHeader.boundingBox();
+      expect(after!.x).toBeCloseTo(before!.x, 0);
+      expect(after!.x).toBeGreaterThanOrEqual(0);
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(1);
+
+      const search = page.getByRole("searchbox", { name: "スタッフを検索" });
+      await search.fill("該当者なし");
+      await expect(
+        page.getByText("条件に一致するスタッフはいません。"),
+      ).toBeVisible();
+      expect(await scroll.evaluate((el) => el.scrollLeft)).toBeCloseTo(
+        manual,
+        0,
+      );
+      await search.fill("太郎");
+      await expect(table.getByRole("rowheader")).toHaveCount(1);
+      await expect(
+        table.getByRole("link", { name: "検証 太郎" }),
+      ).toHaveAttribute("href", "/staff-detail?staff=2&date=all");
+      expect(await scroll.evaluate((el) => el.scrollLeft)).toBeCloseTo(
+        manual,
+        0,
+      );
+
+      data.sessions.find((s) => s.id === 13)!.end_time = "2026-12-08T09:00";
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(cells("検証 太郎").last()).toHaveText("1時間");
+      expect(await scroll.evaluate((el) => el.scrollLeft)).toBeCloseTo(
+        manual,
+        0,
+      );
+    },
+  );
+
+  test.describe("administrator", () => {
+    test.use({ storageState: ".e2e/admin.json" });
+
+    test(
+      "admin attendance opens work hours at today in Japan or the closest event date, preferring the future on ties",
+      { tag: projects },
+      async ({ page }) => {
+        await mockHours(page, "/api/workspace");
+        for (const [today, target] of [
+          ["2026-12-18", "2026-12-18"],
+          ["2026-12-14", "2026-12-13"],
+          ["2026-12-15", "2026-12-17"],
+        ]) {
+          await page.clock.setFixedTime(new Date(today + "T00:15:00+09:00"));
+          await page.goto("/admin/attendance");
+          await expect(
+            page.getByRole("button", { name: "シフトテーブル", exact: true }),
+          ).toHaveAttribute("aria-pressed", "true");
+          await expect(
+            page.getByRole("combobox", { name: "日程" }),
+          ).toHaveValue(target);
+          await page.getByRole("button", { name: "担当時間一覧" }).click();
+          const table = page.getByRole("table", {
+            name: "メンバー別の担当時間",
+          });
+          await expect(table.getByRole("rowheader")).toHaveCount(5);
+          await expectFirstVisibleDate(table, target);
+        }
+      },
     );
-    await page.getByRole("button", { name: "担当時間一覧" }).click();
-    const table = page.getByRole("table", { name: "メンバー別の担当時間" });
-    const hours = (name: string) =>
-      table.getByRole("row", { name: new RegExp(name) }).getByRole("cell");
-    await expect(table.getByRole("rowheader")).toHaveCount(5);
-    await expect(hours("検証 花子")).toHaveText([
-      "1時間",
-      "30分",
-      "2時間30分",
-      "30分",
-    ]);
-    await expect(hours("検証 太郎")).toHaveText(["0分", "0分", "0分", "45分"]);
-    // Being available all day does not count as an assigned Free duty.
-    await expect(hours("検証 春")).toHaveText(["0分", "0分", "0分", "0分"]);
-    await expect(hours("検証 海")).toHaveText(["0分", "0分", "0分", "0分"]);
-    await page
-      .getByRole("combobox", { name: "日程" })
-      .selectOption("2026-12-08");
-    await expect(hours("検証 花子")).toHaveText([
-      "1時間30分",
-      "0分",
-      "2時間30分",
-      "30分",
-    ]);
-    await expect(hours("検証 太郎")).toHaveText(["0分", "45分", "0分", "45分"]);
-    await page.getByRole("searchbox", { name: "スタッフを検索" }).fill("太郎");
-    await expect(table.getByRole("rowheader")).toHaveCount(1);
-    await expect(
-      table.getByRole("link", { name: "検証 太郎" }),
-    ).toHaveAttribute("href", "/staff-detail?staff=2&date=2026-12-08");
-    expect(
-      await page.evaluate(
-        () =>
-          document.documentElement.scrollWidth -
-          document.documentElement.clientWidth,
-      ),
-    ).toBeLessThanOrEqual(1);
-  },
-);
+  });
+});
 
 test.describe("administrator", () => {
   test.use({ storageState: ".e2e/admin.json" });
@@ -254,7 +383,7 @@ test.describe("administrator", () => {
 
       // Horizontal and vertical scrolling must keep sticky name/header cells above timeline bars and shift blocks.
       const scrollRegion = page.getByRole("region", {
-        name: "在席タイムテーブル",
+        name: "シフトテーブル",
       });
       await scrollRegion.scrollIntoViewIfNeeded();
       const layering = await scrollRegion.evaluate((region) => {

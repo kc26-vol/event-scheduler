@@ -14,6 +14,21 @@ export function eventDayLabel(day: string) {
   return Number.isFinite(date.getTime()) ? dateLabel.format(date) : day;
 }
 
+// ISO event dates are calendar days in Japan. Prefer the upcoming day on a tie.
+export function nearestEventDate(dates: readonly string[], today: string) {
+  const now = Date.parse(today);
+  let result = "";
+  let distance = Infinity;
+  for (const date of dates) {
+    const difference = Math.abs(Date.parse(date) - now);
+    if (difference < distance || (difference === distance && date > result)) {
+      result = date;
+      distance = difference;
+    }
+  }
+  return result;
+}
+
 export type ActivityScheduleItem = {
   label: string;
   start: string;

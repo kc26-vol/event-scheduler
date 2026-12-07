@@ -1,17 +1,16 @@
 "use client";
 
 import { useMemo, useState, type CSSProperties } from "react";
-import { eventDayLabel } from "@/lib/activity-days";
+import { eventDayLabel, nearestEventDate } from "@/lib/activity-days";
 import {
   buildDailyAttendance,
   dailyAttendanceDates,
   dayOffsetMs,
   evaluateTimeSelection,
-  memberWorkHours,
   type StaffDailyAttendance,
 } from "@/lib/daily-presence";
 import type { Schedule } from "@/lib/db";
-import { durationLabel } from "@/lib/duty-timeline";
+import { WorkHoursTable } from "./WorkHoursTable";
 import type { Session } from "@/lib/types";
 import { StaffChip } from "./StaffChip";
 import styles from "./DailyAttendanceCalendar.module.css";
@@ -97,80 +96,6 @@ function StatusBadges({ row }: { row: StaffDailyAttendance }) {
   );
 }
 
-function WorkHoursTable({
-  rows,
-  date,
-  data,
-}: {
-  rows: StaffDailyAttendance[];
-  date: string;
-  data: Schedule;
-}) {
-  const totals = useMemo(() => memberWorkHours(data), [data]);
-  return (
-    <>
-      <p className={styles.hoursNote}>
-        シフト予定をもとに、稼働時間と「Free」の担当時間を集計します。
-        通常の担当とFreeが重なる時間は稼働時間にのみ計上します。在席中の未割り当て時間は集計に含みません。
-      </p>
-      {rows.length ? (
-        <div className={styles.hoursScroll}>
-          <table
-            className={styles.hoursTable}
-            aria-label="メンバー別の担当時間"
-          >
-            <colgroup>
-              <col />
-            </colgroup>
-            <colgroup span={2} />
-            <colgroup span={2} />
-            <thead>
-              <tr>
-                <th scope="col" rowSpan={2}>
-                  メンバー
-                </th>
-                <th scope="colgroup" colSpan={2}>
-                  {eventDayLabel(date)}
-                </th>
-                <th scope="colgroup" colSpan={2}>
-                  全日程
-                </th>
-              </tr>
-              <tr>
-                <th scope="col">稼働時間</th>
-                <th scope="col">Free担当</th>
-                <th scope="col">稼働時間</th>
-                <th scope="col">Free担当</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ staff, workMinutes, freeMinutes }) => {
-                const total = totals.get(staff.id)!;
-                return (
-                  <tr key={staff.id}>
-                    <th scope="row">
-                      <StaffChip
-                        staff={staff}
-                        href={`/staff-detail?staff=${staff.id}&date=${date}`}
-                      />
-                    </th>
-                    <td>{durationLabel(workMinutes)}</td>
-                    <td>{durationLabel(freeMinutes)}</td>
-                    <td>{durationLabel(total.workMinutes)}</td>
-                    <td>{durationLabel(total.freeMinutes)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p className={styles.emptyNote}>条件に一致するスタッフはいません。</p>
-      )}
-    </>
-  );
-}
-
 export default function DailyAttendanceCalendar({
   data,
   onOpenSession,
@@ -193,20 +118,78 @@ export default function DailyAttendanceCalendar({
   const activeDate =
     selectedDate && dates.includes(selectedDate)
       ? selectedDate
-      : (dates.find((d) => d === today) ?? dates[0] ?? "");
+      : nearestEventDate(dates, today);
 
   const view = useMemo(
-    () => (activeDate ? buildDailyAttendance(data, activeDate) : null),
-    [data, activeDate],
+    () =>
+      !showHours && activeDate ? buildDailyAttendance(data, activeDate) : null,
+    [data, activeDate, showHours],
   );
 
-  if (!dates.length || !view) {
+  if (!dates.length) {
     return <p>開催日またはセッションがまだ登録されていません。</p>;
   }
   if (!data.staffs.length) {
     return <p>登録されているスタッフはいません。</p>;
   }
 
+  const normalizedQuery = searchKey(query);
+
+  function matchesName(staff: Schedule["staffs"][number]) {
+    return (
+      !normalizedQuery ||
+      [staff.name, staff.slack_name].some((field) =>
+        searchKey(field || "").includes(normalizedQuery),
+      )
+    );
+  }
+
+  const viewSwitch = (
+    <div className={styles.viewSwitch} role="group" aria-label="表示形式">
+      <button
+        type="button"
+        aria-pressed={!showHours}
+        onClick={() => setShowHours(false)}
+      >
+        シフトテーブル
+      </button>
+      <button
+        type="button"
+        aria-pressed={showHours}
+        onClick={() => setShowHours(true)}
+      >
+        担当時間一覧
+      </button>
+    </div>
+  );
+  const nameSearch = (
+    <label>
+      スタッフを検索
+      <input
+        type="search"
+        placeholder="名前・Slack 名"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+    </label>
+  );
+  if (showHours) {
+    return (
+      <section className={styles.container} aria-label="メンバー稼働状況">
+        {viewSwitch}
+        <div className={styles.toolbar}>{nameSearch}</div>
+        <WorkHoursTable
+          data={data}
+          dates={dates}
+          initialDate={activeDate}
+          today={today}
+          members={data.staffs.filter(matchesName)}
+        />
+      </section>
+    );
+  }
+
+  if (!view) return null;
   const defaultFilter: FilterMode =
     view.summary.uniqueParticipatingCount > 0 ? "participating" : "all";
   const effectiveSlotEnd =
@@ -221,84 +204,6 @@ export default function DailyAttendanceCalendar({
       : (userFilter ?? defaultFilter);
 
   const sessionsById = new Map(data.sessions.map((s) => [s.id, s]));
-  const normalizedQuery = searchKey(query);
-
-  function matchesName(row: StaffDailyAttendance) {
-    return (
-      !normalizedQuery ||
-      [row.staff.name, row.staff.slack_name].some((field) =>
-        searchKey(field || "").includes(normalizedQuery),
-      )
-    );
-  }
-
-  const viewSwitch = (
-    <div className={styles.viewSwitch} role="group" aria-label="表示形式">
-      <button
-        type="button"
-        aria-pressed={!showHours}
-        onClick={() => setShowHours(false)}
-      >
-        在席タイムテーブル
-      </button>
-      <button
-        type="button"
-        aria-pressed={showHours}
-        onClick={() => setShowHours(true)}
-      >
-        担当時間一覧
-      </button>
-    </div>
-  );
-  const commonControls = (
-    <>
-      <label>
-        スタッフを検索
-        <input
-          type="search"
-          placeholder="名前・Slack 名"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <label>
-        日程
-        <select
-          value={view.date}
-          onChange={(e) => {
-            setSelectedDate(e.target.value);
-            setSlotStart("");
-            setSlotEnd("");
-          }}
-        >
-          {dates.map((d) => {
-            const info = data.eventDays.find((ed) => ed.date === d);
-            return (
-              <option key={d} value={d}>
-                {eventDayLabel(d)}
-                {info?.activity_label ? `（${info.activity_label}）` : ""}
-              </option>
-            );
-          })}
-        </select>
-      </label>
-    </>
-  );
-
-  if (showHours) {
-    return (
-      <section className={styles.container} aria-label="メンバー稼働状況">
-        {viewSwitch}
-        <div className={styles.toolbar}>{commonControls}</div>
-        <WorkHoursTable
-          date={view.date}
-          rows={view.rows.filter(matchesName)}
-          data={data}
-        />
-      </section>
-    );
-  }
-
   const evaluatedRows = view.rows.map((row) => ({
     row,
     slotCheck: hasActiveSlot
@@ -320,7 +225,7 @@ export default function DailyAttendanceCalendar({
   const slotFreeCount = evaluatedRows.filter((r) => r.slotCheck?.free).length;
 
   const visibleRows = evaluatedRows.filter(({ row, slotCheck }) => {
-    if (!matchesName(row)) return false;
+    if (!matchesName(row.staff)) return false;
     if (filter === "participating") return row.participating;
     if (filter === "irregular") return row.presence.hasIrregularHours;
     if (filter === "slot_present") return Boolean(slotCheck?.present);
@@ -368,7 +273,28 @@ export default function DailyAttendanceCalendar({
     <section className={styles.container} aria-label="メンバー稼働状況">
       {viewSwitch}
       <div className={styles.toolbar}>
-        {commonControls}
+        {nameSearch}
+        <label>
+          日程
+          <select
+            value={view.date}
+            onChange={(e) => {
+              setSelectedDate(e.target.value);
+              setSlotStart("");
+              setSlotEnd("");
+            }}
+          >
+            {dates.map((d) => {
+              const info = data.eventDays.find((ed) => ed.date === d);
+              return (
+                <option key={d} value={d}>
+                  {eventDayLabel(d)}
+                  {info?.activity_label ? `（${info.activity_label}）` : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
         <label>
           表示対象
           <select
@@ -525,7 +451,7 @@ export default function DailyAttendanceCalendar({
         <div
           className={styles.scroll}
           role="region"
-          aria-label="在席タイムテーブル"
+          aria-label="シフトテーブル"
           tabIndex={0}
           style={{ "--slot-count": view.slots.length } as CSSProperties}
         >

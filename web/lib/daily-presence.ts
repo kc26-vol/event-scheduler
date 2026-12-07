@@ -479,17 +479,20 @@ function spansOnDay(day: DayDuties, date: string, staff: Staff) {
 
 type WorkHours = ReturnType<typeof summarizeWorkHours>;
 
-function totalForStaff(
+function hoursForStaff(
   days: Map<number, DayDuties>,
   staff: Staff,
-  byDay?: Map<string, WorkHours>,
+  dates: readonly string[],
 ) {
+  const byDay = new Map<string, WorkHours>(
+    dates.map((date) => [date, { workMinutes: 0, freeMinutes: 0 }]),
+  );
   const spans: { title: string; startMs: number; endMs: number }[] = [];
   for (const [midnight, duties] of days) {
     if (!duties.allHands.length && !duties.assignments.has(staff.id)) continue;
     const date = dateAtMidnight(midnight);
     const shifts = spansOnDay(duties, date, staff);
-    byDay?.set(date, summarizeWorkHours(shifts));
+    byDay.set(date, summarizeWorkHours(shifts));
     for (const { title, startMs, endMs } of shifts)
       spans.push({
         title,
@@ -498,13 +501,16 @@ function totalForStaff(
       });
   }
   // Round once for the full event, including duties split at midnight.
-  return summarizeWorkHours(spans);
+  return { byDay, total: summarizeWorkHours(spans) };
 }
 
-export function memberWorkHours(data: AttendanceData) {
+export function memberWorkHours(
+  data: AttendanceData,
+  dates = dailyAttendanceDates(data),
+) {
   const days = indexDuties(data);
   return new Map(
-    data.staffs.map((staff) => [staff.id, totalForStaff(days, staff)]),
+    data.staffs.map((staff) => [staff.id, hoursForStaff(days, staff, dates)]),
   );
 }
 
@@ -512,13 +518,14 @@ export function memberDailyWorkHours(
   data: AttendanceData,
   staffId: number | null,
 ) {
-  const byDay = new Map<string, WorkHours>();
   const staff = data.staffs.find((person) => person.id === staffId);
-  if (!staff) return { byDay, total: { workMinutes: 0, freeMinutes: 0 } };
-  for (const date of dailyAttendanceDates(data))
-    byDay.set(date, { workMinutes: 0, freeMinutes: 0 });
+  if (!staff)
+    return {
+      byDay: new Map<string, WorkHours>(),
+      total: { workMinutes: 0, freeMinutes: 0 },
+    };
   const days = indexDuties(data, { staffId: staff.id });
-  return { byDay, total: totalForStaff(days, staff, byDay) };
+  return hoursForStaff(days, staff, dailyAttendanceDates(data));
 }
 
 export function buildDailyAttendance(
