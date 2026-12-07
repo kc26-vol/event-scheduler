@@ -243,7 +243,12 @@ test.describe("attendance time axis", () => {
       await expect(
         page.getByRole("combobox", { name: "空き確認（開始）" }),
       ).toHaveValue("09:00");
-      await table.getByRole("button", { name: "受付", exact: true }).click();
+      // The 09:30 Free shift overlaps the second half of 受付. Click at 09:15.
+      const reception = table.getByRole("button", { name: "受付", exact: true });
+      const bounds = await reception.boundingBox();
+      await reception.click({
+        position: { x: bounds!.width / 4, y: bounds!.height / 2 },
+      });
       const detail = page.getByRole("dialog", { name: "受付", exact: true });
       await expect(detail).toBeVisible();
       await detail.getByRole("button", { name: "閉じる" }).click();
