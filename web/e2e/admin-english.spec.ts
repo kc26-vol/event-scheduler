@@ -28,7 +28,7 @@ test(
     await page.goto("/staffs");
     const row = page
       .getByRole("row")
-      .filter({ has: page.getByRole("link", { name: name + "の担当表" }) });
+      .filter({ has: page.getByRole("link", { name: name + "のプロフィール" }) });
     await expect(row.getByText("未登録", { exact: true })).toBeVisible();
     const edit = async () => {
       await row.getByRole("button", { name: name + "の操作" }).click();

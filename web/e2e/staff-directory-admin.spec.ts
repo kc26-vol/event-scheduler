@@ -23,10 +23,10 @@ test(
     await expect(editor.getByLabel("名前", { exact: true })).toHaveValue("検証 太郎");
     await editor.getByRole("button", { name: "閉じる" }).click();
     await expect(page).toHaveURL(/\/admin\/staffs$/);
-    const roster = page.getByRole("link", { name: "検証 太郎の担当表" });
-    await roster.click();
-    await expect(page).toHaveURL(/\/staff-detail\?staff=2$/);
-    await expect(page.getByRole("combobox", { name: "表示するスタッフ" })).toHaveValue("2");
+    const profile = page.getByRole("link", { name: "検証 太郎のプロフィール" });
+    await profile.click();
+    await expect(page).toHaveURL(/\/members\/2$/);
+    await expect(page.getByRole("heading", { name: "検証 太郎", exact: true })).toBeVisible();
   },
 );
 
@@ -61,8 +61,8 @@ test(
       const [created] = await readOwned();
       expect(created).toMatchObject({ name, slack_name: slack });
       await expect(
-        row.getByRole("link", { name: name + "の担当表" }),
-      ).toHaveAttribute("href", "/staff-detail?staff=" + created.id);
+        row.getByRole("link", { name: name + "のプロフィール" }),
+      ).toHaveAttribute("href", "/members/" + created.id);
       await expect(
         row.getByRole("button", { name: name + "の希望・活動時間・配置制限" }),
       ).toBeVisible();
@@ -74,8 +74,8 @@ test(
 
       await menuButton.click();
       await expect(
-        menu.getByRole("link", { name: "担当表を開く" }),
-      ).toHaveAttribute("href", "/staff-detail?staff=" + created.id);
+        menu.getByRole("link", { name: "プロフィールを開く" }),
+      ).toHaveAttribute("href", "/members/" + created.id);
       await menu.getByRole("button", { name: "編集", exact: true }).click();
       const edit = page.getByRole("dialog", { name: "編集" });
       const slackField = edit.getByLabel("Slack 名", { exact: true });
@@ -142,7 +142,7 @@ test(
     await page.goto("/staffs");
     const table = page.getByRole("table", { name: "スタッフ一覧" });
     const row = table.getByRole("row").filter({ hasText: name });
-    const schedule = row.getByRole("link", { name: name + "の担当表" });
+    const profile = row.getByRole("link", { name: name + "のプロフィール" });
     const prefs = row.getByRole("button", {
       name: name + "の希望・活動時間・配置制限",
     });
@@ -180,7 +180,7 @@ test(
         "row remains tall enough to tap",
       ).toBeGreaterThanOrEqual(44);
       expect(rowHeight, "compact phone row").toBeLessThan(62);
-      for (const control of [schedule, prefs, more]) {
+      for (const control of [profile, prefs, more]) {
         await expect(control).toBeVisible();
         const bounds = (await control.boundingBox())!;
         expect(bounds.x).toBeGreaterThanOrEqual(-1);

@@ -222,7 +222,7 @@ test.describe("work-hour comparison", () => {
       await expect(table.getByRole("rowheader")).toHaveCount(1);
       await expect(
         table.getByRole("link", { name: "検証 太郎" }),
-      ).toHaveAttribute("href", "/staff-detail?staff=2&date=all");
+      ).toHaveAttribute("href", "/members/2");
       expect(await scroll.evaluate((el) => el.scrollLeft)).toBeCloseTo(
         manual,
         0,
@@ -235,6 +235,11 @@ test.describe("work-hour comparison", () => {
         manual,
         0,
       );
+      await table.getByRole("link", { name: "検証 太郎" }).click();
+      await expect(page).toHaveURL(/\/members\/2$/);
+      await expect(
+        page.getByRole("heading", { name: "検証 太郎", exact: true }),
+      ).toBeVisible();
     },
   );
 

@@ -25,7 +25,6 @@ export const workspaceLinks = [
   ["/program", "セッション一覧", "sessions"],
   ["/members", "メンバー一覧", "members"],
   ["/attendance", "メンバー稼働状況", "schedule"],
-  ["/staff-detail", "スタッフ別担当", "staff"],
   ["/venue", "会場案内", "pin"],
   ["/sessions", "セッション・シフト枠管理", "sessions"],
   ["/staffs", "スタッフ管理", "members"],
@@ -134,13 +133,11 @@ export function WorkspaceShell({
   const brandLines = title.match(/^(.+?\b20\d{2})\s+(.+)$/);
   const section = /^\/sessions\/\d+$|^\/rooms\/\d+\/roster$/.test(path)
     ? "/schedule"
-    : /^\/staffs\/\d+$/.test(path)
-      ? "/staff-detail"
-      : sessionAdminPages.some(([url]) => url === path)
-        ? "/sessions"
-        : path.startsWith("/members/")
-          ? "/members"
-          : path;
+    : sessionAdminPages.some(([url]) => url === path)
+      ? "/sessions"
+      : path.startsWith("/members/")
+        ? "/members"
+        : path;
   const navigation = (
     <nav className="workspace-nav" aria-label="メインナビゲーション">
       {workspaceLinks
@@ -152,7 +149,6 @@ export function WorkspaceShell({
               (p === "/todos" ||
                 p === "/profile" ||
                 p === "/shift-preferences" ||
-                p === "/members" ||
                 p === "/attendance")
             ),
         )

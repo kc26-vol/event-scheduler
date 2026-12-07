@@ -130,6 +130,7 @@ export function MemberProfileBody({
   offline?: boolean;
   onClose?: () => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const now = useDutyClock() || Date.now();
   const all = data ? memberDuties(data, member) : [];
   const from = all.findIndex((session) => session.id === fromSessionId);
@@ -149,9 +150,10 @@ export function MemberProfileBody({
     ? all.slice(0, firstIndex).filter((session) => dutyDay(session) === day)
     : [];
   const showUpcoming = dialog || upcoming.length > 0;
-  const items = showUpcoming
+  const previewItems = showUpcoming
     ? [...history, ...upcoming]
     : all.slice(0, upcomingLimit);
+  const items = expanded ? all : previewItems;
   const next = dutyPosition(all, now).next;
   const days = dutiesByDay(items);
   const list = useRef<HTMLDivElement>(null);
@@ -240,24 +242,33 @@ export function MemberProfileBody({
         {variant === "dialog" && (
           <div className={styles.bioPreview}>
             {introduction}
-            {!offline && (
-              <a className={styles.profileLink} href={`/members/${member.id}`}>
-                プロフィール詳細を見る
-              </a>
-            )}
+            <a className={styles.profileLink} href={`/members/${member.id}`}>
+              プロフィール詳細を見る
+            </a>
           </div>
         )}
       </div>
       {data && (
-        <section className={styles.scheduleSection} aria-label="直近の担当予定">
+        <section
+          className={styles.scheduleSection}
+          aria-label={expanded ? "すべての担当" : "直近の担当予定"}
+        >
           <div className={styles.sectionHeader}>
             <h3>
-              {showUpcoming ? "直近の担当予定" : "担当予定"}
+              {expanded ? "すべての担当" : showUpcoming ? "直近の担当予定" : "担当予定"}
               {all.length > 0 && <small>（担当総数{all.length}件）</small>}
             </h3>
-            <a href={`/staff-detail?staff=${member.id}&date=all`}>
-              担当表をすべて見る <span aria-hidden="true">→</span>
-            </a>
+            {!dialog && previewItems.length < all.length && (
+              <button
+                type="button"
+                className="light"
+                aria-expanded={expanded}
+                aria-controls="profile-duties"
+                onClick={() => setExpanded(!expanded)}
+              >
+                {expanded ? "折りたたむ" : "すべての担当を見る"}
+              </button>
+            )}
           </div>
           {hasHistory && (
             <p className={styles.scrollHint}>
@@ -265,6 +276,7 @@ export function MemberProfileBody({
             </p>
           )}
           <div
+            id={dialog ? undefined : "profile-duties"}
             ref={list}
             className={dialog ? styles.dutyScroll : undefined}
             role={dialog ? "region" : undefined}
@@ -460,11 +472,13 @@ export function MemberProfile({
   ownStaffId,
   data,
   onOpenSession,
+  offline = false,
 }: {
   member?: Member;
   ownStaffId: number | null;
   data?: Schedule;
   onOpenSession?: (session: Session) => void;
+  offline?: boolean;
 }) {
   return (
     <div className={styles.detail}>
@@ -473,10 +487,12 @@ export function MemberProfile({
       </a>
       {member ? (
         <MemberProfileBody
+          key={member.id}
           member={member}
           ownStaffId={ownStaffId}
           data={data}
           onOpenSession={onOpenSession}
+          offline={offline}
           variant="page"
         />
       ) : (

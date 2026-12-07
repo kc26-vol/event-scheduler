@@ -63,8 +63,6 @@ export default function Workspace({
   const [path, setPath] = useState(initialPath);
   const params = useSearchParams();
   const now = useDutyClock();
-  const [allStaff, setAllStaff] = useState(false);
-  const [role, setRole] = useState("");
   const [mapId, setMapId] = useState<number | null>(null);
   const [savedAt, setSavedAt] = useState("");
   const [offlineSnapshot, setOfflineSnapshot] = useState(false);
@@ -99,11 +97,7 @@ export default function Workspace({
   }, [load]);
   const online = useWorkspaceConnection(refresh);
   useEffect(() => {
-    if (offlineShell) {
-      const url = new URL(window.location.href);
-      setPath(url.pathname === "/" && /^[1-9]\d*$/.test(url.searchParams.get("staff") ?? "")
-        ? "/staff-detail" : url.pathname);
-    }
+    if (offlineShell) setPath(window.location.pathname);
     load().catch((e) => setErr(e.message));
     if ("serviceWorker" in navigator)
       navigator.serviceWorker.ready
@@ -129,16 +123,8 @@ export default function Workspace({
   const bits = path.split("/").filter(Boolean),
     isScoped =
       ["overall", "categories", "groups"].includes(bits[0]) && bits.length > 1;
-  const id = Number(bits[1]),
-    viewing = data.staffs.find(
-      (s) =>
-        s.id ===
-        (bits[0] === "staffs" && id
-          ? id
-          : path === "/staff-detail"
-            ? Number(params.get("staff"))
-            : staffId),
-    );
+  const id = Number(bits[1]);
+  const viewing = bits[0] === "staffs" ? data.staffs.find((s) => s.id === id) : undefined;
   const sessionAdmin = sessionAdminPages.find(([url]) => url === path);
   const staffing = path === "/staffing" || path === "/volunteer-shifts";
   const titleOf =
@@ -151,7 +137,7 @@ export default function Workspace({
         : bits[2] === "roster"
           ? "場所ごとの担当表"
           : bits[0] === "staffs"
-            ? viewing?.name
+            ? viewing?.name || "スタッフ管理"
             : "セッション");
   const volunteerDays =
     path === "/schedule"
@@ -191,8 +177,6 @@ export default function Workspace({
   const viewedSession = sessionPage
     ? data.sessions.find((s) => s.id === id)
     : undefined;
-  const personal =
-    ["/", "/staff-detail"].includes(path) || (bits[0] === "staffs" && !!id);
   const own = data.staffs.find((s) => s.id === staffId);
   const ownSessions = sessionsFor(data, own);
   const roster = bits[2] === "roster";
@@ -203,17 +187,9 @@ export default function Workspace({
   const highlighted = selectedStaff
     ? new Set(sessionsFor(data, selectedStaff).map((s) => s.id))
     : undefined;
-  const staffList = path === "/staff-detail" && allStaff
-    ? data.staffs.filter((st) =>
-        role === "unassigned"
-          ? !st.role.length
-          : !role || st.role.some((r) => "role:" + r === role),
-      )
-    : null;
   const query = search.trim().toLowerCase();
   const filtered = Boolean((date && !scopedAssign) || query || selectedStaff);
-  const listedSessions = personal ? sessionsFor(data, viewing) : scoped;
-  const displayed = listedSessions.filter(
+  const displayed = scoped.filter(
     (s) =>
       (!date || s.start_time.startsWith(date)) &&
       (!id || bits[2] !== "roster" || s.room_id === id) &&
@@ -252,7 +228,7 @@ export default function Workspace({
     <WorkspaceShell
       path={staffEditor ? "/staffs" : path}
       title={title}
-      heading={titleOf || "スタッフ別担当"}
+      heading={titleOf}
       onRefresh={() => task(load, "更新しました")}
       admin={admin}
       online={online}
@@ -323,13 +299,14 @@ export default function Workspace({
         id ? (
           <MemberProfile
             member={data.staffs.find((s) => s.id === id)}
+            offline={offlineShell || offlineSnapshot || !online}
             ownStaffId={previewMode ? null : staffId}
             data={data}
             onOpenSession={setDetail}
           />
         ) : (
           <MemberDirectory
-            offline={offlineShell || !online}
+            offline={offlineShell || offlineSnapshot || !online}
             members={data.staffs}
             ownStaffId={previewMode ? null : staffId}
             data={data}
@@ -401,120 +378,18 @@ export default function Workspace({
           open={setDetail}
           staffId={staffId}
         />
-      ) : personal || roster ? (
-        <>
-          {path === "/staff-detail" && (
-            <>
-              <button className="light" onClick={() => setAllStaff(!allStaff)}>
-                {allStaff ? "1人ずつ表示" : "全員を一覧表示"}
-              </button>
-              {allStaff ? (
-                <label>
-                  担当で絞り込み
-                  <select
-                    value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                  >
-                    <option value="">すべて</option>
-                    <option value="unassigned">担当なし</option>
-                    {[...new Set(data.staffs.flatMap((st) => st.role))].map(
-                      (r) => (
-                        <option key={r} value={"role:" + r}>
-                          {r === "session"
-                            ? "セッション"
-                            : (data.categories.find((c) => c.key === r)?.label ?? r)}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </label>
-              ) : (
-                <label>
-                  表示するスタッフ
-                  <select
-                    value={viewing?.id ?? ""}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      const url = new URL(location.href);
-                      if (value) url.searchParams.set("staff", value);
-                      else url.searchParams.delete("staff");
-                      window.history.replaceState(null, "", url);
-                    }}
-                  >
-                    <option value="">選択してください</option>
-                    {data.staffs.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        {st.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </>
-          )}
-          {staffList?.length === 0 && <p>条件に合うスタッフはいません。</p>}
-          {staffList
-            ? staffList.map((st) => (
-                  <section key={st.id}>
-                    <h2>
-                      <a href={"/staff-detail?staff=" + st.id}>{st.name}</a>
-                    </h2>
-                    {sessionsFor(data, st).length ? (
-                      <ul>
-                        {sessionsFor(data, st).map((s) => (
-                          <li key={s.id}>
-                            {s.start_time.slice(0, 10)}{" "}
-                            {shortTime(s.start_time)}–{shortTime(s.end_time)}　
-                            <button
-                              className="titlebutton"
-                              onClick={() => setDetail(s)}
-                            >
-                              {s.title}
-                            </button>{" "}
-                            {s.room?.name}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p>担当なし</p>
-                    )}
-                  </section>
-                ))
-            : (roster || viewing) && (
-                <>
-                  {!roster && viewing && (
-                    <StaffChip staff={viewing} note="プロフィールを見る" />
-                  )}
-                  <DutyTimeline
-                    key={path + "-" + viewing?.id}
-                    data={data}
-                    sessions={
-                      roster
-                        ? scoped.filter((s) => s.room_id === id)
-                        : listedSessions
-                    }
-                    heading={
-                      roster
-                        ? (data.rooms.find((r) => r.id === id)?.name ??
-                            "会場") + "の担当表"
-                        : "担当一覧"
-                    }
-                    now={now}
-                    open={setDetail}
-                    room={roster}
-                    hoursSource={
-                      roster || offlineShell || offlineSnapshot || !online
-                        ? null
-                        : admin || viewing?.id === staffId ? "workspace" : "attendance"
-                    }
-                    staffId={roster ? staffId : viewing?.id ?? null}
-                    autoFocus={roster}
-                    initialDate={params.get("date")}
-                    from={roster ? Number(params.get("from")) : undefined}
-                  />
-                </>
-              )}
-        </>
+      ) : roster ? (
+        <DutyTimeline
+          key={path}
+          data={data}
+          sessions={scoped.filter((s) => s.room_id === id)}
+          heading={(data.rooms.find((r) => r.id === id)?.name ?? "会場") + "の担当表"}
+          now={now}
+          open={setDetail}
+          staffId={staffId}
+          initialDate={params.get("date")}
+          from={Number(params.get("from"))}
+        />
       ) : (
         <>
           <div className="filters">
@@ -578,13 +453,7 @@ export default function Workspace({
               </label>
             )}
             {selectedStaff && (
-              <a
-                href={
-                  "/staff-detail?staff=" +
-                  selectedStaff.id +
-                  "&date=" + (date || "all")
-                }
-              >
+              <a href={"/members/" + selectedStaff.id}>
                 このスタッフの詳細を見る
               </a>
             )}

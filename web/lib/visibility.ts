@@ -4,7 +4,7 @@ import type { AvailabilityRange } from "./types";
 
 // Every other application screen requires an administrator.
 export function participantPage(path: string) {
-  return /^\/(?:|todos|profile|shift-preferences|schedule|program|staff-detail|attendance|members(?:\/[1-9]\d*)?|sessions\/[1-9]\d*|venue|help|staffs\/\d+|rooms\/\d+\/roster)$/.test(
+  return /^\/(?:|todos|profile|shift-preferences|schedule|program|attendance|members(?:\/[1-9]\d*)?|sessions\/[1-9]\d*|venue|help|rooms\/\d+\/roster)$/.test(
     path,
   );
 }

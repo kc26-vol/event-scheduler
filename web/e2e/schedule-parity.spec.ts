@@ -43,7 +43,7 @@ test(
 );
 
 test(
-  "shared timetable filters survive reload and preserve a staff member's day without duties",
+  "shared timetable filters survive reload and a visit to the selected staff member's profile",
   { tag: ["@desktop", "@mobile"] },
   async ({ page }) => {
     await page.clock.setFixedTime(new Date("2026-12-07T09:00:00+09:00"));
@@ -58,43 +58,33 @@ test(
     await expect(day).toHaveValue("2026-12-08");
     await expect(staff).toHaveValue("1");
     await expect(page).toHaveURL(/date=2026-12-08#grid$/);
-    await page.getByRole("link", { name: "このスタッフの詳細を見る" }).click();
-    await expect(day).toHaveValue("2026-12-08");
-    await expect(page.getByText("この日の担当はありません。")).toBeVisible();
-    await expect(page.locator("article[data-duty]")).toHaveCount(0);
+    await expect(page.locator('[data-highlighted="true"]')).toHaveCount(0);
+    const profile = page.getByRole("link", { name: "このスタッフの詳細を見る" });
+    await expect(profile).toHaveAttribute("href", "/members/1");
+    await profile.click();
+    await expect(page).toHaveURL(/\/members\/1$/);
+    await expect(page.getByRole("heading", { name: "検証 花子", exact: true })).toBeVisible();
     await page.goBack();
+    await expect(day).toHaveValue("2026-12-08");
+    await expect(staff).toHaveValue("1");
     await page.getByRole("button", { name: "絞り込みを解除" }).click();
     await page.reload();
     await expect(day).toHaveValue("");
     await expect(staff).toHaveValue("0");
     await staff.selectOption("1");
-    await page.getByRole("link", { name: "このスタッフの詳細を見る" }).click();
-    await expect(day).toHaveValue("");
-    await expect(page.locator("article[data-duty]")).toHaveCount(2);
+    await expect(profile).toHaveAttribute("href", "/members/1");
   },
 );
 
 test(
-  "the all-staff list can select members who have no assigned role",
+  "the member directory lists members without assigned roles",
   { tag: "@desktop" },
   async ({ page }) => {
-    await page.goto("/staff-detail");
-    await page.getByRole("button", { name: "全員を一覧表示" }).click();
-    const roles = page.getByRole("combobox", { name: "担当で絞り込み" });
-    await roles.selectOption({ label: "担当なし" });
-    await expect(
-      page.getByRole("heading", { name: "検証 太郎" }),
-    ).toBeVisible();
-    await expect(page.getByRole("heading", { name: "検証 花子" })).toHaveCount(
-      0,
-    );
-    await roles.selectOption({ label: "セッション" });
-    await expect(
-      page.getByRole("heading", { name: "検証 花子" }),
-    ).toBeVisible();
-    await expect(page.getByRole("heading", { name: "検証 太郎" })).toHaveCount(
-      0,
-    );
+    await page.goto("/members");
+    const members = page.getByRole("list", { name: "メンバー一覧" });
+    await expect(members.getByRole("link", { name: "検証 太郎", exact: true })).toBeVisible();
+    const nav = page.getByRole("navigation", { name: "メインナビゲーション" });
+    await expect(nav.getByRole("link", { name: "スタッフ別担当", exact: true })).toHaveCount(0);
   },
 );
 
