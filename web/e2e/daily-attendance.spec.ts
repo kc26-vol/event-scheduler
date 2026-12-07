@@ -149,6 +149,30 @@ test.describe("work-hour comparison", () => {
       await expectFirstVisibleDate(table, "2026-12-10");
       const groups = table.getByRole("row").first().getByRole("columnheader");
       await expect(groups.last()).toHaveText("全日程");
+      const current = table.getByRole("columnheader", { name: /今日/ });
+      await expect(
+        current.locator('time[aria-current="date"]'),
+      ).toHaveAttribute("datetime", "2026-12-18");
+      // Compare painted backgrounds to the first ordinary date in each row.
+      const tintedColumns = await table.getByRole("row").evaluateAll((rows) =>
+        rows.map((row) => {
+          const cells = row.querySelectorAll(
+            'th:not([rowspan], [scope="row"]), td',
+          );
+          const colors = Array.from(
+            cells,
+            (cell) => getComputedStyle(cell).backgroundColor,
+          );
+          return colors.flatMap((color, index) =>
+            color === colors[0] ? [] : [index],
+          );
+        }),
+      );
+      const todayIndex = matrixDates.indexOf("2026-12-18");
+      expect(tintedColumns[0]).toEqual([todayIndex]);
+      for (const columns of tintedColumns.slice(1)) {
+        expect(columns).toEqual([todayIndex * 2, todayIndex * 2 + 1]);
+      }
       expect(
         await groups
           .locator("time")
@@ -265,6 +289,11 @@ test.describe("work-hour comparison", () => {
           });
           await expect(table.getByRole("rowheader")).toHaveCount(5);
           await expectFirstVisibleDate(table, target);
+          if (today !== target) {
+            await expect(
+              table.locator('[data-today], [aria-current="date"]'),
+            ).toHaveCount(0);
+          }
         }
       },
     );

@@ -606,6 +606,15 @@ button.shiftBlock:hover {
   white-space: nowrap;
 }
 
+.hoursTable thead th[data-today] {
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+}
+
+.hoursTable td[data-today] {
+  background: var(--surface-tint);
+}
+
 .hoursTable th[rowspan],
 .hoursTable th[scope="row"] {
   z-index: 1;
