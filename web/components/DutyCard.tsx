@@ -115,7 +115,7 @@ export function DutyCard({
           >
             <span aria-hidden="true">w/</span>
             {(expanded ? team : team.slice(0, 4)).map((member) => (
-              <StaffChip key={member.id} staff={member} />
+              <StaffChip key={member.id} staff={member} sessionId={session.id} />
             ))}
             {team.length > 4 && (
               <button

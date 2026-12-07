@@ -629,7 +629,7 @@ export default function Workspace({
                   </p>
                   <div className="chips">
                     {staffFor(data, s).map((st) => (
-                      <StaffChip key={st.id} staff={st} />
+                      <StaffChip key={st.id} staff={st} sessionId={s.id} />
                     ))}
                   </div>
                 </div>

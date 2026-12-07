@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { dutiesByDay, dutyPosition } from "@/lib/duty-timeline";
+import { dutiesByDay, dutyDay, dutyPosition } from "@/lib/duty-timeline";
 import { eventDayLabel } from "@/lib/activity-days";
-import { activityTimestamp } from "@/lib/event-time";
+import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
 import type { Session, Staff } from "@/lib/types";
 import { Dialog } from "./Dialog";
@@ -81,19 +81,13 @@ function MemberContactLinks({ links }: { links?: Member["social_links"] }) {
 
 const upcomingLimit = 5;
 
-function memberDuties(data: Schedule, member: Member, now: number) {
+function memberDuties(data: Schedule, member: Member) {
   const staff = data.staffs.find((s) => s.id === member.id);
-  const all = sessionsFor(data, staff).sort(
+  return sessionsFor(data, staff).sort(
     (a, b) =>
       activityTimestamp(a.start_time) - activityTimestamp(b.start_time) ||
       a.id - b.id,
   );
-  return {
-    all,
-    upcoming: all.filter(
-      (session) => activityTimestamp(session.end_time) > now,
-    ),
-  };
 }
 
 export function MemberDialog({
@@ -123,6 +117,7 @@ export function MemberProfileBody({
   data,
   onOpenSession,
   variant = "page",
+  fromSessionId,
   offline = false,
   onClose,
 }: {
@@ -131,20 +126,75 @@ export function MemberProfileBody({
   data?: Schedule;
   onOpenSession?: (session: Session) => void;
   variant?: "page" | "dialog";
+  fromSessionId?: number;
   offline?: boolean;
   onClose?: () => void;
 }) {
   const now = useDutyClock() || Date.now();
-  const schedule = data ? memberDuties(data, member, now) : null;
-  const showUpcoming =
-    variant === "dialog" || Boolean(schedule?.upcoming.length);
-  const items =
-    (showUpcoming ? schedule?.upcoming : schedule?.all)?.slice(
-      0,
-      upcomingLimit,
-    ) ?? [];
-  const next = dutyPosition(items, now).next;
+  const all = data ? memberDuties(data, member) : [];
+  const from = all.findIndex((session) => session.id === fromSessionId);
+  const upcoming = (
+    from >= 0
+      ? all.slice(from)
+      : all.filter((session) => activityTimestamp(session.end_time) > now)
+  ).slice(0, upcomingLimit);
+  const dialog = variant === "dialog";
+  const day =
+    from >= 0
+      ? dutyDay(all[from])
+      : eventDateTime(new Date(now).toISOString()).slice(0, 10);
+  const first = upcoming[0];
+  const firstIndex = first ? all.indexOf(first) : all.length;
+  const history = dialog
+    ? all.slice(0, firstIndex).filter((session) => dutyDay(session) === day)
+    : [];
+  const showUpcoming = dialog || upcoming.length > 0;
+  const items = showUpcoming
+    ? [...history, ...upcoming]
+    : all.slice(0, upcomingLimit);
+  const next = dutyPosition(all, now).next;
   const days = dutiesByDay(items);
+  const list = useRef<HTMLDivElement>(null);
+  const positioned = useRef<number | null>(null);
+  const hasHistory = history.length > 0;
+  useLayoutEffect(() => {
+    const viewport = list.current;
+    if (
+      !dialog ||
+      !viewport ||
+      !items.length ||
+      positioned.current === member.id
+    )
+      return;
+    // The parent opens the native dialog after its children mount.
+    const frame = requestAnimationFrame(() => {
+      positioned.current = member.id;
+      viewport.style.removeProperty("--remaining-height");
+      if (!hasHistory) return;
+      const row = viewport.querySelector<HTMLElement>(
+        `[data-duty="${first?.id}"]`,
+      );
+      if (!row) {
+        viewport.scrollTop = viewport.scrollHeight;
+        return;
+      }
+      const heading = row.closest("ul")?.previousElementSibling;
+      const headingHeight = heading?.getBoundingClientRect().height ?? 0;
+      const offset =
+        row.getBoundingClientRect().top -
+        viewport.getBoundingClientRect().top +
+        viewport.scrollTop -
+        headingHeight;
+      // A short remaining schedule should still open with its first duty at the top.
+      viewport.style.setProperty(
+        "--remaining-height",
+        Math.ceil(viewport.scrollHeight - offset) + "px",
+      );
+      viewport.scrollTop = offset;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dialog, hasHistory, member.id, first?.id, items.length]);
+
   const bio = member.bio?.trim();
   const introduction = (
     <div className={styles.introduction}>
@@ -198,21 +248,30 @@ export function MemberProfileBody({
           </div>
         )}
       </div>
-      {schedule && (
+      {data && (
         <section className={styles.scheduleSection} aria-label="直近の担当予定">
           <div className={styles.sectionHeader}>
             <h3>
               {showUpcoming ? "直近の担当予定" : "担当予定"}
-              {schedule.all.length > 0 && (
-                <small>（担当総数{schedule.all.length}件）</small>
-              )}
+              {all.length > 0 && <small>（担当総数{all.length}件）</small>}
             </h3>
             <a href={`/staff-detail?staff=${member.id}&date=all`}>
               担当表をすべて見る <span aria-hidden="true">→</span>
             </a>
           </div>
-          {data && items.length > 0 ? (
-            Array.from(days, ([day, shifts]) => (
+          {hasHistory && (
+            <p className={styles.scrollHint}>
+              上にスクロールすると同日の前の担当を確認できます。
+            </p>
+          )}
+          <div
+            ref={list}
+            className={dialog ? styles.dutyScroll : undefined}
+            role={dialog ? "region" : undefined}
+            aria-label={dialog ? "担当シフト一覧" : undefined}
+            tabIndex={dialog && items.length ? 0 : undefined}
+          >
+            {Array.from(days, ([day, shifts]) => (
               <div key={day} className={styles.shiftDay}>
                 <h4>
                   <time dateTime={day}>{eventDayLabel(day)}</time>
@@ -232,14 +291,15 @@ export function MemberProfileBody({
                   ))}
                 </ul>
               </div>
-            ))
-          ) : (
-            <p className={styles.placeholder}>
-              {schedule.all.length
-                ? "これ以降の担当予定はありません。"
-                : "現在割り当てられている担当予定はありません。"}
-            </p>
-          )}
+            ))}
+            {(!items.length || (hasHistory && !first)) && (
+              <p className={styles.placeholder}>
+                {all.length
+                  ? "これ以降の担当予定はありません。"
+                  : "現在割り当てられている担当予定はありません。"}
+              </p>
+            )}
+          </div>
         </section>
       )}
       {variant === "page" && introduction}
