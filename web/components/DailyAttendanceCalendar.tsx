@@ -11,15 +11,12 @@ import {
   type StaffDailyAttendance,
 } from "@/lib/daily-presence";
 import type { Schedule } from "@/lib/db";
+import { activityTimestamp, eventDateTime } from "@/lib/event-time";
+import { currentTimePercent } from "@/lib/timetable-clock";
 import { WorkHoursTable } from "./WorkHoursTable";
 import type { Session } from "@/lib/types";
 import { StaffChip } from "./StaffChip";
 import styles from "./DailyAttendanceCalendar.module.css";
-
-const tokyoToday = () =>
-  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(
-    new Date(),
-  );
 
 type FilterMode =
   | "participating"
@@ -106,9 +103,11 @@ function StatusBadges({ row }: { row: StaffDailyAttendance }) {
 
 export default function DailyAttendanceCalendar({
   data,
+  now,
   onOpenSession,
 }: {
   data: Schedule;
+  now: number;
   onOpenSession?: (session: Session) => void;
 }) {
   const dates = useMemo(() => dailyAttendanceDates(data), [data]);
@@ -120,7 +119,8 @@ export default function DailyAttendanceCalendar({
   const [slotStart, setSlotStart] = useState("");
   const [slotEnd, setSlotEnd] = useState("");
 
-  const today = tokyoToday();
+  const localNow = eventDateTime(new Date(now || Date.now()).toISOString());
+  const today = localNow.slice(0, 10);
   const activeDate =
     selectedDate && dates.includes(selectedDate)
       ? selectedDate
@@ -240,6 +240,31 @@ export default function DailyAttendanceCalendar({
       return row.availability !== "available";
     return true;
   });
+
+  const midnight = activityTimestamp(view.date + "T00:00");
+  const nowPosition = currentTimePercent(
+    now,
+    midnight + view.gridStartMs,
+    midnight + view.gridEndMs,
+  );
+  const currentSlot =
+    nowPosition === null
+      ? undefined
+      : view.slots.find(
+          (slot) =>
+            slot.startMs <= now - midnight && now - midnight < slot.endMs,
+        );
+  const nowStyle =
+    currentSlot &&
+    ({
+      "--now-position": nowPosition + "%",
+      "--now-in-slot":
+        currentTimePercent(
+          now,
+          midnight + currentSlot.startMs,
+          midnight + currentSlot.endMs,
+        ) + "%",
+    } as CSSProperties);
 
   const gridSpanMs = view.gridEndMs - view.gridStartMs;
   const toPct = (ms: number) => {
@@ -463,6 +488,8 @@ export default function DailyAttendanceCalendar({
         >
           <table
             className={styles.table}
+            style={nowStyle}
+            data-current-time={currentSlot ? true : undefined}
             aria-label="メンバー稼働状況カレンダー"
           >
             <colgroup>
@@ -491,7 +518,20 @@ export default function DailyAttendanceCalendar({
                     dayOffsetMs(slotStart) <= slot.startMs &&
                     slot.endMs <= dayOffsetMs(effectiveSlotEnd);
                   return (
-                    <th key={slot.start} scope="col">
+                    <th
+                      key={slot.start}
+                      scope="col"
+                      data-current-slot={slot === currentSlot || undefined}
+                    >
+                      {slot === currentSlot && (
+                        <span
+                          className={styles.nowLabel}
+                          role="img"
+                          aria-label={"現在時刻 " + localNow.slice(11, 16)}
+                        >
+                          {localNow.slice(11, 16)}
+                        </span>
+                      )}
                       <button
                         type="button"
                         className={styles.slotHeaderBtn}
@@ -519,6 +559,7 @@ export default function DailyAttendanceCalendar({
                       key={slot.start}
                       className={styles.countCell}
                       data-selected={selected}
+                      data-current-slot={slot === currentSlot || undefined}
                     >
                       {slot.presentCount}
                     </td>
@@ -535,7 +576,11 @@ export default function DailyAttendanceCalendar({
                     dayOffsetMs(slotStart) <= slot.startMs &&
                     slot.endMs <= dayOffsetMs(effectiveSlotEnd);
                   return (
-                    <td key={slot.start} className={styles.countCell}>
+                    <td
+                      key={slot.start}
+                      className={styles.countCell}
+                      data-current-slot={slot === currentSlot || undefined}
+                    >
                       <button
                         type="button"
                         className={styles.freeSlotBtn}

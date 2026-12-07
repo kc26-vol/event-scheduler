@@ -223,6 +223,85 @@ test(
 );
 
 test(
+  "the current-time line follows Japan time across the selected day's timetable",
+  { tag: allProjects },
+  async ({ page, isMobile }) => {
+    await programFixture(page);
+    const instant = (clock: string) =>
+      new Date("2026-12-07T" + clock + "+09:00");
+    await page.clock.install({ time: instant("09:22:30") });
+    await page.clock.setFixedTime(instant("09:22:30"));
+    await page.goto("/program?date=2026-12-07");
+    const viewport = page.getByRole("region", { name: "会場別タイムテーブル" });
+    const marker = page.getByRole("img", { name: /^現在時刻 / });
+
+    async function expectLine(
+      clock: string,
+      rowStart: string,
+      percent: number,
+    ) {
+      await expect(marker).toHaveAccessibleName("現在時刻 " + clock);
+      await expect(marker).toBeVisible();
+      const row = viewport.getByRole("row").filter({ has: marker });
+      await expect(row.getByRole("rowheader").locator("time")).toHaveText(
+        rowStart,
+      );
+      const position = await row.evaluate((el) =>
+        getComputedStyle(el).getPropertyValue("--now-position"),
+      );
+      expect(position.trim()).toMatch(/%$/);
+      expect(parseFloat(position)).toBeCloseTo(percent, 2);
+    }
+
+    // Set wall time precisely while the app's ordinary 30-second interval delivers each update.
+    async function tickAt(clock: string) {
+      await page.clock.setFixedTime(instant(clock));
+      await page.clock.fastForward(30_000);
+    }
+
+    await expectLine("09:22", "09:15", 50);
+    await tickAt("09:23:00");
+    await expectLine("09:23", "09:15", (8 / 15) * 100);
+    if (isMobile) {
+      const before = await marker.boundingBox();
+      const scrolled = await viewport.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+        return el.scrollLeft;
+      });
+      expect(scrolled).toBeGreaterThan(50);
+      const after = await marker.boundingBox();
+      expect(after!.x).toBeCloseTo(before!.x, 0);
+      const stroke = await marker.evaluate((el) => {
+        const row = el.closest("tr")!;
+        const line = getComputedStyle(row, "::after");
+        return {
+          border: parseFloat(line.borderTopWidth),
+          width: parseFloat(line.width),
+          rowWidth: row.getBoundingClientRect().width,
+        };
+      });
+      expect(stroke.border).toBeGreaterThan(0);
+      expect(Math.abs(stroke.width - stroke.rowWidth)).toBeLessThan(3);
+    }
+
+    await page.getByRole("tab", { name: /12月8日/ }).click();
+    await expect(page.getByRole("table", { name: /12月8日/ })).toBeVisible();
+    await expect(marker).toHaveCount(0);
+    await page.getByRole("tab", { name: /12月7日/ }).click();
+    await expectLine("09:23", "09:15", (8 / 15) * 100);
+
+    await tickAt("00:09:59");
+    await expect(marker).toHaveCount(0);
+    await tickAt("00:10:00");
+    await expectLine("00:10", "00:10", 0);
+    await tickAt("12:15:00");
+    await expectLine("12:15", "12:00", 50);
+    await tickAt("12:30:00");
+    await expect(marker).toHaveCount(0);
+  },
+);
+
+test(
   "legacy session management stays under admin and shared session links still work for members",
   { tag: "@desktop" },
   async ({ page }) => {

@@ -1,0 +1,35 @@
+.currentRow {
+  position: relative;
+}
+
+.currentRow::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: var(--now-position);
+  border-top: 2px solid var(--timetable-now);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.currentRow > th,
+.currentRow > tr > th[scope="rowgroup"] {
+  z-index: 2;
+}
+
+.nowLabel {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--now-position);
+  transform: translateY(-50%);
+  width: fit-content;
+  margin-inline: auto;
+  padding: 0.12rem 0.35rem;
+  border-radius: 4px;
+  background: var(--timetable-now);
+  color: white;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  font-weight: 700;
+  pointer-events: none;
+}

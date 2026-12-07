@@ -9,12 +9,15 @@ import {
 } from "react";
 import { useSearchParams } from "next/navigation";
 import { eventDayLabel, nearestEventDate } from "@/lib/activity-days";
-import { eventDateTime } from "@/lib/event-time";
+import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import { isFreeDuty } from "@/lib/free-duty";
 import type { Schedule } from "@/lib/db";
 import { sessionKind, type Room, type Session } from "@/lib/types";
 import { officialProgramTimes } from "./OfficialProgramTimeRange";
 import { VenueLabel } from "./VenueLabel";
+import { currentTimePercent } from "@/lib/timetable-clock";
+import { TimetableClockLabel } from "./TimetableClock";
+import clockStyles from "./TimetableClock.module.css";
 import styles from "./MemberSessionTable.module.css";
 
 const normalize = (value: string) =>
@@ -88,6 +91,9 @@ function timetable(entries: Entry[], venueOrder: Room[]) {
   for (const room of orderedRooms) venues.delete(room.id);
   const rooms = [...orderedRooms, ...venues.values()];
   const times = [...slots.keys()].sort();
+  const lastEnd = Math.max(
+    ...entries.map((entry) => activityTimestamp(entry.end)),
+  );
   const occupiedUntil = new Map<number | null, number>();
   const rows = times.map((time, index) => {
     const cells = rooms.flatMap((room) => {
@@ -110,16 +116,21 @@ function timetable(entries: Entry[], venueOrder: Room[]) {
       }
       return [{ id, sessions, span: next - index }];
     });
-    return { time, cells };
+    const start = activityTimestamp(time);
+    const end =
+      index + 1 < times.length ? activityTimestamp(times[index + 1]) : lastEnd;
+    return { time, start, end, cells };
   });
   return { rooms, rows };
 }
 
 export function MemberSessionTable({
   data,
+  now,
   onOpenSession,
 }: {
   data: Schedule;
+  now: number;
   onOpenSession: (session: Session) => void;
 }) {
   const [search, setSearch] = useState("");
@@ -127,14 +138,13 @@ export function MemberSessionTable({
   const tabs = useRef<HTMLDivElement>(null);
   const byDay = useMemo(() => groupProgram(data), [data]);
   const days = [...byDay.keys()].sort();
+  const localNow = eventDateTime(new Date(now || Date.now()).toISOString());
+  const today = localNow.slice(0, 10);
   const requestedDay = params.get("date");
   const day =
     requestedDay && byDay.has(requestedDay)
       ? requestedDay
-      : nearestEventDate(
-          days,
-          eventDateTime(new Date().toISOString()).slice(0, 10),
-        );
+      : nearestEventDate(days, today);
   const words = normalize(search).split(/\s+/).filter(Boolean);
   const { rooms, rows } = timetable(
     (byDay.get(day) ?? []).filter((entry) =>
@@ -246,64 +256,93 @@ export function MemberSessionTable({
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map(({ time, cells }) => (
-                      <tr key={time}>
-                        <th scope="row">
-                          <time dateTime={time + "+09:00"}>
-                            {time.slice(11)}
-                          </time>
-                        </th>
-                        {cells.map(({ id, sessions, span }) => (
-                          <td key={id ?? "unknown"} rowSpan={span}>
-                            {sessions.map(
-                              ({ session, start, end, official, speakers }) => (
-                                <button
-                                  type="button"
-                                  key={session.id}
-                                  className={styles.card}
-                                  aria-label={session.title}
-                                  aria-describedby={
-                                    `program-time-${session.id}` +
-                                    (speakers
-                                      ? ` program-speakers-${session.id}`
-                                      : "")
-                                  }
-                                  onClick={() => onOpenSession(session)}
-                                >
-                                  <span
-                                    className={styles.range}
-                                    id={`program-time-${session.id}`}
-                                  >
-                                    <time dateTime={start}>
-                                      {start.slice(11, 16)}
-                                    </time>
-                                    –
-                                    <time dateTime={end}>
-                                      {end.slice(0, 10) !== day &&
-                                        end.slice(5, 10).replace("-", "/") +
-                                          " "}
-                                      {end.slice(11, 16)}
-                                    </time>
-                                    {!official && "（シフト枠）"}
-                                  </span>
-                                  <strong className={styles.title}>
-                                    {session.title}
-                                  </strong>
-                                  {speakers && (
-                                    <span
-                                      className={styles.speakers}
-                                      id={`program-speakers-${session.id}`}
-                                    >
-                                      {speakers}
-                                    </span>
-                                  )}
-                                </button>
-                              ),
+                    {rows.map(({ time, start, end, cells }) => {
+                      const percent =
+                        day === today
+                          ? currentTimePercent(now, start, end)
+                          : null;
+                      return (
+                        <tr
+                          key={time}
+                          className={
+                            percent !== null
+                              ? clockStyles.currentRow
+                              : undefined
+                          }
+                          style={
+                            percent !== null
+                              ? ({
+                                  "--now-position": percent + "%",
+                                } as CSSProperties)
+                              : undefined
+                          }
+                        >
+                          <th scope="row">
+                            <time dateTime={time + "+09:00"}>
+                              {time.slice(11)}
+                            </time>
+                            {percent !== null && (
+                              <TimetableClockLabel now={now} />
                             )}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
+                          </th>
+                          {cells.map(({ id, sessions, span }) => (
+                            <td key={id ?? "unknown"} rowSpan={span}>
+                              {sessions.map(
+                                ({
+                                  session,
+                                  start,
+                                  end,
+                                  official,
+                                  speakers,
+                                }) => (
+                                  <button
+                                    type="button"
+                                    key={session.id}
+                                    className={styles.card}
+                                    aria-label={session.title}
+                                    aria-describedby={
+                                      `program-time-${session.id}` +
+                                      (speakers
+                                        ? ` program-speakers-${session.id}`
+                                        : "")
+                                    }
+                                    onClick={() => onOpenSession(session)}
+                                  >
+                                    <span
+                                      className={styles.range}
+                                      id={`program-time-${session.id}`}
+                                    >
+                                      <time dateTime={start}>
+                                        {start.slice(11, 16)}
+                                      </time>
+                                      –
+                                      <time dateTime={end}>
+                                        {end.slice(0, 10) !== day &&
+                                          end.slice(5, 10).replace("-", "/") +
+                                            " "}
+                                        {end.slice(11, 16)}
+                                      </time>
+                                      {!official && "（シフト枠）"}
+                                    </span>
+                                    <strong className={styles.title}>
+                                      {session.title}
+                                    </strong>
+                                    {speakers && (
+                                      <span
+                                        className={styles.speakers}
+                                        id={`program-speakers-${session.id}`}
+                                      >
+                                        {speakers}
+                                      </span>
+                                    )}
+                                  </button>
+                                ),
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

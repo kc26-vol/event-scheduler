@@ -15,6 +15,8 @@ import {
   type DayAnswer,
 } from "@/lib/activity-timeline";
 import { eventDateTime } from "@/lib/event-time";
+import { currentTimePercent } from "@/lib/timetable-clock";
+import { useDutyClock } from "./SidebarDuty";
 import styles from "./Availability.module.css";
 import { AvailabilityClock } from "./AvailabilityClock";
 import { AvailabilityTimeline } from "./AvailabilityTimeline";
@@ -22,6 +24,21 @@ import { DayScheduleBar } from "./DayScheduleBar";
 import type { AvailabilityRange } from "@/lib/types";
 
 export { eventDayLabel };
+
+function currentDayMarker(now: number) {
+  if (!now) return null;
+  const local = eventDateTime(new Date(now).toISOString());
+  const date = local.slice(0, 10);
+  const start = activityTimestamp(date + "T00:00");
+  const position = currentTimePercent(now, start, start + 86_400_000);
+  return position === null ? null : {
+    date,
+    position,
+    label: "現在時刻 " + local.slice(11, 16),
+  };
+}
+
+export type AvailabilityMarker = NonNullable<ReturnType<typeof currentDayMarker>>;
 
 export function availabilityKey(range: AvailabilityRange) {
   return JSON.stringify([
@@ -249,6 +266,7 @@ export function AvailabilityInput({
   showRangeDetails?: boolean;
 }) {
   const groupId = useId();
+  const marker = currentDayMarker(useDutyClock());
   const ranges = useMemo(
     () => normalizeAvailabilityRanges(originalRanges),
     [originalRanges],
@@ -470,6 +488,7 @@ export function AvailabilityInput({
         <p role="status">{removedDrafts.map(eventDayLabel).join("・")}は開催日から外れたため、入力中の回答を取り消しました。</p>
       )}
       <AvailabilityTimeline
+        marker={marker}
         days={days}
         ranges={ranges}
         selectedDate={date}
@@ -498,7 +517,7 @@ export function AvailabilityInput({
               {day.notes && <span>{day.notes}</span>}
             </p>
           )}
-          <DayScheduleBar key={date} day={day} ranges={ranges} />
+          <DayScheduleBar key={date} day={day} ranges={ranges} marker={marker?.date === date ? marker : null} />
           {scheduleConflict?.date === date && (
             <div>
               <p role="alert">{scheduleConflict.message}</p>
