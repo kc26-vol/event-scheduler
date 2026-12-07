@@ -61,7 +61,7 @@ export const operation = z.discriminatedUnion("type", [
     type: z.literal("create_session"),
     staff_ids: z
       .array(id)
-      .max(100)
+      .max(200)
       .optional()
       .describe(
         "Assign these existing staff IDs to the new slot in this proposal. Use list_staff to look up names.",

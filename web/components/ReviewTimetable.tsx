@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import type { ReviewSlot } from "@/lib/change-plan";
 import type { SlotGroup } from "@/lib/review-ranges";
 import {
@@ -17,6 +11,7 @@ import {
   reviewMemberLabel,
   type Entry,
 } from "@/lib/review-timetable";
+import { Dialog } from "./Dialog";
 import { TimetableDay } from "./Schedule";
 import { Group, Roster } from "./ReviewDiff";
 import diff from "./ChangeReview.module.css";
@@ -132,30 +127,6 @@ export default function ReviewTimetable({
   eventDays: string[];
 }) {
   const [selected, select] = useState<Entry | null>(null);
-  const [pinned, pin] = useState(false);
-  const frame = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    function clear() {
-      pin(false);
-      select(null);
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape") clear();
-    }
-    function outside(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !frame.current?.contains(event.target)
-      )
-        clear();
-    }
-    document.addEventListener("keydown", escape);
-    document.addEventListener("pointerdown", outside);
-    return () => {
-      document.removeEventListener("keydown", escape);
-      document.removeEventListener("pointerdown", outside);
-    };
-  }, []);
   const days = useMemo(
     () => buildDays(groups, surrounding, eventDays),
     [groups, surrounding, eventDays],
@@ -163,16 +134,7 @@ export default function ReviewTimetable({
   const active = selected?.group;
   if (!days.size) return null;
   return (
-    <div
-      className={styles.layout}
-      ref={frame}
-      onPointerLeave={() => {
-        if (!pinned) select(null);
-      }}
-      onBlur={(e) => {
-        if (!pinned && !e.currentTarget.contains(e.relatedTarget)) select(null);
-      }}
-    >
+    <div className={styles.layout}>
       <div className="timetable">
         {Array.from(days.keys())
           .sort()
@@ -234,8 +196,6 @@ export default function ReviewTimetable({
                           {c.blocks.map(
                             ({ entry, start: from, end: to, lane, lanes }) => {
                               const group = entry.group;
-                              const isPinned =
-                                pinned && selected?.key === entry.key;
                               return (
                                 <button
                                   type="button"
@@ -251,8 +211,7 @@ export default function ReviewTimetable({
                                   }}
                                   data-change={group ? "true" : undefined}
                                   data-short={to - from < 15}
-                                  aria-controls="review-slot-detail"
-                                  aria-pressed={isPinned}
+                                  aria-haspopup="dialog"
                                   title={
                                     entry.title + " · " + locationLabel(entry)
                                   }
@@ -265,16 +224,11 @@ export default function ReviewTimetable({
                                         : styles.created,
                                     entry.origin ? styles.origin : "",
                                   ].join(" ")}
-                                  data-selected={selected?.key === entry.key}
-                                  onPointerEnter={() => {
-                                    if (!pinned) select(entry);
-                                  }}
-                                  onFocus={() => {
-                                    if (!pinned) select(entry);
-                                  }}
-                                  onClick={() => {
-                                    pin(!isPinned);
-                                    select(isPinned ? null : entry);
+                                  onClick={(event) => {
+                                    event.currentTarget.focus({
+                                      preventScroll: true,
+                                    });
+                                    select(entry);
                                   }}
                                 >
                                   {group ? (
@@ -298,57 +252,43 @@ export default function ReviewTimetable({
             );
           })}
       </div>
-      <aside
-        id="review-slot-detail"
-        aria-label="枠の詳細"
-        className={styles.inspector}
-      >
-        <header>
-          <strong>枠の詳細</strong>
-          {pinned && (
-            <button
-              type="button"
-              onClick={() => {
-                pin(false);
-                select(null);
-              }}
-            >
-              固定を解除
+      {selected && (
+        <Dialog
+          title="枠の詳細"
+          close={() => select(null)}
+          dismissOnBackdrop
+          className={styles.detail}
+        >
+          <header>
+            <h2>{selected.title}</h2>
+            <button type="button" onClick={() => select(null)}>
+              閉じる
             </button>
+          </header>
+          <p>{locationLabel(selected)}</p>
+          {active ? (
+            <>
+              <dl>
+                <dt>変更前の担当者</dt>
+                <dd>
+                  <Roster slot={active.slot.before} other={active.slot.after} />
+                </dd>
+                <dt>適用後の担当者</dt>
+                <dd>
+                  <Roster
+                    slot={active.slot.after}
+                    other={active.slot.before}
+                    after
+                  />
+                </dd>
+              </dl>
+              <Group group={active} />
+            </>
+          ) : (
+            <p>既存の枠（変更なし）</p>
           )}
-        </header>
-        {selected && (
-          <>
-            <strong>{selected.title}</strong>
-            <p>{locationLabel(selected)}</p>
-          </>
-        )}
-        {active ? (
-          <>
-            <dl>
-              <dt>変更前の担当者</dt>
-              <dd>
-                <Roster slot={active.slot.before} other={active.slot.after} />
-              </dd>
-              <dt>適用後の担当者</dt>
-              <dd>
-                <Roster
-                  slot={active.slot.after}
-                  other={active.slot.before}
-                  after
-                />
-              </dd>
-            </dl>
-            <Group group={active} />
-          </>
-        ) : selected ? (
-          <p>既存の枠（変更なし）</p>
-        ) : (
-          <p>
-            変更枠にポインターを合わせると詳細を表示します。クリックで固定、Escで閉じます。
-          </p>
-        )}
-      </aside>
+        </Dialog>
+      )}
     </div>
   );
 }

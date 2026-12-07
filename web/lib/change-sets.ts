@@ -16,7 +16,7 @@ export const proposalInput = z.strictObject({
     .uuid()
     .describe("Unique request UUID. Reuse only for retrying the same save."),
   title: z.string().trim().min(1).max(180),
-  operations: z.array(operation).min(1).max(40),
+  operations: z.array(operation).min(1).max(80),
   change_set_id: z
     .uuid()
     .optional()
@@ -29,7 +29,7 @@ export type StageInput = z.infer<typeof proposalInput>;
 export const proposalOutput = z.object({
   change_set_id: z.uuid(),
   revision: z.int().positive(),
-  status: z.enum(["pending_review", "superseded", "applied"]),
+  status: z.enum(["pending_review", "superseded", "applied", "rejected"]),
   summary: z.string(),
   review_url: z.url(),
 });
@@ -47,10 +47,12 @@ type Revision = {
   applied_by: number | null;
   author_name: string;
   applier_name: string | null;
+  rejected_at: string | null;
+  rejecter_name: string | null;
 };
-const selection = `SELECT c.id,c.author,c.revision latest,c.applied_at,c.applied_by,r.revision,r.title,r.review,r.operations,r.planned_assignments,r.created_at,
-  a.email author_name,b.email applier_name FROM change_sets c JOIN change_set_revisions r ON r.proposal=c.id
-  JOIN login_accounts a ON a.id=c.author LEFT JOIN login_accounts b ON b.id=c.applied_by`;
+const selection = `SELECT c.id,c.author,c.revision latest,c.applied_at,c.applied_by,c.rejected_at,r.revision,r.title,r.review,r.operations,r.planned_assignments,r.created_at,
+  a.email author_name,b.email applier_name,d.email rejecter_name FROM change_sets c JOIN change_set_revisions r ON r.proposal=c.id
+  JOIN login_accounts a ON a.id=c.author LEFT JOIN login_accounts b ON b.id=c.applied_by LEFT JOIN login_accounts d ON d.id=c.rejected_by`;
 function recordQuery(db: D1Database, id: string, revision?: number) {
   return db
     .prepare(
@@ -69,7 +71,9 @@ function summary(env: Bindings, r: Revision) {
         ? ("superseded" as const)
         : r.applied_at
           ? ("applied" as const)
-          : ("pending_review" as const),
+          : r.rejected_at
+            ? ("rejected" as const)
+            : ("pending_review" as const),
     summary: r.title,
     review_url: appOrigin(env) + reviewPath(r.id, r.revision),
   };
@@ -133,7 +137,7 @@ export async function stageProposal(
             .bind(id, actor, actor)
         : db
             .prepare(
-              `UPDATE change_sets SET revision=revision+1 WHERE id=? AND revision=? AND author=? AND applied_at IS NULL AND ${active}`,
+              `UPDATE change_sets SET revision=revision+1 WHERE id=? AND revision=? AND author=? AND applied_at IS NULL AND rejected_at IS NULL AND ${active}`,
             )
             .bind(id, expected_revision, actor, actor),
       db
@@ -169,7 +173,7 @@ export async function adminProposalList(
 ) {
   const [list] = await readForAdmin(db, actor, session, [
     db.prepare(
-      `SELECT c.id,c.revision,r.title,c.applied_at,r.created_at FROM change_sets c JOIN change_set_revisions r ON r.proposal=c.id AND r.revision=c.revision ORDER BY c.applied_at IS NOT NULL,r.created_at DESC,c.rowid DESC`,
+      `SELECT c.id,c.revision,r.title,c.applied_at,c.rejected_at,r.created_at FROM change_sets c JOIN change_set_revisions r ON r.proposal=c.id AND r.revision=c.revision ORDER BY (c.applied_at IS NOT NULL OR c.rejected_at IS NOT NULL),r.created_at DESC,c.rowid DESC`,
     ),
   ]);
   return list.results as {
@@ -177,6 +181,7 @@ export async function adminProposalList(
     revision: number;
     title: string;
     applied_at: string | null;
+    rejected_at: string | null;
     created_at: string;
   }[];
 }
@@ -199,6 +204,8 @@ export async function inspectProposal(
     created: r.created_at,
     applier: r.applier_name,
     applied: r.applied_at,
+    rejecter: r.rejecter_name,
+    rejected: r.rejected_at,
     groups: JSON.parse(r.review) as ChangeGroup[],
   };
   return { r, base };
@@ -311,6 +318,7 @@ export async function applyProposal(
     "新しい版があります。最新版を確認してください",
     409,
   );
+  check(!r.rejected_at, "この変更案は棄却済みです", 409);
   if (r.applied_at) return base;
   const plan = preview(env, r, await snapshot(env.DB));
   check(
@@ -324,7 +332,7 @@ export async function applyProposal(
       db
         .prepare(
           `UPDATE change_sets SET applied_at=CURRENT_TIMESTAMP,applied_by=?
-      WHERE id=? AND revision=? AND applied_at IS NULL AND ${adminSession}`,
+      WHERE id=? AND revision=? AND applied_at IS NULL AND rejected_at IS NULL AND ${adminSession}`,
         )
         .bind(actor, id, revision, session, actor),
       db.prepare(
@@ -338,4 +346,28 @@ export async function applyProposal(
     if (!again.r.applied_at || again.r.latest !== revision) throw error;
   }
   return readProposal(env, id, revision);
+}
+
+export async function rejectProposal(
+  env: Bindings,
+  actor: number,
+  session: string,
+  id: string,
+  revision: number,
+) {
+  // A single guarded update competes with Apply and revision saves. No schedule writes are needed.
+  await env.DB.prepare(
+    `UPDATE change_sets SET rejected_at=CURRENT_TIMESTAMP,rejected_by=?
+    WHERE id=? AND revision=? AND applied_at IS NULL AND rejected_at IS NULL AND ${adminSession}`,
+  )
+    .bind(actor, id, revision, session, actor)
+    .run();
+  const { base } = await inspectProposal(env, actor, session, id, revision);
+  check(
+    base.latest === revision,
+    "新しい版があります。最新版を確認してください",
+    409,
+  );
+  check(base.status === "rejected", "適用済みの変更案は棄却できません", 409);
+  return base;
 }

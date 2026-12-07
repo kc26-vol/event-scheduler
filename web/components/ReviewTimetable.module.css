@@ -1,8 +1,4 @@
 .layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(19rem, 32%);
-  align-items: start;
-  gap: 1rem;
   margin-bottom: 1rem;
 }
 .layout :global(.timetable) {
@@ -88,7 +84,7 @@
   color: #556773;
 }
 .card:focus-visible,
-.card[data-selected="true"] {
+.card:hover {
   outline: 2px solid #193d60;
   outline-offset: -2px;
 }
@@ -100,43 +96,25 @@
 .people:empty {
   display: none;
 }
-.inspector {
-  position: sticky;
-  top: 1rem;
-  max-height: 75svh;
-  overflow: auto;
-  margin-top: 0.8rem;
-  padding: 0.8rem;
-  border: 1px solid #c7d4dc;
-  border-radius: 0.55rem;
-  background: white;
-  font-size: 0.87rem;
-}
-.inspector > header {
+.detail > header {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 0.4rem;
-  margin-bottom: 0.6rem;
+  align-items: flex-start;
+  gap: 1rem;
 }
-.inspector dl {
-  margin: 0.7rem 0;
+.detail > header button {
+  flex: none;
 }
-.inspector dt {
+.detail > p {
+  color: #435a6a;
+  margin: 0.5rem 0;
+}
+.detail dl {
+  margin: 1rem 0;
+}
+.detail dt {
   font-weight: 600;
 }
-.inspector dd {
+.detail dd {
   margin: 0 0 0.4rem;
-}
-.inspector td,
-.inspector th {
-  padding: 0.3rem;
-}
-@media (max-width: 850px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .inspector {
-    position: static;
-  }
 }

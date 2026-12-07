@@ -66,7 +66,16 @@ test("ChatGPT OAuth, staging, immutable reviews and browser-only atomic Apply", 
         t.outputSchema.required.includes("review_url"),
     ),
   );
-  assert.ok(listing.every((t: any) => !t.name.includes("apply")));
+  const operationList = listing.find((t: any) => t.name === "stage_change_set")
+    .inputSchema.properties.operations;
+  assert.equal(operationList.maxItems, 80);
+  const kinds = operationList.items.oneOf ?? operationList.items.anyOf;
+  assert.equal(
+    kinds.find((k: any) => k.properties.staff_ids).properties.staff_ids
+      .maxItems,
+    200,
+  );
+  assert.ok(listing.every((t: any) => !/apply|reject/.test(t.name)));
   assert.equal(
     (await invoke("get_event_catalog", {}, "")).response.status,
     401,
@@ -427,6 +436,94 @@ test("ChatGPT OAuth, staging, immutable reviews and browser-only atomic Apply", 
         .all()
     ).results,
     [{ staff_id: 1 }, { staff_id: 2 }],
+  );
+  const operations = Array.from({ length: 80 }, (_, i) => ({
+    type: "create_session",
+    kind: "volunteer",
+    title: "上限検証" + i,
+    start_time: "2030-06-13T14:00",
+    end_time: "2030-06-13T14:30",
+    room_id: 1,
+    required_staff: 0,
+  }));
+  async function stageBatch(
+    ops: typeof operations,
+    revision?: { change_set_id: string; expected_revision: number },
+  ) {
+    return (
+      await invoke(
+        "stage_change_set",
+        {
+          title: "80操作の受付枠",
+          request_id: randomUUID(),
+          operations: ops,
+          ...revision,
+        },
+        access,
+      )
+    ).body;
+  }
+  const tooMany = await stageBatch([...operations, operations[0]]);
+  assert.ok(tooMany.result?.isError || tooMany.error);
+  const batch = (await stageBatch(operations)).result.structuredContent
+    .change_set_id;
+  const decide = (
+    proposal: string,
+    rev: number,
+    action: "apply" | "reject",
+    identity = admin,
+  ) =>
+    request(
+      env,
+      `/api/change-sets/${proposal}/revisions/${rev}/${action}`,
+      "POST",
+      {},
+      identity,
+    );
+  assert.equal((await decide(batch, 1, "reject", staff)).status, 403);
+  assert.equal((await decide(batch, 1, "reject", "")).status, 401);
+  assert.equal((await decide(id, 1, "reject")).status, 409);
+  assert.equal((await decide(id, 2, "reject")).status, 409);
+  assert.equal((await decide(batch, 1, "reject")).status, 200);
+  assert.equal((await decide(batch, 1, "reject")).status, 200);
+  assert.equal((await decide(batch, 1, "apply")).status, 409);
+  assert.ok(
+    (
+      await stageBatch(operations, {
+        change_set_id: batch,
+        expected_revision: 1,
+      })
+    ).result.isError,
+  );
+  assert.equal(
+    (await invoke("get_change_set", { change_set_id: batch }, access)).body
+      .result.structuredContent.status,
+    "rejected",
+  );
+  const countBatch = () =>
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM sessions WHERE title LIKE '上限検証%'",
+      )
+      .first("n");
+  assert.equal(await countBatch(), 0);
+  const approved = (await stageBatch(operations)).result.structuredContent
+    .change_set_id;
+  assert.equal((await decide(approved, 1, "apply")).status, 200);
+  assert.equal(await countBatch(), 80);
+  assert.equal((await decide(approved, 1, "reject")).status, 409);
+  const racing = (await stageBatch([{ ...operations[0], title: "同時決定" }]))
+    .result.structuredContent.change_set_id;
+  const [a, b] = await Promise.all([
+    decide(racing, 1, "apply"),
+    decide(racing, 1, "reject"),
+  ]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  assert.equal(
+    await db
+      .prepare("SELECT COUNT(*) AS n FROM sessions WHERE title='同時決定'")
+      .first("n"),
+    a.ok ? 1 : 0,
   );
   await db.prepare("UPDATE login_accounts SET active=0 WHERE id=1").run();
   assert.equal(

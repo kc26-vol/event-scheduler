@@ -269,7 +269,7 @@ async function dispatch(
       check(
         req.method === "POST" &&
           req.headers.get("Origin") === new URL(env.APP_ORIGIN!).origin,
-        "管理画面から適用してください",
+        "管理画面から操作してください",
         403,
       );
       const [id, segment, revision, action] = parts;
@@ -277,14 +277,14 @@ async function dispatch(
         parts.length === 4 &&
           segment === "revisions" &&
           /^[1-9]\d*$/.test(revision) &&
-          action === "apply",
+          (action === "apply" || action === "reject"),
         "Not found",
         404,
       );
+      const { applyProposal, rejectProposal } = await import("./change-sets");
+      const decide = action === "apply" ? applyProposal : rejectProposal;
       return Response.json(
-        await (
-          await import("./change-sets")
-        ).applyProposal(
+        await decide(
           env,
           account.id,
           digest(cookie(req, "es_session")),

@@ -219,17 +219,18 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
   await expect(
     cards.first().getByText("検証 太郎", { exact: true }),
   ).toBeVisible();
-  const inspector = page.getByRole("complementary", { name: "枠の詳細" });
+  const detail = page.getByRole("dialog", { name: "枠の詳細" });
   await cards.first().focus();
-  await expect(inspector).toContainText("09:00–09:15");
-  await cards.first().click();
-  await cards.last().hover();
-  await expect(cards.first()).toHaveAttribute("aria-pressed", "true");
-  await expect(inspector).toContainText("09:00–09:15");
+  await expect(detail).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(detail).toContainText("09:00–09:15");
   await page.keyboard.press("Escape");
-  await expect(cards.first()).toHaveAttribute("aria-pressed", "false");
-  await cards.last().focus();
-  await expect(inspector).toContainText("09:15–09:30");
+  await expect(detail).toHaveCount(0);
+  await expect(cards.first()).toBeFocused();
+  await cards.last().click();
+  await expect(detail).toContainText("09:15–09:30");
+  await detail.getByRole("button", { name: "閉じる" }).click();
+  await expect(cards.last()).toBeFocused();
   await page.getByRole("button", { name: "持ち場別" }).click();
   const diff = page.getByRole("table", { name: shiftTitle + "の集約差分" });
   await expect(diff.locator("del")).toHaveText(/検証 春/);
@@ -313,6 +314,14 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
     ],
   });
   await page.goto(overlay.review_url);
+  if (test.info().project.name === "desktop") {
+    await page.setViewportSize({ width: 1920, height: 1000 });
+    const main = (await page.getByRole("main").boundingBox())!;
+    const grid = (await timetable.getByRole("region").boundingBox())!;
+    expect(main.x + main.width).toBeGreaterThan(1900);
+    expect(grid.x - main.x).toBeLessThan(16);
+    expect(main.x + main.width - (grid.x + grid.width)).toBeLessThan(16);
+  }
   const shift = cards.first();
   const tea = timetable.getByRole("button", {
     name: /^08:00–09:00 Welcome Tea/,
@@ -342,13 +351,37 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
   expect(boxes[0]!.x + boxes[0]!.width).toBeLessThanOrEqual(boxes[1]!.x);
   expect(boxes[1]!.x + boxes[1]!.width).toBeLessThanOrEqual(boxes[2]!.x);
   await shift.click();
-  await expect(inspector).toContainText("07:55–09:00");
-  await expect(
-    inspector.getByRole("button", { name: "固定を解除" }),
-  ).toBeVisible();
+  await expect(detail).toContainText("07:55–09:00");
+  await detail.getByRole("button", { name: "閉じる" }).click();
   await tea.click();
-  await expect(inspector).toContainText("既存の枠（変更なし）");
-  await expect(inspector).toContainText("08:00–09:00");
+  await expect(detail).toContainText("既存の枠（変更なし）");
+  await expect(detail).toContainText("08:00–09:00");
+  await page.keyboard.press("Escape");
+  await expect(tea).toBeFocused();
+  await page.getByRole("button", { name: "第1版を棄却" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "棄却済み" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /版を適用|版を棄却/ }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "← 変更案一覧" }).click();
+  const filters = page.getByRole("navigation", { name: "変更案の状態" });
+  const rejectedItem = page.locator(
+    'main a[href="' + new URL(overlay.review_url).pathname + '"]',
+  );
+  await expect(rejectedItem).toHaveCount(0);
+  await filters.getByRole("link", { name: /棄却済み/ }).click();
+  await expect(rejectedItem).toContainText("開場前の会場対応");
+  await filters.getByRole("link", { name: /適用済み/ }).click();
+  await expect(rejectedItem).toHaveCount(0);
+  await expect(
+    page.locator(
+      'main a[href="' + new URL(original.review_url).pathname + '"]',
+    ),
+  ).toBeVisible();
+  await filters.getByRole("link", { name: /すべて/ }).click();
+  await expect(rejectedItem).toBeVisible();
   const programs = (await (await page.request.get("/api/sessions")).json()) as {
     id: number;
     room_id: number;
