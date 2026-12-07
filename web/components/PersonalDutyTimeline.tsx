@@ -1,11 +1,13 @@
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   dailyDuties,
   dutyDay,
   dutiesByDay,
   durationLabel,
   dutyPosition,
+  workHoursLabel,
 } from "@/lib/duty-timeline";
+import { memberDailyWorkHours } from "@/lib/daily-presence";
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
 import { DutyCard } from "./DutyCard";
@@ -137,7 +139,11 @@ export function PersonalDutyTimeline({
     .filter(([date]) => day === "all" || date === day)
     .map(([date, shifts]) => ({ date, ...dailyDuties(shifts) }));
   const count = groups.reduce((total, group) => total + group.rows.length, 0);
-  const minutes = groups.reduce((total, group) => total + group.minutes, 0);
+  const hours = useMemo(
+    () => memberDailyWorkHours(data, staffId),
+    [data, staffId],
+  );
+  const selectedHours = day === "all" ? hours.total : hours.byDay.get(day ?? "");
   const label = (date: string) =>
     dayFormatter.format(new Date(date + "T00:00:00+09:00"));
   const visible = groups
@@ -176,7 +182,7 @@ export function PersonalDutyTimeline({
             </nav>
             <div className={styles.summary}>
               <span>
-                {count}件 · 計 {durationLabel(minutes)}
+                {count}件 · {workHoursLabel(selectedHours)}
               </span>
               {anchor && !!now && (
                 <button

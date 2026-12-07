@@ -66,6 +66,7 @@ export default function Workspace({
   const [role, setRole] = useState("");
   const [mapId, setMapId] = useState<number | null>(null);
   const [savedAt, setSavedAt] = useState("");
+  const [offlineSnapshot, setOfflineSnapshot] = useState(false);
   const preferenceEndpoint =
     "/api/shift-preferences?view=" + (previewMode ?? "live");
   const searchInput = useRef<HTMLInputElement>(null);
@@ -87,6 +88,7 @@ export default function Workspace({
     const response = await apiResponse(scheduleEndpoint);
     const next: Schedule = await response.json();
     setData(next);
+    setOfflineSnapshot(response.headers.has("X-Offline-Scope"));
     setSavedAt(response.headers.get("X-Schedule-Fetched-At") ?? "");
     setReady(true);
     return next;
@@ -497,7 +499,12 @@ export default function Workspace({
                     now={now}
                     open={setDetail}
                     room={roster}
-                    staffId={staffId}
+                    hoursSource={
+                      roster || offlineShell || offlineSnapshot || !online
+                        ? null
+                        : admin || viewing?.id === staffId ? "workspace" : "attendance"
+                    }
+                    staffId={roster ? staffId : viewing?.id ?? null}
                     autoFocus={roster}
                     initialDate={params.get("date")}
                     from={roster ? Number(params.get("from")) : undefined}

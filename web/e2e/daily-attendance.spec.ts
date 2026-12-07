@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { Schedule } from "../lib/db";
 import { expect, test } from "./fixture";
 
 const path = "/attendance";
@@ -31,6 +32,113 @@ test(
       page.getByRole("table", { name: "メンバー稼働状況カレンダー" }),
     ).toBeVisible();
     expect((await page.request.get("/api/response-status")).status()).toBe(403);
+  },
+);
+
+test(
+  "members compare daily and whole-event work and assigned Free time across the full roster",
+  { tag: projects },
+  async ({ page }) => {
+    await page.route("**/api/attendance", async (route) => {
+      const upstream = await route.fetch();
+      const data: Schedule = await upstream.json();
+      const session = data.sessions[0];
+      data.sessions = [
+        {
+          ...session,
+          id: 10,
+          title: "受付",
+          start_time: "2026-12-07T09:00",
+          end_time: "2026-12-07T10:00",
+        },
+        {
+          ...session,
+          id: 11,
+          title: "Free",
+          start_time: "2026-12-07T09:30",
+          end_time: "2026-12-07T10:30",
+        },
+        {
+          ...session,
+          id: 12,
+          title: "案内",
+          start_time: "2026-12-08T11:00",
+          end_time: "2026-12-08T12:30",
+        },
+        {
+          ...session,
+          id: 13,
+          title: "Free",
+          start_time: "2026-12-08T08:00",
+          end_time: "2026-12-08T08:45",
+        },
+      ];
+      data.assignments = data.sessions.map(({ id }) => ({
+        id,
+        session_id: id,
+        staff_id: id === 13 ? 2 : 1,
+        role: "session",
+      }));
+      data.staffs = data.staffs.map((staff) => ({
+        ...staff,
+        availabilities:
+          staff.id === 3
+            ? [
+                {
+                  id: 1,
+                  start_time: "2026-12-07T08:00",
+                  end_time: "2026-12-07T18:00",
+                  kind: "available",
+                },
+              ]
+            : [],
+      }));
+      await route.fulfill({ json: data });
+    });
+    await page.goto(path + "?date=2026-12-07");
+    const calendar = page.getByRole("table", {
+      name: "メンバー稼働状況カレンダー",
+    });
+    await expect(calendar.getByRole("row", { name: /検証 太郎/ })).toHaveCount(
+      0,
+    );
+    await page.getByRole("button", { name: "担当時間一覧" }).click();
+    const table = page.getByRole("table", { name: "メンバー別の担当時間" });
+    const hours = (name: string) =>
+      table.getByRole("row", { name: new RegExp(name) }).getByRole("cell");
+    await expect(table.getByRole("rowheader")).toHaveCount(5);
+    await expect(hours("検証 花子")).toHaveText([
+      "1時間",
+      "30分",
+      "2時間30分",
+      "30分",
+    ]);
+    await expect(hours("検証 太郎")).toHaveText(["0分", "0分", "0分", "45分"]);
+    // Being available all day does not count as an assigned Free duty.
+    await expect(hours("検証 春")).toHaveText(["0分", "0分", "0分", "0分"]);
+    await expect(hours("検証 海")).toHaveText(["0分", "0分", "0分", "0分"]);
+    await page
+      .getByRole("combobox", { name: "日程" })
+      .selectOption("2026-12-08");
+    await expect(hours("検証 花子")).toHaveText([
+      "1時間30分",
+      "0分",
+      "2時間30分",
+      "30分",
+    ]);
+    await expect(hours("検証 太郎")).toHaveText(["0分", "45分", "0分", "45分"]);
+    await page.getByRole("searchbox", { name: "スタッフを検索" }).fill("太郎");
+    await expect(table.getByRole("rowheader")).toHaveCount(1);
+    await expect(
+      table.getByRole("link", { name: "検証 太郎" }),
+    ).toHaveAttribute("href", "/staff-detail?staff=2&date=2026-12-08");
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
   },
 );
 

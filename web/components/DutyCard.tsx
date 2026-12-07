@@ -7,6 +7,7 @@ import { shortTime, staffFor } from "./client";
 import { Handoff } from "./Schedule";
 import { StaffChip } from "./StaffChip";
 import { VenueLabel } from "./VenueLabel";
+import { isFreeDuty } from "@/lib/free-duty";
 import styles from "./DutyCard.module.css";
 
 export function DutyCard({
@@ -41,7 +42,7 @@ export function DutyCard({
       : category && category.key !== "general"
         ? category.label
         : volunteer
-          ? "運営シフト枠"
+          ? "運営シフト"
           : "セッション";
   const color =
     category &&
@@ -79,7 +80,7 @@ export function DutyCard({
       </div>
       <div className={styles.info}>
         <div className={styles.tags}>
-          <span className={styles.kind}>{kind}</span>
+          <span className={styles.kind}>{isFreeDuty(session.title) ? "Free担当" : kind}</span>
           {next && <span>{untilDuty(session, now)}</span>}
         </div>
         {onOpenSession ? (
