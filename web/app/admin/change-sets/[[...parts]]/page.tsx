@@ -9,8 +9,10 @@ import ChangeReview from "@/components/ChangeReview";
 export const dynamic = "force-dynamic";
 export default async function Page({
   params,
+  searchParams,
 }: {
   params: Promise<{ parts?: string[] }>;
+  searchParams: Promise<{ status?: string | string[] }>;
 }) {
   const { parts = [] } = await params;
   if (
@@ -46,8 +48,14 @@ export default async function Page({
     const list = detail
       ? []
       : await adminProposalList(env.DB, account.id, session);
+    const { status } = await searchParams;
     return (
-      <ChangeReview title={await siteTitle()} list={list} detail={detail} />
+      <ChangeReview
+        statusFilter={typeof status === "string" ? status : undefined}
+        title={await siteTitle()}
+        list={list}
+        detail={detail}
+      />
     );
   } catch (e) {
     if (e instanceof HttpError && [403, 404].includes(e.status)) notFound();

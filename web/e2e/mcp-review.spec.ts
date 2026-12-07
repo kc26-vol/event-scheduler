@@ -358,6 +358,30 @@ test("ChatGPT proposal link opens a readable versioned diff and applies exactly 
   await expect(detail).toContainText("08:00–09:00");
   await page.keyboard.press("Escape");
   await expect(tea).toBeFocused();
+  await page.getByRole("button", { name: "第1版を棄却" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "棄却済み" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /版を適用|版を棄却/ }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "← 変更案一覧" }).click();
+  const filters = page.getByRole("navigation", { name: "変更案の状態" });
+  const rejectedItem = page.locator(
+    'main a[href="' + new URL(overlay.review_url).pathname + '"]',
+  );
+  await expect(rejectedItem).toHaveCount(0);
+  await filters.getByRole("link", { name: /棄却済み/ }).click();
+  await expect(rejectedItem).toContainText("開場前の会場対応");
+  await filters.getByRole("link", { name: /適用済み/ }).click();
+  await expect(rejectedItem).toHaveCount(0);
+  await expect(
+    page.locator(
+      'main a[href="' + new URL(original.review_url).pathname + '"]',
+    ),
+  ).toBeVisible();
+  await filters.getByRole("link", { name: /すべて/ }).click();
+  await expect(rejectedItem).toBeVisible();
   const programs = (await (await page.request.get("/api/sessions")).json()) as {
     id: number;
     room_id: number;

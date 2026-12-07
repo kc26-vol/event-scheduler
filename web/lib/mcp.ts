@@ -27,6 +27,7 @@ function proposalResult(data: z.infer<typeof proposalOutput>) {
     pending_review: "確認待ち",
     superseded: "新版あり",
     applied: "適用済み",
+    rejected: "棄却済み",
   }[data.status];
   return result(
     data,

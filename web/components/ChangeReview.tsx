@@ -6,6 +6,14 @@ import ReviewTimetable from "./ReviewTimetable";
 import { Group, SlotDiff, StaffDiff } from "./ReviewDiff";
 import { WorkspaceShell, useWorkspaceConnection } from "./WorkspaceShell";
 import styles from "./ChangeReview.module.css";
+const statusLabels = {
+  all: "すべて",
+  pending_review: "確認待ち",
+  applied: "適用済み",
+  rejected: "棄却済み",
+  superseded: "旧版",
+} as const;
+const filters = ["pending_review", "applied", "rejected", "all"] as const;
 type Detail = Awaited<ReturnType<typeof reviewProposal>>;
 const base = "/admin/change-sets";
 const href = (id: string, rev: number) => base + "/" + id + "/revisions/" + rev;
@@ -19,26 +27,28 @@ export default function ChangeReview({
   title,
   detail: d,
   list,
+  statusFilter,
 }: {
   title: string;
   detail: Detail | null;
   list: Awaited<ReturnType<typeof adminProposalList>>;
+  statusFilter?: string;
 }) {
   const online = useWorkspaceConnection(),
-    [busy, setBusy] = useState(false),
+    [busy, setBusy] = useState<"apply" | "reject" | null>(null),
     [err, setErr] = useState(""),
     [shortages, filter] = useState(false),
     [mode, setMode] = useState<"timetable" | "slots" | "staff" | "fields">(
       "timetable",
     );
   const heading = d ? "変更案の確認" : "変更案";
-  async function apply() {
+  async function decide(action: "apply" | "reject") {
     if (!d || busy) return;
-    setBusy(true);
+    setBusy(action);
     setErr("");
     try {
       const path = href(d.change_set_id, d.revision);
-      const r = await fetch(path.replace("/admin/", "/api/") + "/apply", {
+      const r = await fetch(path.replace("/admin/", "/api/") + "/" + action, {
         method: "POST",
         cache: "no-store",
       });
@@ -48,14 +58,27 @@ export default function ChangeReview({
       }
       if (!r.ok) {
         const body = (await r.json()) as { detail?: string };
-        throw new Error(body.detail ?? "適用できませんでした");
+        throw new Error(body.detail ?? "変更案を更新できませんでした");
       }
       location.reload();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "通信できませんでした");
-      setBusy(false);
+      setBusy(null);
     }
   }
+  const selectedFilter =
+    filters.find((f) => f === statusFilter) ?? "pending_review";
+  const items = list.map((r) => ({
+    ...r,
+    status: r.applied_at
+      ? ("applied" as const)
+      : r.rejected_at
+        ? ("rejected" as const)
+        : ("pending_review" as const),
+  }));
+  const filtered = items.filter(
+    (r) => selectedFilter === "all" || r.status === selectedFilter,
+  );
   const short = d?.groups.filter((g) => g.shortage).length ?? 0;
   const visible = d?.groups.filter((g) => !shortages || g.shortage) ?? [];
   const batches = reviewBatches(visible);
@@ -79,8 +102,23 @@ export default function ChangeReview({
         {!d ? (
           <>
             <h2>変更案一覧</h2>
-            {!list.length && <p>確認する変更案はありません。</p>}
-            {list.map((r) => (
+            <nav aria-label="変更案の状態" className={styles.filters}>
+              {filters.map((f) => (
+                <a
+                  key={f}
+                  href={base + "?status=" + f}
+                  aria-current={f === selectedFilter ? "page" : undefined}
+                >
+                  {statusLabels[f]}（
+                  {f === "all"
+                    ? items.length
+                    : items.filter((r) => r.status === f).length}
+                  ）
+                </a>
+              ))}
+            </nav>
+            {!filtered.length && <p>該当する変更案はありません。</p>}
+            {filtered.map((r) => (
               <a
                 className={styles.item}
                 key={r.id}
@@ -88,7 +126,7 @@ export default function ChangeReview({
               >
                 <strong>{r.title}</strong>
                 <span>
-                  第{r.revision}版 · {r.applied_at ? "適用済み" : "確認待ち"} ·{" "}
+                  第{r.revision}版 · {statusLabels[r.status]} ·{" "}
                   {dateTime(r.created_at)}
                 </span>
               </a>
@@ -99,12 +137,7 @@ export default function ChangeReview({
             <a href={base}>← 変更案一覧</a>
             <header className={styles.summary}>
               <div className={styles.meta}>
-                第{d.revision}版 ·{" "}
-                {d.status === "applied"
-                  ? "適用済み"
-                  : d.status === "superseded"
-                    ? "旧版"
-                    : "確認待ち"}
+                第{d.revision}版 · {statusLabels[d.status]}
               </div>
               <small>提案名</small>
               <h2>{d.summary}</h2>
@@ -115,6 +148,11 @@ export default function ChangeReview({
             {d.status === "applied" && (
               <p role="status">
                 適用済み　{d.applier} · {dateTime(d.applied!)}
+              </p>
+            )}
+            {d.status === "rejected" && (
+              <p role="status">
+                棄却済み　{d.rejecter} · {dateTime(d.rejected!)}
               </p>
             )}
             {d.status === "superseded" && (
@@ -205,7 +243,8 @@ export default function ChangeReview({
             {d.status === "pending_review" && (
               <footer className={styles.actions}>
                 <p>
-                  対象全{d.groups.length}件をまとめてスケジュールに反映します。
+                  適用すると全{d.groups.length}
+                  件をスケジュールに反映します。棄却すると、この変更案を終了します。
                 </p>
                 {err && (
                   <p role="alert">
@@ -216,12 +255,19 @@ export default function ChangeReview({
                   </p>
                 )}
                 <button
-                  disabled={!online || busy || !!d.conflict || !!err}
-                  onClick={apply}
+                  disabled={!online || !!busy || !!d.conflict || !!err}
+                  onClick={() => decide("apply")}
                 >
-                  {busy
+                  {busy === "apply"
                     ? "適用中…"
                     : `第${d.revision}版を適用（全${d.groups.length}件）`}
+                </button>
+                <button
+                  className={styles.reject}
+                  disabled={!online || !!busy || !!err}
+                  onClick={() => decide("reject")}
+                >
+                  {busy === "reject" ? "棄却中…" : `第${d.revision}版を棄却`}
                 </button>
               </footer>
             )}

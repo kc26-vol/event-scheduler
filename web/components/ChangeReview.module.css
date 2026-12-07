@@ -202,3 +202,32 @@ main:has(> .widePage) {
   max-width: none;
   padding-inline: 0.75rem;
 }
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+.filters a {
+  padding: 0.35rem 0.65rem;
+  border: 1px solid #adbecb;
+  color: #284a63;
+  border-radius: 0.35rem;
+  text-decoration: none;
+}
+.filters a[aria-current="page"] {
+  background: #194b75;
+  color: white;
+}
+.actions button.reject {
+  background: white;
+  border: 1px solid #93474b;
+  color: #832e35;
+  margin-inline-start: 0.5rem;
+}
+@media (max-width: 620px) {
+  .actions button.reject {
+    margin-inline-start: 0;
+  }
+}
