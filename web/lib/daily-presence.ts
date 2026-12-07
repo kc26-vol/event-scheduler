@@ -2,6 +2,7 @@ import { activityDays } from "./activity-days";
 import { assignmentExclusions, rangesOnDay } from "./activity-timeline";
 import type { Schedule } from "./db";
 import { activityTimestamp } from "./event-time";
+import { isFreeDuty } from "./free-duty";
 import type { AvailabilityRange, Staff } from "./types";
 import { summarizeWorkHours } from "./work-hours";
 
@@ -173,6 +174,10 @@ export type TimeSelectionStatus = {
   overlappingShifts: StaffDayShift[];
 };
 
+function isFreeShift(shift: StaffDayShift) {
+  return isFreeDuty(shift.title);
+}
+
 export function evaluateTimeSelection(
   response: {
     availability: "unanswered" | "available" | "absent";
@@ -205,7 +210,7 @@ export function evaluateTimeSelection(
     return {
       present: true,
       partial: false,
-      free: shifts.length === 0,
+      free: shifts.every(isFreeShift),
       overlappingShifts: [...shifts],
     };
   }
@@ -227,7 +232,7 @@ export function evaluateTimeSelection(
     return {
       present,
       partial: false,
-      free: present && overlappingShifts.length === 0,
+      free: present && overlappingShifts.every(isFreeShift),
       overlappingShifts,
     };
   }
@@ -247,7 +252,7 @@ export function evaluateTimeSelection(
   return {
     present,
     partial,
-    free: present && overlappingShifts.length === 0,
+    free: present && overlappingShifts.every(isFreeShift),
     overlappingShifts,
   };
 }
@@ -646,7 +651,9 @@ export function buildDailyAttendance(
       );
       if (coversSlot) {
         presentCount++;
-        const busy = row.shifts.some((s) => s.startMs < slotEnd && t < s.endMs);
+        const busy = row.shifts.some(
+          (s) => s.startMs < slotEnd && t < s.endMs && !isFreeShift(s),
+        );
         if (!busy) freeCount++;
       }
     }

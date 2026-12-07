@@ -121,6 +121,28 @@ test("evaluateTimeSelection computes point-in-time and slot free status", () => 
   });
 });
 
+test("Free assignments stay visible and only overlapping work occupies an available member", () => {
+  const free = { title: " Ｆｒｅｅ ", start: "09:00", end: "10:00" };
+  const reception = { title: "受付", start: "09:30", end: "10:00" };
+  const member = {
+    availability: "available" as const,
+    windows: [{ start: "09:00", end: "10:00" }],
+    shifts: [free, reception],
+  };
+  for (const end of ["", "09:30"]) {
+    const choice = evaluateTimeSelection(member, "09:00", end);
+    assert.equal(choice.free, true);
+    assert.deepEqual(choice.overlappingShifts, [free]);
+  }
+  assert.equal(evaluateTimeSelection(member, "09:30", "10:00").free, false);
+  assert.equal(evaluateTimeSelection(member, "08:45", "09:15").free, false);
+  assert.equal(
+    evaluateTimeSelection({ ...member, windows: [], shifts: [free] }, "09:00")
+      .free,
+    true,
+  );
+});
+
 test("timelineAxisBounds defaults to daytime hours and expands for early or late windows", () => {
   assert.deepEqual(
     timelineAxisBounds({ activityStart: "08:30", activityEnd: "17:30" }, []),
