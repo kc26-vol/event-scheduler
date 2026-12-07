@@ -1563,7 +1563,7 @@ try {
             response.url() === url + "/auth/register" &&
             response.request().method() === "POST",
         ),
-        page.getByRole("button", { name: "ログインリンクを送る" }).click(),
+        page.getByRole("button", { name: "ログインメールを送る" }).click(),
       ]);
       assert.equal(sendLink.status(), 202);
       await page.getByRole("status").waitFor();

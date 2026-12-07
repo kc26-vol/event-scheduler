@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { emailCodeVerifier, invalidEmailCode } from "./email-login-code";
 import { check, HttpError, type Bindings } from "./db";
 import {
   builtinSessionRoleSetting,
@@ -138,27 +139,61 @@ async function finishLogin(db: D1Database, raw: string, expiresAt: number) {
   return headers;
 }
 
-export async function redeemEmailLink(db: D1Database, link: string) {
+export function redeemEmailLink(db: D1Database, link: string) {
+  return redeemEmailLogin(db, digest(link), null);
+}
+
+export async function redeemEmailCode(
+  db: D1Database,
+  email: string,
+  code: string,
+) {
+  const issuance = await db
+    .prepare("SELECT token_hash FROM login_links WHERE email=?")
+    .bind(email)
+    .first<string>("token_hash");
+  // Make the verifier work and failure response the same for unlisted addresses.
+  const tokenHash = issuance ?? token();
+  const verifier = await emailCodeVerifier(email, tokenHash, code);
+  return redeemEmailLogin(db, tokenHash, verifier);
+}
+
+async function redeemEmailLogin(
+  db: D1Database,
+  tokenHash: string,
+  verifier: string | null,
+) {
   const raw = token(),
     hash = digest(raw),
     stamp = now(),
     expiresAt = stamp + sessionLifetimeSeconds;
+  // D1 serializes the verification, failure counter, session issuance and consumption.
+  // A failed code never consumes the link, even after the fifth incorrect code.
   const [, issued] = await db.batch([
     db.prepare("DELETE FROM login_sessions WHERE expires_at<=?").bind(stamp),
-    db
-      .prepare(
-        `INSERT INTO login_sessions(token_hash,account_id,expires_at,email) SELECT ?,a.id,?,l.email FROM login_links l
-      JOIN login_accounts a ON a.id=l.account_id WHERE l.token_hash=? AND l.expires_at>? AND a.active=1`,
-      )
-      .bind(hash, expiresAt, digest(link), stamp),
-    db.prepare("DELETE FROM login_links WHERE token_hash=?").bind(digest(link)),
-    db
-      .prepare(
-        "UPDATE login_accounts SET registered=1 WHERE registered=0 AND id=(SELECT account_id FROM login_sessions WHERE token_hash=?)",
-      )
-      .bind(hash),
+    db.prepare(
+      `INSERT INTO login_sessions(token_hash,account_id,expires_at,email)
+       SELECT ?1,a.id,?2,l.email FROM login_links l JOIN login_accounts a ON a.id=l.account_id
+       WHERE l.token_hash=?3 AND l.expires_at>?4 AND a.active=1
+         AND (?5 IS NULL OR (l.code_failures<5 AND l.code_verifier=?5))`,
+    ).bind(hash, expiresAt, tokenHash, stamp, verifier),
+    db.prepare(
+      `DELETE FROM login_links WHERE token_hash=? AND
+         (? IS NULL OR EXISTS(SELECT 1 FROM login_sessions WHERE token_hash=?))`,
+    ).bind(tokenHash, verifier, hash),
+    db.prepare(
+      "UPDATE login_accounts SET registered=1 WHERE registered=0 AND id=(SELECT account_id FROM login_sessions WHERE token_hash=?)",
+    ).bind(hash),
+    db.prepare(
+      `UPDATE login_links SET code_failures=code_failures+1
+       WHERE token_hash=? AND code_verifier<>? AND expires_at>? AND code_failures<5`,
+    ).bind(tokenHash, verifier, stamp),
   ]);
-  check(issued.meta.changes === 1, "ログインリンクは無効か期限切れです", 410);
+  check(
+    issued.meta.changes === 1,
+    verifier ? invalidEmailCode : "ログインリンクは無効か期限切れです",
+    verifier ? 400 : 410,
+  );
   return finishLogin(db, raw, expiresAt);
 }
 

@@ -17,9 +17,12 @@ import { eventDateTime } from "./event-time";
 import { availabilityRows } from "./staff-availability";
 import { sharedMemberLinks } from "./member-social";
 
-export type SchedulerMail = { from: string; subject: string; text: string } & (
-  { to: string } | { bcc: string[] }
-);
+export type SchedulerMail = {
+  from: string;
+  subject: string;
+  text: string;
+  html?: string;
+} & ({ to: string } | { bcc: string[] });
 
 export interface Bindings {
   DB: D1Database;

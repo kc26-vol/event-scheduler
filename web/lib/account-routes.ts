@@ -12,6 +12,7 @@ import {
   now,
   completeIdentity,
   redeemEmailLink,
+  redeemEmailCode,
   setCookie,
   shiftPreviewMarker,
   staffViewCookie,
@@ -28,6 +29,12 @@ import {
 } from "./providers";
 import type { LineReason } from "./line-feedback";
 import { newShiftPreview } from "./shift-preview";
+import {
+  emailCodeVerifier,
+  invalidEmailCode,
+  newEmailCode,
+} from "./email-login-code";
+import { formatLoginCode, loginEmail } from "./login-email";
 import { noticeAdminSession, sendAccountNotice } from "./account-notice";
 
 const json = (value: unknown, status = 200, headers = new Headers()) => {
@@ -57,39 +64,91 @@ async function sendLoginLink(
     stamp = now(),
     hash = digest(raw),
     base = appOrigin(env);
-  const result = await env.DB.prepare(
-    `INSERT INTO login_links(token_hash,account_id,sent_at,expires_at,email)
-    SELECT ?,a.id,?,?,e.email FROM login_account_emails e JOIN login_accounts a ON a.id=e.account_id WHERE e.email=? AND a.active=1 AND ${mailAllowedSql(env, "e.email")}
-    ON CONFLICT(email) DO UPDATE SET token_hash=excluded.token_hash,sent_at=excluded.sent_at,expires_at=excluded.expires_at
-    WHERE login_links.sent_at<=?`,
+  const claim = await env.DB.prepare(
+    `INSERT INTO login_email_sends(email,account_id,token_hash,reserved_at)
+     SELECT e.email,a.id,?1,?2 FROM login_account_emails e JOIN login_accounts a ON a.id=e.account_id
+     WHERE e.email=?3 AND a.active=1 AND ${mailAllowedSql(env, "e.email")}
+       AND NOT EXISTS(SELECT 1 FROM login_links l WHERE l.email=e.email AND l.sent_at>?4)
+     ON CONFLICT(email) DO UPDATE SET token_hash=excluded.token_hash,reserved_at=excluded.reserved_at
+       WHERE login_email_sends.reserved_at<=?4`,
   )
-    .bind(hash, stamp, stamp + 1200, email, stamp - 90)
+    .bind(hash, stamp, email, stamp - 90)
     .run();
-  if (!result.meta.changes) return;
-  const link = `${base}/login#token=${raw}`;
-  if (localTerminal) {
-    console.info(`Local sign-in link: ${link}`);
-    return;
-  }
+  if (!claim.meta.changes) return;
+  const release = env.DB.prepare(
+    "DELETE FROM login_email_sends WHERE email=? AND token_hash=?",
+  ).bind(email, hash);
   try {
-    check(
-      env.MAILER && env.AUTH_EMAIL_FROM,
-      "ログインメールが設定されていません",
-      503,
-    );
-    await env.MAILER.send({
-      from: env.AUTH_EMAIL_FROM,
-      to: email,
-      subject: "イベントスタッフ用ログインリンク",
-      text: `以下のリンクを20分以内に開いてログインしてください。\n\n${link}\n\n心当たりがない場合は、このメールを破棄してください。`,
-    });
+    const previous = await env.DB.prepare(
+      "SELECT token_hash,code_verifier FROM login_links WHERE email=? AND code_verifier IS NOT NULL",
+    )
+      .bind(email)
+      .first<{ token_hash: string; code_verifier: string }>();
+    let code = newEmailCode();
+    // A resend must also invalidate the digits from the previous email.
+    while (
+      previous &&
+      (await emailCodeVerifier(email, previous.token_hash, code)) ===
+        previous.code_verifier
+    ) {
+      code = newEmailCode();
+    }
+    const verifier = await emailCodeVerifier(email, hash, code);
+    const link = `${base}/login#token=${raw}`;
+    if (!localTerminal) {
+      check(
+        env.MAILER && env.AUTH_EMAIL_FROM,
+        "ログインメールが設定されていません",
+        503,
+      );
+      await env.MAILER.send({
+        from: env.AUTH_EMAIL_FROM,
+        to: email,
+        ...loginEmail(link, code),
+      });
+    }
+    const deliveredAt = now();
+    const [issued] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO login_links(token_hash,account_id,sent_at,expires_at,email,code_verifier)
+        SELECT s.token_hash,s.account_id,?1,?2,s.email,?3 FROM login_email_sends s JOIN login_accounts a ON a.id=s.account_id
+        WHERE s.email=?4 AND s.token_hash=?5 AND a.active=1 AND ${mailAllowedSql(env, "s.email")}
+        ON CONFLICT(email) DO UPDATE SET token_hash=excluded.token_hash,sent_at=excluded.sent_at,
+          expires_at=excluded.expires_at,code_verifier=excluded.code_verifier,code_failures=0`,
+      ).bind(deliveredAt, deliveredAt + 1200, verifier, email, hash),
+      release,
+    ]);
+    if (localTerminal && issued.meta.changes) {
+      console.info(`Local sign-in link: ${link}`);
+      console.info(`Local sign-in code: ${formatLoginCode(code)}`);
+    }
   } catch (error) {
-    await env.DB.prepare("DELETE FROM login_links WHERE token_hash=?")
-      .bind(hash)
-      .run();
+    await release.run();
     throw error;
   }
 }
+
+async function allowEmailAttempt(
+  req: Request,
+  db: D1Database,
+  purpose: "registration" | "email-code",
+) {
+  const stamp = now(),
+    ip = purpose + ":" + digest(req.headers.get("cf-connecting-ip") || "local");
+  const [, count] = await db.batch([
+    db
+      .prepare("DELETE FROM login_attempts WHERE attempted_at<?")
+      .bind(stamp - 3600),
+    db
+      .prepare(
+        `INSERT INTO login_attempts(ip,attempted_at,failed) SELECT ?,?,0 WHERE
+      (SELECT COUNT(*) FROM login_attempts WHERE ip=? AND attempted_at>?) < 30`,
+      )
+      .bind(ip, stamp, ip, stamp - 3600),
+  ]);
+  return count.meta.changes > 0;
+}
+
 async function requestLink(
   req: Request,
   env: Bindings,
@@ -97,20 +156,7 @@ async function requestLink(
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ) {
   const localTerminal = isLocalHttp(URL.parse(env.APP_ORIGIN || ""));
-  const stamp = now(),
-    ip =
-      "registration:" + digest(req.headers.get("cf-connecting-ip") || "local");
-  // Bound both stored rate-limit entries and email sends. Return the same result for all addresses.
-  const [, count] = await env.DB.batch([
-    env.DB.prepare("DELETE FROM login_attempts WHERE attempted_at<?").bind(
-      stamp - 3600,
-    ),
-    env.DB.prepare(
-      `INSERT INTO login_attempts(ip,attempted_at,failed) SELECT ?,?,0 WHERE
-      (SELECT COUNT(*) FROM login_attempts WHERE ip=? AND attempted_at>?) < 30`,
-    ).bind(ip, stamp, ip, stamp - 3600),
-  ]);
-  if (count.meta.changes) {
+  if (await allowEmailAttempt(req, env.DB, "registration")) {
     const work = sendLoginLink(env, email, localTerminal).catch(() =>
       console.error("Login email delivery failed"),
     );
@@ -346,6 +392,19 @@ export async function accountRoute(
   }
   if (action === "register")
     return requestLink(req, env, emailAddress(data.email), ctx);
+  if (action === "redeem-code") {
+    const email = emailAddress(data.email);
+    check(
+      typeof data.code === "string" && /^[0-9]{4} ?[0-9]{4}$/.test(data.code),
+      invalidEmailCode,
+    );
+    check(await allowEmailAttempt(req, db, "email-code"), invalidEmailCode);
+    return json(
+      { status: "ok" },
+      200,
+      await redeemEmailCode(db, email, data.code.replace(" ", "")),
+    );
+  }
   if (action === "redeem") {
     check(
       typeof data.token === "string" && /^[a-f0-9]{64}$/.test(data.token),
@@ -564,6 +623,11 @@ export async function directoryRoute(
       db
         .prepare(
           "DELETE FROM login_links WHERE account_id=? AND EXISTS(SELECT 1 FROM login_accounts WHERE id=? AND active=0)",
+        )
+        .bind(id, id),
+      db
+        .prepare(
+          "DELETE FROM login_email_sends WHERE account_id=? AND EXISTS(SELECT 1 FROM login_accounts WHERE id=? AND active=0)",
         )
         .bind(id, id),
     ]);
