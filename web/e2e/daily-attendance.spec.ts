@@ -198,6 +198,54 @@ test.describe("attendance time axis", () => {
   test.use({ timezoneId: "America/Los_Angeles" });
 
   test(
+    "the shift table opens centered on today's time and keeps a manually chosen position",
+    { tag: projects },
+    async ({ page }) => {
+      await mockHours(page);
+      const instant = new Date("2026-12-07T13:15:00+09:00");
+      await page.clock.install({ time: instant });
+      await page.clock.setFixedTime(instant);
+      await page.goto(path);
+      const day = page.getByRole("combobox", { name: "日程" });
+      await expect(day).toHaveValue("2026-12-07");
+      const frame = page.getByRole("region", { name: "シフトテーブル" });
+      const label = frame.getByRole("img", { name: "現在時刻 13:15" });
+      await expect(label).toBeVisible();
+      const centered = await frame.evaluate((el) => {
+        const header = el.querySelector("thead tr")!;
+        const frozen = header.firstElementChild!.getBoundingClientRect();
+        const current = header
+          .querySelector("[data-current-slot]")!
+          .getBoundingClientRect();
+        const right =
+          el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
+        return {
+          scroll: el.scrollLeft,
+          difference:
+            current.left + current.width / 2 - (frozen.right + right) / 2,
+        };
+      });
+      expect(centered.scroll).toBeGreaterThan(0);
+      expect(Math.abs(centered.difference)).toBeLessThan(2);
+
+      await frame.evaluate((el) => {
+        el.scrollLeft = 0;
+      });
+      await page.clock.setFixedTime(new Date("2026-12-07T14:05:00+09:00"));
+      await page.clock.fastForward(30_000);
+      await expect(
+        frame.getByRole("img", { name: "現在時刻 14:05" }),
+      ).toBeAttached();
+      expect(await frame.evaluate((el) => el.scrollLeft)).toBe(0);
+
+      await page.goto(path + "?view=shifts&date=2026-12-08");
+      await expect(day).toHaveValue("2026-12-08");
+      await expect(frame.getByRole("img", { name: /現在時刻/ })).toHaveCount(0);
+      expect(await frame.evaluate((el) => el.scrollLeft)).toBe(0);
+    },
+  );
+
+  test(
     "the current JST time crosses the slot header and member rows without blocking controls",
     { tag: projects },
     async ({ page }) => {

@@ -58,3 +58,43 @@ export async function compareScreenshot(target: Locator, name: string) {
   }
   await expect.soft(target).toHaveScreenshot(name);
 }
+
+// Check the painted stroke across the rooms, including after horizontal scrolling.
+export async function expectTimetableStroke(region: Locator, marker: Locator) {
+  await marker.scrollIntoViewIfNeeded();
+  const png = await region.screenshot({ scale: "css" });
+  const frame = (await region.boundingBox())!;
+  const label = (await marker.boundingBox())!;
+  const y = Math.round(label.y + label.height / 2 - frame.y);
+  const painted = await region.evaluate(
+    async (element, { png, y }) => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + png;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      ctx.fillStyle = getComputedStyle(element)
+        .getPropertyValue("--timetable-now")
+        .trim();
+      ctx.fillRect(0, 0, 1, 1);
+      const expected = ctx.getImageData(0, 0, 1, 1).data;
+      return [0.5, 0.9].every((fraction) => {
+        const x = Math.floor(canvas.width * fraction);
+        for (let offset = -2; offset <= 2; offset++) {
+          const pixel = ctx.getImageData(x, y + offset, 1, 1).data;
+          if (pixel.every((value, index) => value === expected[index]))
+            return true;
+        }
+        return false;
+      });
+    },
+    { png: png.toString("base64"), y },
+  );
+  expect(
+    painted,
+    "current-time stroke aligns with its label across the rooms",
+  ).toBe(true);
+}

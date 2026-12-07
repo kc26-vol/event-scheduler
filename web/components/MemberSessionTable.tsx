@@ -16,7 +16,7 @@ import { sessionKind, type Room, type Session } from "@/lib/types";
 import { officialProgramTimes } from "./OfficialProgramTimeRange";
 import { VenueLabel } from "./VenueLabel";
 import { currentTimePercent } from "@/lib/timetable-clock";
-import { TimetableClockLabel } from "./TimetableClock";
+import { TimetableClockLabel, useTimetableViewport } from "./TimetableClock";
 import clockStyles from "./TimetableClock.module.css";
 import styles from "./MemberSessionTable.module.css";
 
@@ -153,6 +153,8 @@ export function MemberSessionTable({
     data.rooms,
   );
 
+  const viewport = useTimetableViewport(day, now, rows.at(-1)?.end ?? 0);
+
   useLayoutEffect(() => {
     const strip = tabs.current;
     const active = strip?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -230,6 +232,7 @@ export function MemberSessionTable({
               <p>条件に一致するセッションはありません。</p>
             ) : (
               <div
+                ref={viewport}
                 className={styles.viewport}
                 key={day}
                 role="region"
