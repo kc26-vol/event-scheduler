@@ -1,7 +1,9 @@
 """Copy a frozen legacy DATA_DIR's uploads and indexed archives to a prepared Worker."""
 import argparse
+import hashlib
 import json
 import mimetypes
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -26,6 +28,12 @@ def plan(data):
             if entry.name.startswith("."):
                 continue
             path = source_file(uploads, entry.name)
+            # Browser validators for these member images use the content hash in their key.
+            avatar = re.fullmatch(r"avatar-([0-9a-f]{64})(?:-[0-9a-f-]{36})?\.(?:jpe?g|png|gif|webp)", path.name, re.I)
+            if avatar:
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != avatar[1].lower():
+                        raise ValueError(f"Member avatar checksum does not match {path.name!r}")
             objects.append((path, "uploads/" + path.name))
     for directory, kind in [("backups", "backup"), ("public_snapshots", "snapshot")]:
         folder = data / directory

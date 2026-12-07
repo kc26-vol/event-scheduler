@@ -4,6 +4,7 @@ import { cookie, currentAccount, digest } from "./accounts";
 import { accountRoute, directoryRoute } from "./account-routes";
 import { checkStaging, stagingMailbox, stagingOrigin } from "./staging-sync";
 import { responseStatus } from "./response-status";
+import { memberAvatar } from "./member-avatar";
 import { speakerPortrait } from "./speaker-portrait";
 import { notificationPreferences } from "./notification-preferences";
 import { shiftPushSubscription } from "./shift-push-subscription";
@@ -53,11 +54,9 @@ export async function handle(
   if (path[0] !== "public") {
     // Redirects may have immutable headers; preserve all Set-Cookie values.
     const result = new Response(response.body, response);
-    if (!(
-      path[0] === "api" &&
-      path[1] === "speaker-portrait" &&
-      (response.ok || response.status === 304)
-    ))
+    const portrait = (path[0] === "uploads" && response.headers.has("ETag")) ||
+      (path[0] === "api" && path[1] === "speaker-portrait");
+    if (!portrait || !(response.ok || response.status === 304))
       result.headers.set("Cache-Control", "private, no-store");
     return result;
   }
@@ -117,20 +116,20 @@ async function dispatch(
     const admin = account.role === "admin";
     if (prefix === "uploads" && !route && req.method === "GET") {
       check(/^[\w.-]+\.(png|gif|jpe?g|webp)$/i.test(area), "Not found", 404);
-      if (!admin) {
-        const url = "/uploads/" + area;
-        const referenced = await env.DB.prepare(
-          "SELECT 1 WHERE EXISTS(SELECT 1 FROM staffs WHERE photo=?1) " +
-            "OR EXISTS(SELECT 1 FROM sessions WHERE speaker_photo=?1) " +
-            "OR EXISTS(SELECT 1 FROM sessions s, json_each(s.speakers_json) p " +
-            "WHERE json_extract(p.value,'$.photo_url')=?1) " +
-            "OR EXISTS(SELECT 1 FROM lt_talks WHERE speaker_photo=?1) " +
-            "OR EXISTS(SELECT 1 FROM venue_maps WHERE image=?1)",
-        )
-          .bind(url)
-          .first();
-        check(referenced, "Not found", 404);
-      }
+      const url = "/uploads/" + area;
+      const membership = await env.DB.prepare(
+        `SELECT CASE
+          WHEN EXISTS(SELECT 1 FROM staffs WHERE photo=?1) THEN 'avatar'
+          WHEN ?2 THEN 'upload'
+          WHEN EXISTS(SELECT 1 FROM sessions WHERE speaker_photo=?1)
+            OR EXISTS(SELECT 1 FROM sessions s, json_each(s.speakers_json) p
+                      WHERE json_extract(p.value,'$.photo_url')=?1)
+            OR EXISTS(SELECT 1 FROM lt_talks WHERE speaker_photo=?1)
+            OR EXISTS(SELECT 1 FROM venue_maps WHERE image=?1) THEN 'upload'
+          END AS kind`,
+      ).bind(url, admin ? 1 : 0).first<string>("kind");
+      check(membership, "Not found", 404);
+      if (membership === "avatar") return await memberAvatar(req, env.STORAGE, area);
       const object = await env.STORAGE.get("uploads/" + area);
       check(object, "Not found", 404);
       return new Response(object.body, {
@@ -138,7 +137,6 @@ async function dispatch(
           "Content-Type":
             object.httpMetadata?.contentType ||
             "image/" + area.split(".").pop()?.replace("jpg", "jpeg"),
-          "Cache-Control": "private, max-age=31536000, immutable",
           "X-Content-Type-Options": "nosniff",
         },
       });

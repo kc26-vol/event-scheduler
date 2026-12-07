@@ -216,7 +216,7 @@ export async function memberProfileRoute(
     "画像の指定を確認してください。",
   );
   const uploaded = file
-    ? await upload(env.STORAGE, file, await portraitFormat(file))
+    ? await upload(env.STORAGE, file, await portraitFormat(file), true)
     : null;
   const photo = uploaded ?? (remove ? "" : member.photo);
 

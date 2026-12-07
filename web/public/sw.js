@@ -234,18 +234,6 @@ async function saveSchedule(session, signal) {
       (await isCurrent()) ? caches.open(PRIVATE + session) : null,
     );
     if (!cache || !(await isCurrent())) return;
-    await Promise.all([cache.put("/", home), cache.put(SNAPSHOT, workspace)]);
-
-    const assets = Array.from(
-      html.matchAll(/(?:href|src)="([^"]+)"/g),
-      (m) => m[1],
-    ).filter(asset);
-    const shared = await caches.open(STATIC);
-    for (const path of new Set(assets)) {
-      if (signal.aborted) return;
-      if (!(await shared.match(path))) await shared.add(path).catch(() => {});
-    }
-
     const pictures = new Map();
     const active = new Map();
     function add(path, source = null, fallback = null) {
@@ -254,7 +242,8 @@ async function saveSchedule(session, signal) {
       const group = pictures.get(key) || { paths: new Set(), source, fallback };
       group.paths.add(path);
       pictures.set(key, group);
-      if (source) active.set(path, source);
+      active.set(path, source);
+      if (fallback) active.set(fallback, null);
     }
     for (const map of data.maps) add(map.image);
     for (const staff of data.staffs) add(staff.photo);
@@ -273,16 +262,31 @@ async function saveSchedule(session, signal) {
         add(path, source, upload(credit.photo_url) ? credit.photo_url : null);
       }
     }
-    // Credit positions can be reassigned when the program is updated.
+    // Keep only uploads still used by the refreshed schedule, including raw
+    // fallbacks for credit portraits whose transformation was unavailable.
     for (const key of await cache.keys()) {
       const path = new URL(key.url).pathname;
       if (
-        portrait(path) &&
-        (await cache.match(key))?.headers.get("X-Offline-Portrait") !==
-          active.get(path)
+        (upload(path) && !active.has(path)) ||
+        (portrait(path) &&
+          (await cache.match(key))?.headers.get("X-Offline-Portrait") !==
+            active.get(path))
       )
         await cache.delete(key);
     }
+    if (!(await isCurrent())) return;
+    await Promise.all([cache.put("/", home), cache.put(SNAPSHOT, workspace)]);
+
+    const assets = Array.from(
+      html.matchAll(/(?:href|src)="([^"]+)"/g),
+      (m) => m[1],
+    ).filter(asset);
+    const shared = await caches.open(STATIC);
+    for (const path of new Set(assets)) {
+      if (signal.aborted) return;
+      if (!(await shared.match(path))) await shared.add(path).catch(() => {});
+    }
+
     const remaining = pictures.values();
     async function savePictures() {
       for (const { paths, source, fallback } of remaining) {
