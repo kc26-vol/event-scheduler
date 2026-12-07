@@ -60,12 +60,15 @@ export async function compareScreenshot(target: Locator, name: string) {
 }
 
 // Check the painted stroke across the rooms, including after horizontal scrolling.
-export async function expectTimetableStroke(region: Locator, marker: Locator) {
-  await marker.scrollIntoViewIfNeeded();
+export async function expectTimetableStroke(
+  region: Locator,
+  marker: Locator | null,
+) {
+  await marker?.scrollIntoViewIfNeeded();
   const png = await region.screenshot({ scale: "css" });
   const frame = (await region.boundingBox())!;
-  const label = (await marker.boundingBox())!;
-  const y = Math.round(label.y + label.height / 2 - frame.y);
+  const label = await marker?.boundingBox();
+  const y = label ? Math.round(label.y + label.height / 2 - frame.y) : null;
   const painted = await region.evaluate(
     async (element, { png, y }) => {
       const image = new Image();
@@ -81,20 +84,29 @@ export async function expectTimetableStroke(region: Locator, marker: Locator) {
         .trim();
       ctx.fillRect(0, 0, 1, 1);
       const expected = ctx.getImageData(0, 0, 1, 1).data;
-      return [0.5, 0.9].every((fraction) => {
-        const x = Math.floor(canvas.width * fraction);
-        for (let offset = -2; offset <= 2; offset++) {
-          const pixel = ctx.getImageData(x, y + offset, 1, 1).data;
-          if (pixel.every((value, index) => value === expected[index]))
-            return true;
-        }
-        return false;
-      });
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const isStroke = (row: number) =>
+        [0.5, 0.9].every((fraction) => {
+          const offset =
+            4 * (row * canvas.width + Math.floor(canvas.width * fraction));
+          return expected.every(
+            (value, channel) => pixels[offset + channel] === value,
+          );
+        });
+      const first = y === null ? 0 : Math.max(0, y - 2);
+      const last =
+        y === null ? canvas.height - 1 : Math.min(canvas.height - 1, y + 2);
+      for (let row = first; row <= last; row++) {
+        if (isStroke(row)) return true;
+      }
+      return false;
     },
     { png: png.toString("base64"), y },
   );
   expect(
     painted,
-    "current-time stroke aligns with its label across the rooms",
-  ).toBe(true);
+    marker
+      ? "stroke aligns with the current time label"
+      : "an out-of-view stroke must not be painted",
+  ).toBe(marker !== null);
 }

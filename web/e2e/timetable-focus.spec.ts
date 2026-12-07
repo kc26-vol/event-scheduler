@@ -1,5 +1,5 @@
 import type { Schedule } from "../lib/db";
-import { expect, test } from "./fixture";
+import { expect, expectTimetableStroke, test } from "./fixture";
 
 for (const path of ["/schedule", "/program"]) {
   test(
@@ -68,6 +68,48 @@ for (const path of ["/schedule", "/program"]) {
         region.getByRole("img", { name: "現在時刻 17:01" }),
       ).toBeAttached();
       expect(await region.evaluate((el) => el.scrollTop)).toBe(0);
+      await expectTimetableStroke(region, null);
+    },
+  );
+
+  test(
+    `the clock on ${path} appears and disappears at the displayed time boundaries`,
+    { tag: ["@desktop", "@mobile", "@webkit"] },
+    async ({ page }) => {
+      const data: Schedule = await (
+        await page.request.get("/api/workspace")
+      ).json();
+      const session = data.sessions.find(
+        (s) => s.title === "コミュニティ活動の始め方",
+      )!;
+      data.sessions = [
+        {
+          ...session,
+          start_time: "2026-12-07T09:00",
+          end_time: "2026-12-07T09:01",
+          official_start_time: null,
+          official_end_time: null,
+        },
+      ];
+      await page.route("**/api/workspace", (route) =>
+        route.fulfill({ json: data }),
+      );
+      const before = new Date("2026-12-07T08:59:59+09:00");
+      await page.clock.install({ time: new Date(before.getTime() - 60_000) });
+      await page.clock.pauseAt(before);
+      await page.goto(path + "?date=2026-12-07");
+      const region = page.getByRole("region", {
+        name: path === "/schedule" ? /12月7日/ : "会場別タイムテーブル",
+      });
+      await expect(region.getByRole("table")).toBeVisible();
+      const marker = region.getByRole("img", { name: /^現在時刻 / });
+      await expect(marker).toHaveCount(0);
+      await expectTimetableStroke(region, null);
+      await page.clock.runFor(1000);
+      await expect(marker).toHaveAccessibleName("現在時刻 09:00");
+      await page.clock.runFor(60_000);
+      await expect(marker).toHaveCount(0);
+      await expectTimetableStroke(region, null);
     },
   );
 }
