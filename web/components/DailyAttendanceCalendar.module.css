@@ -407,6 +407,38 @@
   overflow: hidden;
 }
 
+.table [data-current-slot]::after,
+.table[data-current-time] .timelineTd::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  left: var(--now-in-slot);
+  width: 2px;
+  background: var(--timetable-now);
+  box-shadow: 0 0 0 1px #ffffff80;
+  pointer-events: none;
+}
+
+.table[data-current-time] .timelineTd::after {
+  left: var(--now-position);
+}
+
+.nowLabel {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 0;
+  inset-inline: 0;
+  padding: 0.04rem 0.15rem;
+  background: var(--timetable-now);
+  color: #fff;
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .activityBoundary {
   position: absolute;
   inset-block: 0;

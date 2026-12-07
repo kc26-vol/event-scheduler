@@ -294,7 +294,7 @@ export default function Workspace({
           </p>
         )
       ) : path === "/program" ? (
-        <MemberSessionTable data={data} onOpenSession={setDetail} />
+        <MemberSessionTable data={data} now={now} onOpenSession={setDetail} />
       ) : bits[0] === "members" ? (
         id ? (
           <MemberProfile
@@ -335,7 +335,7 @@ export default function Workspace({
           <p>TODOの確認にはインターネット接続が必要です。</p>
         )
       ) : path === "/attendance" ? (
-        <DailyAttendanceCalendar data={data} onOpenSession={setDetail} />
+        <DailyAttendanceCalendar data={data} now={now} onOpenSession={setDetail} />
       ) : path === "/shift-preferences" ? (
         <MyShiftPreferences
           reloadDays={async () => {
@@ -478,6 +478,7 @@ export default function Workspace({
           {path === "/schedule" && displayed.length > 0 ? (
             <Timetable
               data={data}
+              now={now}
               sessions={displayed}
               open={setDetail}
               highlighted={highlighted}

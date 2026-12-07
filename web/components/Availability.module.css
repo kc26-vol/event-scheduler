@@ -248,3 +248,18 @@
     display: none;
   }
 }
+
+.nowMarker {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--timetable-now);
+  box-shadow: 0 0 0 1px var(--surface);
+  pointer-events: none;
+}
+.nowLabel {
+  color: var(--timetable-now);
+  font-variant-numeric: tabular-nums;
+}

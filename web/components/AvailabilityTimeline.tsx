@@ -9,6 +9,8 @@ import {
 } from "@/lib/activity-timeline";
 import type { AvailabilityRange } from "@/lib/types";
 import styles from "./AvailabilityTimeline.module.css";
+import shared from "./Availability.module.css";
+import type { AvailabilityMarker } from "./Availability";
 
 export function AvailabilityTimeline({
   days,
@@ -16,7 +18,9 @@ export function AvailabilityTimeline({
   selectedDate,
   onSelect,
   pendingDays,
+  marker,
 }: {
+  marker: AvailabilityMarker | null;
   days: ActivityDay[];
   ranges: AvailabilityRange[];
   selectedDate?: string;
@@ -52,6 +56,7 @@ export function AvailabilityTimeline({
           const date = eventDayLabel(day.date);
           const selected = selectedDate === day.date;
           const pending = pendingDays?.includes(day.date);
+          const current = marker?.date === day.date ? marker : null;
           const content = (
             <>
               <span className={styles.date}>
@@ -67,6 +72,7 @@ export function AvailabilityTimeline({
                       style={intervalStyle(interval)}
                     />
                   ))}
+                  {current && <span data-current-time className={shared.nowMarker} style={{ left: current.position + "%" }} />}
                 </span>
                 <span className={styles.notes}>
                   {hours && (
@@ -82,6 +88,7 @@ export function AvailabilityTimeline({
                     {summary}
                   </span>
                   {pending && <span className={styles.pending}>未適用</span>}
+                  {current && <span className={shared.nowLabel}>{current.label}</span>}
                 </span>
               </span>
             </>
@@ -102,7 +109,7 @@ export function AvailabilityTimeline({
                     (hours
                       ? hours.start + "集合 " + hours.end + "解散予定 "
                       : "") +
-                    summary + (pending ? " 未適用" : "")
+                    summary + (pending ? " 未適用" : "") + (current ? " " + current.label : "")
                   }
                   onClick={() => onSelect(day.date)}
                 >

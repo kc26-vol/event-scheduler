@@ -187,6 +187,93 @@ async function mockHours(page: Page) {
   return data;
 }
 
+test.describe("attendance time axis", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test(
+    "the current JST time crosses the slot header and member rows without blocking controls",
+    { tag: projects },
+    async ({ page }) => {
+      await mockHours(page);
+      await page.clock.setFixedTime(new Date("2026-12-07T09:15:00+09:00"));
+      await page.goto(path + "?date=2026-12-07");
+      const table = page.getByRole("table", {
+        name: "メンバー稼働状況カレンダー",
+      });
+      const marker = page.getByRole("img", { name: "現在時刻 09:15" });
+      const halfHour = table.getByRole("columnheader").filter({ has: marker });
+      await expect(
+        halfHour.getByRole("button", { name: "09:00", exact: true }),
+      ).toBeVisible();
+
+      const positions = await table.evaluate((el) => {
+        const slot = el
+          .querySelector("thead [data-current-slot]")!
+          .getBoundingClientRect();
+        const midpoint = slot.left + slot.width / 2;
+        return Array.from(
+          el.querySelectorAll("thead [data-current-slot], tbody td[colspan]"),
+          (cell) => {
+            const line = getComputedStyle(cell, "::after");
+            return {
+              offset: Math.abs(
+                cell.getBoundingClientRect().left +
+                  parseFloat(line.left) -
+                  midpoint,
+              ),
+              width: parseFloat(line.width),
+              mouse: line.pointerEvents,
+              color: line.backgroundColor,
+            };
+          },
+        );
+      });
+      expect(positions.length).toBe(
+        3 + (await table.locator("tbody tr").count()),
+      );
+      for (const segment of positions) {
+        expect(segment.offset).toBeLessThan(2);
+        expect(segment.width).toBeGreaterThan(0);
+        expect(segment.mouse).toBe("none");
+        expect(segment.color).toBe("rgb(180, 35, 53)");
+      }
+      // Click through the overlaid time badge and open the underlying assigned shift.
+      const headerButton = halfHour.getByRole("button");
+      await headerButton.click({ position: { x: 18, y: 5 } });
+      await expect(
+        page.getByRole("combobox", { name: "空き確認（開始）" }),
+      ).toHaveValue("09:00");
+      // The 09:30 Free shift overlaps the second half of 受付. Click at 09:15.
+      const reception = table.getByRole("button", { name: "受付", exact: true });
+      const bounds = await reception.boundingBox();
+      await reception.click({
+        position: { x: bounds!.width / 4, y: bounds!.height / 2 },
+      });
+      const detail = page.getByRole("dialog", { name: "受付", exact: true });
+      await expect(detail).toBeVisible();
+      await detail.getByRole("button", { name: "閉じる" }).click();
+
+      const day = page.getByRole("combobox", { name: "日程" });
+      await day.selectOption("2026-12-08");
+      await expect(table).not.toHaveAttribute("data-current-time", "true");
+      await expect(marker).toHaveCount(0);
+      await day.selectOption("2026-12-07");
+      await expect(marker).toBeVisible();
+      await page.getByRole("button", { name: "担当時間一覧" }).click();
+      await expect(
+        page.getByRole("table", { name: "メンバー別の担当時間" }),
+      ).toBeVisible();
+      await expect(marker).toHaveCount(0);
+
+      await page.clock.setFixedTime(new Date("2026-12-07T18:00:00+09:00"));
+      await page.goto(path + "?date=2026-12-07");
+      await expect(table).toBeVisible();
+      await expect(table).not.toHaveAttribute("data-current-time", "true");
+      await expect(table.getByRole("img", { name: /現在時刻/ })).toHaveCount(0);
+    },
+  );
+});
+
 async function expectFirstVisibleDate(table: Locator, day: string) {
   const header = table.locator(`th:has(time[datetime="${day}"])`);
   await expect(header).toHaveCount(1);

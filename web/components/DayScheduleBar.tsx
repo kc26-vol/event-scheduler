@@ -8,6 +8,8 @@ import {
 } from "@/lib/activity-timeline";
 import type { AvailabilityRange } from "@/lib/types";
 import styles from "./DayScheduleBar.module.css";
+import shared from "./Availability.module.css";
+import type { AvailabilityMarker } from "./Availability";
 
 function clockPosition(clock: string) {
   const [hour, minute] = clock.split(":").map(Number);
@@ -17,7 +19,9 @@ function clockPosition(clock: string) {
 export function DayScheduleBar({
   day,
   ranges,
+  marker,
 }: {
+  marker: AvailabilityMarker | null;
   day: ActivityDay;
   ranges: AvailabilityRange[];
 }) {
@@ -80,6 +84,7 @@ export function DayScheduleBar({
               style={{ left: position + "%" }}
             />
           ))}
+        {marker && <span data-current-time className={shared.nowMarker} style={{ left: marker.position + "%" }} />}
       </div>
       {hours && (
         <div className={styles.boundaries} data-short={end - start < 20}>
@@ -98,6 +103,7 @@ export function DayScheduleBar({
         </div>
       )}
       <div className={styles.key}>
+        {marker && <span className={shared.nowLabel}>{marker.label}</span>}
         {hours && (
           <span>
             <i className={styles.windowKey} />
