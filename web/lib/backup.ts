@@ -183,18 +183,18 @@ export async function restore(
     if (filename.toLowerCase().endsWith(".webp"))
       check(isWebpImage(bytes), "WebP 画像の形式を確認してください");
   }
+  const avatars = new Set(data.staffs.map((staff: Row) => staff?.photo));
   const uploads = new Map(
     Object.keys(files)
       .filter((k) => k !== "data.json")
-      .map((k) => [
-        "/" + k,
-        "/uploads/" +
-          (staging
-            ? createHash("sha256").update(files[k]).digest("hex")
-            : crypto.randomUUID()) +
-          "." +
-          k.split(".").pop(),
-      ]),
+      .map((k) => {
+        const path = "/" + k;
+        const isAvatar = avatars.has(path);
+        const name = isAvatar || staging
+          ? (isAvatar ? "avatar-" : "") + createHash("sha256").update(files[k]).digest("hex")
+          : crypto.randomUUID();
+        return [path, "/uploads/" + name + "." + k.split(".").pop()];
+      }),
   );
   // A data-only archive keeps the original object keys. Look them up in pages
   // so a restore with many portraits doesn't need one R2 request per picture.

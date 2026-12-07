@@ -26,6 +26,11 @@ function worker(snapshotScope?: string) {
   let owner: string | null = sessionA;
   let network = true;
   let revisions = ["abc", "abc"];
+  let staffPhotos = Array.from(
+    { length: 8 },
+    (_, i) => "/uploads/p" + i + ".jpg",
+  );
+  let creditPhoto = "";
   let imagesInFlight = 0,
     peak = 0;
   const calls = new Map<string, number>();
@@ -45,14 +50,13 @@ function worker(snapshotScope?: string) {
       return Response.json(
         {
           maps: [],
-          staffs: Array.from({ length: 8 }, (_, i) => ({
-            photo: "/uploads/p" + i + ".jpg",
-          })),
+          staffs: staffPhotos.map((photo) => ({ photo })),
           sessions: [
             {
               id: 11,
               lt_talks: [],
               speakers: revisions.map((revision) => ({
+                photo_url: creditPhoto,
                 source_photo_url:
                   "https://avatars.sched.co/a/bc/100001/avatar.jpg?" + revision,
               })),
@@ -148,6 +152,12 @@ function worker(snapshotScope?: string) {
   return {
     calls,
     cacheStore,
+    changeStaffPhotos: (next: string[]) => {
+      staffPhotos = next;
+    },
+    changeCreditPhoto: (next: string) => {
+      creditPhoto = next;
+    },
     changeCredits: (next: string[]) => {
       revisions = next;
     },
@@ -295,4 +305,34 @@ test("refreshing the program replaces reassigned credit portraits and removes st
   w.setNetwork(false);
   assert.equal((await w.visit(first, "cors")).status, 200);
   await assert.rejects(w.visit("/api/speaker-portrait/11/1/128.webp", "cors"));
+});
+
+test("a refreshed offline roster removes obsolete avatars and keeps an upload still used by a speaker", async () => {
+  const w = worker();
+  w.finishImages();
+  await w.save();
+  const replaced = "/uploads/p0.jpg";
+  const removed = "/uploads/p1.jpg";
+  const shared = "/uploads/p2.jpg";
+  const replacement = "/uploads/new.jpg";
+  w.changeStaffPhotos([replacement]);
+  w.changeCreditPhoto(shared);
+
+  w.setNetwork(false);
+  await w.save();
+  assert.equal((await w.visit(replaced, "cors")).status, 200);
+  w.setNetwork(true);
+  await w.save();
+
+  w.setNetwork(false);
+  await assert.rejects(w.visit(replaced, "cors"));
+  await assert.rejects(w.visit(removed, "cors"));
+  assert.equal((await w.visit(replacement, "cors")).status, 200);
+  assert.equal((await w.visit(shared, "cors")).status, 200);
+
+  w.setNetwork(true);
+  w.changeCreditPhoto("");
+  await w.save();
+  w.setNetwork(false);
+  await assert.rejects(w.visit(shared, "cors"));
 });

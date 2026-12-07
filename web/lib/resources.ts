@@ -1,3 +1,4 @@
+import { avatarUploadName } from "./member-avatar";
 import {
   availabilityRows,
   replaceStaffAvailability,
@@ -183,12 +184,14 @@ export async function upload(
   storage: R2Bucket,
   file: File,
   ext = file.name.split(".").pop()?.toLowerCase(),
+  avatar = false,
 ) {
   check(
     ext && ["jpg", "jpeg", "png", "webp", "gif"].includes(ext),
     "画像形式が不正です",
   );
-  const key = "uploads/" + crypto.randomUUID() + "." + ext;
+  const name = avatar ? await avatarUploadName(file, ext) : crypto.randomUUID() + "." + ext;
+  const key = "uploads/" + name;
   await storage.put(key, file, {
     httpMetadata: { contentType: "image/" + (ext === "jpg" ? "jpeg" : ext) },
   });
@@ -1007,7 +1010,7 @@ export async function resources(
     );
     check(method === "DELETE" || body.photo instanceof File, "画像が必要です");
     const photo =
-      method === "DELETE" ? "" : await upload(env.STORAGE, body.photo);
+      method === "DELETE" ? "" : await upload(env.STORAGE, body.photo, undefined, child === "staffs");
     await write(db, version, [update(db, child, target, { [key]: photo })]);
     if (method === "DELETE") return noContent();
     return json(

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
+import { createHash } from "node:crypto";
 import { backup, createArchive, restore } from "../lib/backup";
 import { snapshot } from "../lib/db";
 import { seedLocalAdmin } from "../scripts/seed-admin.mjs";
@@ -113,6 +114,16 @@ test("scheduled archives omit image bytes and manual backups can carry them to a
     await (await env.STORAGE.get(restored.slice(1)))?.text(),
     "test image",
   );
+  assert.equal(
+    restored,
+    "/uploads/avatar-" +
+      createHash("sha256").update(images[key]).digest("hex") +
+      ".png",
+  );
+  images[key] = new TextEncoder().encode("replacement from same archive path");
+  const replacement = zipSync(images);
+  await importZip(new Uint8Array(replacement).buffer);
+  assert.notEqual(await readPhoto(), restored);
 });
 
 test("full ZIP reads at most four distinct images at once and enforces the cumulative size limit", async (t) => {
