@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { eventDayLabel, nearestEventDate } from "@/lib/activity-days";
 import {
   buildDailyAttendance,
@@ -29,11 +29,18 @@ type FilterMode =
   | "slot_free"
   | "absent_or_unanswered";
 
-function setAttendanceParam(key: "date" | "view", value: string) {
+function updateViewUrl(
+  view: "shifts" | "attendance",
+  date?: string,
+  replace = false,
+) {
   const url = new URL(window.location.href);
-  if (url.searchParams.get(key) === value) return;
-  url.searchParams.set(key, value);
-  window.history.pushState(null, "", url);
+  url.searchParams.set("view", view);
+  if (view === "shifts" && date) url.searchParams.set("date", date);
+  else url.searchParams.delete("date");
+  if (url.href === window.location.href) return;
+  if (replace) window.history.replaceState(null, "", url);
+  else window.history.pushState(null, "", url);
 }
 
 function searchKey(value: string) {
@@ -115,7 +122,7 @@ export default function DailyAttendanceCalendar({
 }) {
   const dates = useMemo(() => dailyAttendanceDates(data), [data]);
   const params = useSearchParams();
-  const selectedDate = params.get("date");
+  const [lastShiftDate, setLastShiftDate] = useState("");
   const showHours = params.get("view") === "attendance";
   const [query, setQuery] = useState("");
   const [userFilter, setUserFilter] = useState<FilterMode | null>(null);
@@ -123,10 +130,23 @@ export default function DailyAttendanceCalendar({
   const [slotEnd, setSlotEnd] = useState("");
 
   const today = tokyoToday();
+  const selectedDate = params.get("date") ?? (showHours ? lastShiftDate : "");
   const activeDate =
     selectedDate && dates.includes(selectedDate)
       ? selectedDate
       : nearestEventDate(dates, today);
+
+  useEffect(() => {
+    if (!activeDate) return;
+    if (showHours) {
+      if (params.has("date")) {
+        setLastShiftDate(activeDate);
+        updateViewUrl("attendance", undefined, true);
+      }
+    } else {
+      updateViewUrl("shifts", activeDate, true);
+    }
+  }, [showHours, activeDate, params]);
 
   const view = useMemo(
     () =>
@@ -157,14 +177,18 @@ export default function DailyAttendanceCalendar({
       <button
         type="button"
         aria-pressed={!showHours}
-        onClick={() => setAttendanceParam("view", "shifts")}
+        onClick={() => updateViewUrl("shifts", activeDate)}
       >
         シフトテーブル
       </button>
       <button
         type="button"
         aria-pressed={showHours}
-        onClick={() => setAttendanceParam("view", "attendance")}
+        onClick={() => {
+          if (showHours) return;
+          setLastShiftDate(activeDate);
+          updateViewUrl("attendance");
+        }}
       >
         担当時間一覧
       </button>
@@ -313,7 +337,7 @@ export default function DailyAttendanceCalendar({
           <select
             value={view.date}
             onChange={(e) => {
-              setAttendanceParam("date", e.target.value);
+              updateViewUrl("shifts", e.target.value);
               setSlotStart("");
               setSlotEnd("");
             }}

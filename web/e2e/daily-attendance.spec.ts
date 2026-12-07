@@ -20,7 +20,15 @@ test(
     const nav = await openNavigation(page, isMobile);
     await expect(nav.getByRole("link", { name: "メンバー一覧" })).toBeVisible();
     await nav.getByRole("link", { name: "メンバー稼働状況" }).click();
-    await expect(page).toHaveURL(/\/attendance$/);
+    const selected = await page
+      .getByRole("combobox", { name: "日程" })
+      .inputValue();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === path &&
+        url.searchParams.get("view") === "shifts" &&
+        url.searchParams.get("date") === selected,
+    );
     await page.goto(path + "?date=2026-12-07");
     await expect(
       page.getByRole("heading", { name: "メンバー稼働状況" }),
@@ -40,15 +48,14 @@ for (const role of ["staff", "admin"]) {
     test.use({ storageState: `.e2e/${role}.json` });
 
     test(
-      "the shared route preserves the old bookmark, view, date and browser history",
+      "the shared bookmark preserves the view and browser history and includes a date only for shifts",
       { tag: projects },
       async ({ page, isMobile }) => {
-        const date = "2026-12-08";
+        await page.clock.setFixedTime(new Date("2026-12-08T12:00:00+09:00"));
+        const today = "2026-12-08";
         const nextDay = "2026-12-09";
         const bookmark =
-          "/admin/attendance?date=" +
-          date +
-          "&view=attendance&tag=morning&tag=afternoon";
+          "/admin/attendance?view=attendance&tag=morning&tag=afternoon";
         const nav = await openNavigation(page, isMobile);
         await expect(
           nav.getByRole("link", { name: "メンバー稼働状況" }),
@@ -70,14 +77,14 @@ for (const role of ["staff", "admin"]) {
 
         async function expectView(
           view: "shifts" | "attendance",
-          selected: string,
+          expectedDate: string | null = null,
         ) {
           await expect(page).toHaveURL((url) => {
             const tags = url.searchParams.getAll("tag");
             return (
               url.pathname === path &&
               url.searchParams.get("view") === view &&
-              url.searchParams.get("date") === selected &&
+              url.searchParams.get("date") === expectedDate &&
               tags.length === 2 &&
               tags[0] === "morning" &&
               tags[1] === "afternoon"
@@ -85,7 +92,6 @@ for (const role of ["staff", "admin"]) {
           });
           if (view === "shifts") {
             await expect(shifts).toHaveAttribute("aria-pressed", "true");
-            await expect(day).toHaveValue(selected);
           } else {
             await expect(hours).toHaveAttribute("aria-pressed", "true");
             await expect(hoursTable).toBeVisible();
@@ -100,19 +106,20 @@ for (const role of ["staff", "admin"]) {
           page.goto(bookmark),
         ]);
         expect(projection.status()).toBe(200);
-        await expectView("attendance", date);
+        await expectView("attendance");
         await shifts.click();
-        await expectView("shifts", date);
+        await expectView("shifts", today);
         await day.selectOption(nextDay);
+        await expect(day).toHaveValue(nextDay);
         await expectView("shifts", nextDay);
         await hours.click();
-        await expectView("attendance", nextDay);
+        await expectView("attendance");
         await page.goBack();
         await expectView("shifts", nextDay);
         await page.goForward();
-        await expectView("attendance", nextDay);
+        await expectView("attendance");
         await page.reload();
-        await expectView("attendance", nextDay);
+        await expectView("attendance");
       },
     );
   });
