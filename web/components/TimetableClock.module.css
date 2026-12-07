@@ -12,8 +12,8 @@
   pointer-events: none;
 }
 
-.currentRow > th,
-.currentRow > tr > th[scope="rowgroup"] {
+tr.currentRow > th[scope="row"],
+tbody.currentRow > tr > th[scope="rowgroup"] {
   z-index: 2;
 }
 
