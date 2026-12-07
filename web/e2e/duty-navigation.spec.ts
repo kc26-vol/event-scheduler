@@ -100,7 +100,7 @@ test(
     await expect(current).toBeInViewport();
     await expect(next).toHaveAttribute("data-state", "next");
     await expect(home.getByText("空き 30分")).toBeVisible();
-    await expect(home.getByText(/2件.*稼働 1時間50分.*Free 0分/)).toBeVisible();
+    await expect(home.getByText(/2件.*稼働時間 1時間50分.*Free担当 0分/)).toBeVisible();
 
     const lastDay = days.getByRole("button", { name: /12\/9/ });
     await lastDay.click();
@@ -727,6 +727,8 @@ test(
           title: "Free",
           start_time: day + "09:00",
           end_time: day + "11:00",
+          kind: "volunteer",
+          category: "general",
           required_staff: 2,
         },
         {
@@ -735,6 +737,8 @@ test(
           title: "受付",
           start_time: day + "10:00",
           end_time: day + "12:00",
+          kind: "volunteer",
+          category: "general",
           required_staff: 1,
         },
       ];
@@ -747,10 +751,13 @@ test(
     });
     await page.goto("/");
     const own = page.getByRole("region", { name: "自分の担当" });
-    await expect(own.getByText("2件 · 稼働 2時間 · Free 1時間")).toBeVisible();
+    await expect(own.getByText("2件 · 稼働時間 2時間 · Free担当 1時間")).toBeVisible();
+
+    await expect(own.locator('[data-duty="71"]').getByText("Free担当", { exact: true })).toBeVisible();
+    await expect(own.locator('[data-duty="72"]').getByText("運営シフト", { exact: true })).toBeVisible();
 
     await page.goto("/staff-detail?staff=2&date=2026-12-07");
     const member = page.getByRole("region", { name: "担当一覧" });
-    await expect(member.getByText("1件 · 稼働 0分 · Free 2時間")).toBeVisible();
+    await expect(member.getByText("1件 · 稼働時間 0分 · Free担当 2時間")).toBeVisible();
   },
 );

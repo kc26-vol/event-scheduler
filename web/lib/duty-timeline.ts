@@ -40,7 +40,7 @@ export function durationLabel(minutes: number) {
 }
 
 export function workHoursLabel(hours?: { workMinutes: number; freeMinutes: number }) {
-  return `稼働 ${durationLabel(hours?.workMinutes ?? 0)} · Free ${durationLabel(hours?.freeMinutes ?? 0)}`;
+  return `稼働時間 ${durationLabel(hours?.workMinutes ?? 0)} · Free担当 ${durationLabel(hours?.freeMinutes ?? 0)}`;
 }
 
 export function untilDuty(session: DutySlot, now: number) {

@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from "react";
+import { isFreeDuty } from "@/lib/work-hours";
 import { durationLabel, untilDuty } from "@/lib/duty-timeline";
 import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
@@ -41,7 +42,7 @@ export function DutyCard({
       : category && category.key !== "general"
         ? category.label
         : volunteer
-          ? "運営シフト枠"
+          ? "運営シフト"
           : "セッション";
   const color =
     category &&
@@ -79,7 +80,7 @@ export function DutyCard({
       </div>
       <div className={styles.info}>
         <div className={styles.tags}>
-          <span className={styles.kind}>{kind}</span>
+          <span className={styles.kind}>{isFreeDuty(session.title) ? "Free担当" : kind}</span>
           {next && <span>{untilDuty(session, now)}</span>}
         </div>
         {onOpenSession ? (
