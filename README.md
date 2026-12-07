@@ -63,7 +63,43 @@ uv run python -m scripts.refresh_official_session_times local-data/backup.zip \
   --output local-data/updated.zip --sql local-data/official-hours.d1.sql
 ```
 
-運用中の DB にはマイグレーション `0012_official_session_hours.sql` の適用後に、対象の環境と生成した SQL を確認して `wrangler d1 execute DB --remote --file=…` で反映できます。SQL は開催元・正規UID・担当名・勤務時刻・更新前の公式情報を照合します。別の編集が入った枠はスキップするので、新しいバックアップから再確認してください。カレンダー・対応表・出力 ZIP・SQL は `local-data/` など Git 管理外に保管します。
+#### staging での予行と本番反映
+
+1. `main` の変更は staging に、公開した Release は production にデプロイされます。対象環境の「Deploy to Cloudflare」が成功すると、公式時刻の保存に必要な `0012_official_session_hours.sql` が適用済みです。公式カレンダーの同期は別途実行します。
+2. 一度取得した両方の `all.ics` と確認済みの対応表を、予行から本番の検証まで同じものに固定します。まず staging の管理画面でバックアップを取得し、環境ごとの新しい作業ディレクトリに `before.zip` として保存します。カレンダー、対応表、ZIP、SQL は Git 管理外の `local-data/` で扱います。
+3. リポジトリのルートで次を実行し、予定件数と要確認のセッションを確認します。以下の例では、確認済みの対応表を `local-data/bundles.json` に置きます。個別に指定する講演がなければ `--bundles` を省略できます。
+
+   ```sh
+   target=staging
+   sync_dir="$(pwd)/local-data/official-hours/$target"
+   uv run python -m scripts.refresh_official_session_times "$sync_dir/before.zip" \
+     --source-dir local-data/calendars --bundles local-data/bundles.json \
+     --sql "$sync_dir/apply.sql" --rollback-sql "$sync_dir/rollback.sql"
+   ```
+
+4. 対象環境の `CLOUDFLARE_ACCOUNT_ID` と `CLOUDFLARE_API_TOKEN` を使い、その環境の D1 を解決します。アカウントと DB 名（`event-scheduler-staging-v2` または `event-scheduler-production-v2`）を確認してから差分 SQL を適用します。更新は講演の正規 ID、担当名、シフト時刻、更新前の公式情報が一致した行に限られます。
+
+   ```sh
+   (cd web && node scripts/prepare-cloudflare.mjs "$target" --storage-only)
+   (cd web && npx --no-install wrangler d1 execute "event-scheduler-${target}-v2" \
+     --config wrangler.deploy.json --remote --file "$sync_dir/apply.sql")
+   ```
+
+5. 対象環境から新しく取得した `after.zip` で、同じカレンダーと対応表を使ってもう一度 dry-run します。更新予定が0件であること、要確認の一覧が想定どおりであること、代表の担当カードに両方の時間帯が表示されることを確認します。更新予定が残る場合は、新しいバックアップで変更された担当を確認し、残りの差分を作り直します。
+
+   ```sh
+   uv run python -m scripts.refresh_official_session_times "$sync_dir/after.zip" \
+     --source-dir local-data/calendars --bundles local-data/bundles.json
+   ```
+
+6. staging で確認後、対象の Release を本番へデプロイし、`target=production` として本番の最新バックアップから手順2以降を繰り返します。`before.zip` と、その環境で生成した `rollback.sql` は対で保管します。切り戻す場合は手順4の適用ファイルを `rollback.sql` に変更します。適用後に担当や公式情報が編集された行はスキップされるため、その行は最新のバックアップで確認します。
+
+   適用用・切り戻し用 SQL の先頭には共通の実行 ID（`Rollout`）があります。切り戻し後、次のクエリにその ID を指定してください。0件なら対象行はすべて復元済みです。残った行は編集内容を確認してから個別に判断します。
+
+   ```sql
+   SELECT session_id FROM official_hours_rollout_receipts
+   WHERE rollout = '<実行 ID>';
+   ```
 
 ### 主な機能
 

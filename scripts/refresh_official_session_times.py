@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 from zipfile import ZipFile
 
 from scripts.ossj_2026_program import EVENT_HOSTS, JST, SCHED_ID, calendar_events, cancelled_event, local_time, open_official
@@ -129,11 +130,9 @@ def stored_time(value):
     return None if value is None else value.replace(" ", "T")
 
 
-def update_sql(changes):
-    statements = []
-    for (provider, anchor), old, new in changes:
-        expected_uids = json.dumps(old.get("official_event_uids") or [], separators=(",", ":"))
-        guard = f"""kind='program' AND title={quote(old["title"])}
+def session_guard(provider, anchor, old):
+    expected_uids = json.dumps(old.get("official_event_uids") or [], separators=(",", ":"))
+    return f"""kind='program' AND title={quote(old["title"])}
   AND replace(start_time,' ','T')={quote(old["start_time"].replace(" ", "T"))}
   AND replace(end_time,' ','T')={quote(old["end_time"].replace(" ", "T"))}
   AND replace(official_start_time,' ','T') IS {quote(stored_time(old.get("official_start_time")))}
@@ -142,15 +141,67 @@ def update_sql(changes):
   AND id=(SELECT session_id FROM session_external_ids WHERE provider={quote(provider)}
           AND external_id={quote(anchor)} AND is_canonical=1)
   AND 1=(SELECT COUNT(*) FROM session_external_ids WHERE session_id=sessions.id AND is_canonical=1)"""
-        assignments, different = [], []
-        for field, value in new.items():
-            if field == "official_event_uids":
-                value = json.dumps(value, separators=(",", ":"))
-            assignments.append(f"{field}={quote(value)}")
-            different.append(f"{field} IS NOT {quote(value)}")
-        statements.append(f"UPDATE sessions SET {', '.join(assignments)} WHERE {guard}\n  AND ({' OR '.join(different)});")
-        statements.append("UPDATE scheduler_revision SET version=version+1 WHERE id=1 AND changes()>0;")
+
+
+def changed_values(old, new):
+    return {
+        field: quote(json.dumps(value, separators=(",", ":")) if field == "official_event_uids" else value)
+        for field, value in new.items() if old.get(field) != value
+    }
+
+
+REVISION = "UPDATE scheduler_revision SET version=version+1 WHERE id=1 AND changes()>0;"
+
+
+def update_sql(changes):
+    statements = []
+    for (provider, anchor), old, new in changes:
+        values = changed_values(old, new)
+        assignments = ", ".join(f"{field}={value}" for field, value in values.items())
+        different = " OR ".join(f"{field} IS NOT {value}" for field, value in values.items())
+        guard = session_guard(provider, anchor, old)
+        statements.extend([f"UPDATE sessions SET {assignments} WHERE {guard}\n  AND ({different});", REVISION])
     return "\n".join(statements) + "\n"
+
+
+def reversible_sql(changes):
+    if not changes:
+        return "-- No changes.\n", "-- No changes.\n"
+    rollout = uuid4().hex
+    journal = "official_hours_rollout_receipts"
+    create = f"""-- Rollout: {rollout}
+CREATE TABLE IF NOT EXISTS {journal} (
+  rollout TEXT NOT NULL, session_id INTEGER NOT NULL,
+  official_start_time TEXT, official_end_time TEXT, official_event_uids TEXT,
+  PRIMARY KEY (rollout, session_id)
+);"""
+    forward = [create]
+    rollback = [create]
+    for (provider, anchor), old, new in changes:
+        values = changed_values(old, new)
+        different = " OR ".join(f"{field} IS NOT {value}" for field, value in values.items())
+        guard = session_guard(provider, anchor, old)
+        # The INSERT and following UPDATE belong to the same D1 file import. Capture the
+        # actual preimage because an exported empty UID list can mean either NULL or [].
+        forward.append(f"""INSERT OR IGNORE INTO {journal}
+SELECT '{rollout}', id, official_start_time, official_end_time, official_event_uids
+FROM sessions WHERE {guard}
+  AND ({different});""")
+        receipt = f"rollout='{rollout}' AND session_id=sessions.id"
+        assignments = ", ".join(f"{field}={value}" for field, value in values.items())
+        forward.extend([f"""UPDATE sessions SET {assignments}
+WHERE changes()=1 AND {guard}
+  AND EXISTS (SELECT 1 FROM {journal} WHERE {receipt});""", REVISION])
+        guard = session_guard(provider, anchor, old | new)
+        assignments = ", ".join(
+            f"{field}=(SELECT {field} FROM {journal} WHERE {receipt})" for field in values
+        )
+        rollback.extend([f"""UPDATE sessions SET {assignments}
+WHERE {guard} AND EXISTS (SELECT 1 FROM {journal} WHERE {receipt});""",
+                         f"""DELETE FROM {journal} WHERE changes()=1 AND rollout='{rollout}'
+  AND session_id=(SELECT session_id FROM session_external_ids WHERE provider={quote(provider)}
+                  AND external_id={quote(anchor)} AND is_canonical=1);""", REVISION])
+    return "\n".join(forward) + "\n", "\n".join(rollback) + "\n"
 
 
 @contextmanager
@@ -173,8 +224,11 @@ def main():
     parser.add_argument("--bundles", type=Path, help="Private JSON array of reviewed source mappings.")
     parser.add_argument("--output", type=Path, help="Write a new private ZIP.")
     parser.add_argument("--sql", type=Path, help="Write a guarded D1 patch without executing it.")
+    parser.add_argument("--rollback-sql", type=Path, help="Write the inverse paired with --sql.")
     args = parser.parse_args()
-    outputs = [p.resolve() for p in (args.output, args.sql) if p]
+    if args.rollback_sql and not args.sql:
+        parser.error("--rollback-sql requires --sql from the same run")
+    outputs = [p.resolve() for p in (args.output, args.sql, args.rollback_sql) if p]
     if len(set(outputs)) != len(outputs) or any(p.exists() for p in outputs):
         parser.error("Specify distinct, new output paths")
     calendars = {}
@@ -193,7 +247,10 @@ def main():
             raise ValueError("Expected exactly one data.json in backup")
         data = json.loads(source_zip.read("data.json"))
         changes, issues = plan(data, calendars, bundles)
-        sql = update_sql(changes) if args.sql else None
+        if args.rollback_sql:
+            sql, rollback = reversible_sql(changes)
+        elif args.sql:
+            sql = update_sql(changes)
         if args.output:
             with private_file(args.output) as file, ZipFile(file, "w") as result:
                 result.comment = source_zip.comment
@@ -201,6 +258,9 @@ def main():
                     content = (json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
                                if entry.filename == "data.json" else source_zip.read(entry))
                     result.writestr(entry, content)
+        if args.rollback_sql:
+            with private_file(args.rollback_sql) as file:
+                file.write(rollback.encode())
         if args.sql:
             with private_file(args.sql) as file:
                 file.write(sql.encode())

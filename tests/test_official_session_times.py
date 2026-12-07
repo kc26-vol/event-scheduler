@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from scripts.refresh_official_session_times import calendar_entries, plan, update_sql
+from scripts.refresh_official_session_times import calendar_entries, plan, reversible_sql, update_sql
 
 
 HOST = "ossjapan2026.sched.com"
@@ -120,7 +120,7 @@ def test_sql_applies_to_matching_identity_at_any_id_and_is_safe_on_retry_or_conc
 def test_offline_cli_emits_new_private_backup_and_preserves_entries(tmp_path, version):
     data = archive(row(1, "Sample"))
     data["version"] = version
-    src, out, sql = (tmp_path / name for name in ["source.zip", "out.zip", "patch.sql"])
+    src, out, sql, undo = (tmp_path / name for name in ["source.zip", "out.zip", "patch.sql", "undo.sql"])
     with ZipFile(src, "w") as z:
         z.comment = b"archive"
         z.writestr("data.json", json.dumps(data))
@@ -130,10 +130,12 @@ def test_offline_cli_emits_new_private_backup_and_preserves_entries(tmp_path, ve
         (tmp_path / provider).mkdir()
         (tmp_path / provider / "all.ics").write_text(calendar(event("e1", "Sample")).replace(HOST, provider))
     cmd = [sys.executable, "-m", "scripts.refresh_official_session_times", str(src), "--source-dir", str(tmp_path),
-           "--output", str(out), "--sql", str(sql)]
+           "--output", str(out), "--sql", str(sql), "--rollback-sql", str(undo)]
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True)
     assert "Updates: 1" in result.stdout
-    assert out.stat().st_mode & 0o777 == sql.stat().st_mode & 0o777 == 0o600
+    assert all(p.stat().st_mode & 0o777 == 0o600 for p in [out, sql, undo])
+    assert "Sample" not in result.stdout and "e1" not in result.stdout
+    assert sql.read_text().splitlines()[0] == undo.read_text().splitlines()[0]
     assert subprocess.run(cmd, cwd=ROOT, capture_output=True).returncode != 0
     with ZipFile(src) as a, ZipFile(out) as b:
         assert json.loads(a.read("data.json")) == data
@@ -151,3 +153,59 @@ def test_partial_or_cross_provider_calendar_is_rejected():
         calendar_entries(HOST, "BEGIN:VCALENDAR\n")
     with pytest.raises(ValueError, match="different Sched host"):
         calendar_entries(OTHER, calendar(event("id", "Session")))
+
+
+def test_rollback_uses_only_successful_receipts_and_leaves_conflicting_edits_for_retry():
+    data = archive(*[row(i, f"Slot {i}", official_event_uids=[]) for i in range(1, 6)])
+    data["sessions"][1].update(official_start_time="2030-05-01T10:05:00", official_end_time="2030-05-01T10:35:00",
+                               official_event_uids=["prior"])
+    calendars = {HOST: calendar_entries(HOST, calendar(*(event(f"e{i}", f"Source {i}") for i in range(1, 6))))}
+    bundles = [dict(provider=HOST, title=f"Slot {i}", anchor_uid=f"e{i}", member_uids=[f"e{i}"]) for i in range(1, 6)]
+    changes, _ = plan(data, calendars, bundles)
+    forward, undo = reversible_sql(changes)
+    db = sqlite3.connect(":memory:")
+    db.executescript("""
+        CREATE TABLE sessions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, start_time TEXT, end_time TEXT,
+                              official_start_time TEXT, official_end_time TEXT, official_event_uids TEXT, notes TEXT);
+        CREATE TABLE scheduler_revision(id INTEGER PRIMARY KEY,version INTEGER);
+        CREATE TABLE session_external_ids(session_id INTEGER,provider TEXT,external_id TEXT,is_canonical INTEGER);
+        INSERT INTO scheduler_revision VALUES(1,11);
+    """)
+    for (provider, uid), old, _ in changes:
+        i = old["id"]
+        db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?)", (
+            i, old["kind"], old["title"], old["start_time"], old["end_time"],
+            old.get("official_start_time"), old.get("official_end_time"),
+            None if i == 1 else json.dumps(old["official_event_uids"], indent=2), "Private fixture note"))
+        db.execute("INSERT INTO session_external_ids VALUES(?,?,?,1)", (i, provider, uid))
+    # Same official values already set independently: never roll back this session.
+    applied = ("2030-05-01T10:00:00", "2030-05-01T10:40:00")
+    db.execute("UPDATE sessions SET official_start_time=?,official_end_time=?,official_event_uids=? WHERE id=5",
+               (*applied, '["e5"]'))
+    select = "SELECT * FROM sessions ORDER BY id"
+    before = db.execute(select).fetchall()
+    def revision():
+        return db.execute("SELECT version FROM scheduler_revision").fetchone()[0]
+    def receipts():
+        return [r[0] for r in db.execute("SELECT session_id FROM official_hours_rollout_receipts ORDER BY session_id")]
+    db.executescript(undo)  # An unexecuted forward plan has no effect.
+    assert db.execute(select).fetchall() == before and revision() == 11
+    db.executescript(forward)
+    db.executescript(forward)
+    assert receipts() == [1, 2, 3, 4] and revision() == 15
+    db.execute("UPDATE sessions SET official_end_time='changed by organizer' WHERE id=3")
+    db.execute("UPDATE sessions SET start_time='rescheduled' WHERE id=4")
+    db.execute("UPDATE sessions SET notes='retained' WHERE id=1")
+    db.executescript(undo)
+    db.executescript(undo)
+    result = db.execute(select).fetchall()
+    assert result[0] == (*before[0][:-1], "retained") and result[1] == before[1]
+    assert result[2][6] == "changed by organizer" and result[3][3] == "rescheduled"
+    assert result[4] == before[4] and receipts() == [3, 4] and revision() == 17
+    # Once an operator resolves both conflicts, running the same rollback restores just those two.
+    db.execute("UPDATE sessions SET official_end_time=? WHERE id=3", (applied[1],))
+    db.execute("UPDATE sessions SET start_time=? WHERE id=4", (before[3][3],))
+    db.executescript(undo)
+    db.executescript(undo)
+    assert db.execute(select).fetchall()[1:] == before[1:]
+    assert receipts() == [] and revision() == 19
