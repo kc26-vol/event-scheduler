@@ -18,6 +18,9 @@ import type { Session } from "@/lib/types";
 import { StaffChip } from "./StaffChip";
 import styles from "./DailyAttendanceCalendar.module.css";
 
+const tokyoToday = () =>
+  eventDateTime(new Date().toISOString()).slice(0, 10);
+
 type FilterMode =
   | "participating"
   | "all"
@@ -119,8 +122,7 @@ export default function DailyAttendanceCalendar({
   const [slotStart, setSlotStart] = useState("");
   const [slotEnd, setSlotEnd] = useState("");
 
-  const localNow = eventDateTime(new Date(now || Date.now()).toISOString());
-  const today = localNow.slice(0, 10);
+  const today = tokyoToday();
   const activeDate =
     selectedDate && dates.includes(selectedDate)
       ? selectedDate
@@ -242,6 +244,7 @@ export default function DailyAttendanceCalendar({
   });
 
   const midnight = activityTimestamp(view.date + "T00:00");
+  const currentTime = eventDateTime(new Date(now).toISOString()).slice(11, 16);
   const nowPosition = currentTimePercent(
     now,
     midnight + view.gridStartMs,
@@ -527,9 +530,9 @@ export default function DailyAttendanceCalendar({
                         <span
                           className={styles.nowLabel}
                           role="img"
-                          aria-label={"現在時刻 " + localNow.slice(11, 16)}
+                          aria-label={"現在時刻 " + currentTime}
                         >
-                          {localNow.slice(11, 16)}
+                          {currentTime}
                         </span>
                       )}
                       <button
