@@ -12,7 +12,7 @@ import {
 import { memberDailyWorkHours } from "@/lib/daily-presence";
 import type { Schedule } from "@/lib/db";
 import type { Session } from "@/lib/types";
-import { shortTime, staffFor } from "./client";
+import { api, shortTime, staffFor } from "./client";
 import { StaffChip } from "./StaffChip";
 import { Handoff } from "./Schedule";
 import { VenueLabel } from "./VenueLabel";
@@ -25,6 +25,7 @@ export function DutyTimeline({
   open,
   staffId,
   room,
+  hoursSource,
   initialDate,
   from,
   autoFocus = false,
@@ -36,16 +37,45 @@ export function DutyTimeline({
   open: (s: Session) => void;
   staffId: number | null;
   room?: boolean;
+  hoursSource: "workspace" | "attendance" | null;
   initialDate?: string | null;
   from?: number;
   autoFocus?: boolean;
 }) {
   const { current, next, anchor } = dutyPosition(sessions, now);
   const source = sessions.find((s) => s.id === from);
-  const hoursByDay = useMemo(
-    () => (room ? null : memberDailyWorkHours(data, staffId).byDay),
-    [data, room, staffId],
-  );
+  const [sharedHours, setSharedHours] = useState<{
+    workspace: Schedule;
+    staffId: number;
+    byDay: ReturnType<typeof memberDailyWorkHours>["byDay"];
+  } | null>(null);
+  useEffect(() => {
+    if (hoursSource !== "attendance" || staffId === null) return;
+    let active = true;
+    // Only the shared calendar supplies another member's all-hands attendance windows.
+    api<Schedule>("/api/attendance")
+      .then((attendance) => {
+        if (active) {
+          setSharedHours({
+            workspace: data,
+            staffId,
+            byDay: memberDailyWorkHours(attendance, staffId).byDay,
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setSharedHours(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [data, hoursSource, staffId]);
+  const hoursByDay = useMemo(() => {
+    if (hoursSource === "workspace") return memberDailyWorkHours(data, staffId).byDay;
+    if (hoursSource === "attendance" && sharedHours?.workspace === data && sharedHours.staffId === staffId)
+      return sharedHours.byDay;
+    return null;
+  }, [data, hoursSource, sharedHours, staffId]);
   const days = [...new Set(sessions.map(dutyDay))];
   const requestedDay = initialDate === "all" ? "" : initialDate;
   if (
@@ -92,11 +122,10 @@ export function DutyTimeline({
       const { rows, minutes } = dailyDuties(
         sessions.filter((s) => dayOf(s) === date),
       );
+      const hours = hoursByDay?.get(date);
       return {
         date,
-        timeLabel: hoursByDay
-          ? workHoursLabel(hoursByDay.get(date))
-          : "計 " + durationLabel(minutes),
+        timeLabel: room ? "計 " + durationLabel(minutes) : hours && workHoursLabel(hours),
         count: rows.length,
         rows: rows.filter(({ session: s }) =>
           [s.title, s.speaker, s.room?.name]
@@ -156,7 +185,7 @@ export function DutyTimeline({
               <h3>
                 {eventDayLabel(date)}{" "}
                 <small>
-                  {count}件 · {timeLabel}
+                  {count}件{timeLabel && " · " + timeLabel}
                 </small>
               </h3>
               {rows.map(({ session: s, gap }) => {

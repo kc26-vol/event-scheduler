@@ -435,18 +435,19 @@ test("members can read a teammate's attendance without receiving private staff f
       "INSERT INTO login_accounts(email,role,staff_id) VALUES ('reader@example.test','staff',1)",
     ),
     env.DB.prepare(
-      "INSERT INTO staff_availability_days(id,staff_id,event_date,answer) VALUES(1,2,'2031-01-12','windows')",
+      "INSERT INTO staff_availability_days(id,staff_id,event_date,answer) VALUES(1,2,'2031-01-12','windows'),(2,1,'2031-01-12','windows')",
     ),
     env.DB.prepare(
-      "INSERT INTO staff_availability_windows(day_id,start_ms,end_ms) VALUES(1,32400000,43200000)",
+      "INSERT INTO staff_availability_windows(day_id,start_ms,end_ms) VALUES(1,32400000,43200000),(2,32400000,43200000)",
     ),
     env.DB.prepare("INSERT INTO rooms(id,name,capacity) VALUES(1,'Hall',10)"),
     env.DB.prepare(
-      "INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id,notes) VALUES(1,'Talk','','2031-01-12T09:00','2031-01-12T10:00',1,'organizer-only')",
+      "INSERT INTO sessions(id,title,speaker,start_time,end_time,room_id,notes,program_format) VALUES(1,'Talk','','2031-01-12T09:00','2031-01-12T10:00',1,'organizer-only','talk')",
     ),
     env.DB.prepare(
-      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(2,1,1)",
+      "INSERT INTO staff_preferred_sessions(staff_id,session_id,priority) VALUES(1,1,2),(2,1,1)",
     ),
+    env.DB.prepare("UPDATE staffs SET role='session' WHERE id=1"),
   ]);
   const login = await loginFixture(env.DB, "reader@example.test");
   assert.equal((await request(env, "/api/attendance")).status, 401);
@@ -473,4 +474,8 @@ test("members can read a teammate's attendance without receiving private staff f
     await request(env, "/api/workspace", "GET", undefined, login)
   ).json<Schedule>();
   assert.deepEqual(standard.staffs.find((s) => s.id === 2)!.availabilities, []);
+  const own = standard.staffs.find((s) => s.id === 1)!;
+  assert.deepEqual(own.role, ["session"]);
+  assert.deepEqual(own.preferred_sessions.map((p) => p.priority), [2]);
+  assert.deepEqual(data.staffs.find((s) => s.id === 1)!.preferred_sessions, []);
 });
