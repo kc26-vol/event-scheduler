@@ -1,8 +1,6 @@
-type DutySpan = { title: string; startMs: number; endMs: number };
+import { isFreeDuty } from "./free-duty";
 
-export function isFreeDuty(title: string): boolean {
-  return title.normalize("NFKC").trim().toLowerCase() === "free";
-}
+type DutySpan = { title: string; startMs: number; endMs: number };
 
 function coveredMilliseconds(sortedSpans: readonly DutySpan[]): number {
   let duration = 0;

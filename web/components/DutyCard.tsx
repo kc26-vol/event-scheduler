@@ -1,5 +1,4 @@
 import { useState, type CSSProperties } from "react";
-import { isFreeDuty } from "@/lib/work-hours";
 import { durationLabel, untilDuty } from "@/lib/duty-timeline";
 import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import type { Schedule } from "@/lib/db";
@@ -8,6 +7,7 @@ import { shortTime, staffFor } from "./client";
 import { Handoff } from "./Schedule";
 import { StaffChip } from "./StaffChip";
 import { VenueLabel } from "./VenueLabel";
+import { isFreeDuty } from "@/lib/free-duty";
 import styles from "./DutyCard.module.css";
 
 export function DutyCard({

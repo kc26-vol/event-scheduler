@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isFreeDuty, summarizeWorkHours } from "../lib/work-hours";
+import { isFreeDuty } from "../lib/free-duty";
+import { summarizeWorkHours } from "../lib/work-hours";
 
 function span(title: string, startMinutes: number, endMinutes: number) {
   return { title, startMs: startMinutes * 60_000, endMs: endMinutes * 60_000 };
