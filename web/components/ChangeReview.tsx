@@ -174,6 +174,7 @@ export default function ChangeReview({
                 key={String(shortages)}
                 groups={slotBatches.flat()}
                 surrounding={shortages ? [] : d.surrounding}
+                eventDays={d.timetableDays}
               />
             )}
             {hasSnapshots && mode === "staff" && (

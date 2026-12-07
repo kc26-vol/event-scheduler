@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import type { ReviewSlot } from "@/lib/change-plan";
 import type { SlotGroup } from "@/lib/review-ranges";
 import {
@@ -16,14 +22,14 @@ import { Group, Roster } from "./ReviewDiff";
 import diff from "./ChangeReview.module.css";
 import styles from "./ReviewTimetable.module.css";
 
-function range(slot: Entry | ReviewSlot) {
+function range(slot: Pick<ReviewSlot, "start" | "end">) {
   const end =
     slot.end.slice(0, 10) === slot.start.slice(0, 10)
       ? reviewTime(slot.end)
       : slot.end.slice(0, 10) + " " + reviewTime(slot.end);
   return reviewTime(slot.start) + "–" + end;
 }
-function locationLabel(slot: ReviewSlot) {
+function locationLabel(slot: Pick<ReviewSlot, "start" | "end" | "room">) {
   return [slot.start.slice(0, 10), range(slot), slot.room ?? "会場未設定"].join(
     " · ",
   );
@@ -113,16 +119,17 @@ function SlotContent({ entry, group }: { entry: Entry; group: SlotGroup }) {
           {group.impact[0]}
         </small>
       )}
-      {group.shortage && <b className={diff.warning}>人員不足</b>}
     </>
   );
 }
 export default function ReviewTimetable({
   groups,
   surrounding,
+  eventDays,
 }: {
   groups: SlotGroup[];
   surrounding: Entry[];
+  eventDays: string[];
 }) {
   const [selected, select] = useState<Entry | null>(null);
   const [pinned, pin] = useState(false);
@@ -150,8 +157,8 @@ export default function ReviewTimetable({
     };
   }, []);
   const days = useMemo(
-    () => buildDays(groups, surrounding),
-    [groups, surrounding],
+    () => buildDays(groups, surrounding, eventDays),
+    [groups, surrounding, eventDays],
   );
   const active = selected?.group;
   if (!days.size) return null;
@@ -170,87 +177,123 @@ export default function ReviewTimetable({
         {Array.from(days.keys())
           .sort()
           .map((day) => {
-            const { rooms, times } = days.get(day)!;
-            const columns = [...rooms.keys()].sort((a, b) =>
-              rooms
-                .get(a)!
-                .localeCompare(rooms.get(b)!, "ja", { numeric: true }),
+            const { rooms, start, end } = days.get(day)!;
+            const columns = [...rooms.values()].sort((a, b) =>
+              a.label.localeCompare(b.label, "ja", { numeric: true }),
+            );
+            const steps = (end - start) / 30;
+            const ticks = Array.from(
+              { length: steps + 1 },
+              (_, i) => start + i * 30,
             );
             return (
-              <TimetableDay day={day} key={day} roomCount={columns.length}>
+              <TimetableDay
+                day={day}
+                key={day}
+                roomCount={columns.reduce((total, c) => total + c.lanes, 0)}
+              >
                 <colgroup>
                   <col className="time-column" />
-                  <col span={columns.length} />
+                  {columns.map((c) => (
+                    <col
+                      key={c.label}
+                      style={{
+                        width: "calc(var(--room-width) * " + c.lanes + ")",
+                      }}
+                    />
+                  ))}
                 </colgroup>
                 <thead>
                   <tr>
-                    <th scope="col">開始</th>
-                    {columns.map((room) => (
-                      <th scope="col" key={room}>
-                        {rooms.get(room)}
+                    <th scope="col">時刻</th>
+                    {columns.map((c) => (
+                      <th scope="col" key={c.label}>
+                        {c.label}
                       </th>
                     ))}
                   </tr>
                 </thead>
-                {Array.from(times.keys())
-                  .sort()
-                  .map((time) => (
-                    <tbody key={time}>
-                      <tr>
-                        <th scope="rowgroup">{time}</th>
-                        {columns.map((room) => (
-                          <td key={room}>
-                            {times
-                              .get(time)!
-                              .get(room)
-                              ?.map((entry) => {
-                                const group = entry.group;
-                                if (!group)
-                                  return (
-                                    <div
-                                      key={entry.key}
-                                      className={styles.context}
-                                    >
-                                      <small>{range(entry)}</small>
-                                      <strong>{entry.title}</strong>
-                                    </div>
-                                  );
-                                const isPinned =
-                                  pinned && selected?.key === entry.key;
-                                return (
-                                  <button
-                                    type="button"
-                                    key={entry.key}
-                                    aria-controls="review-slot-detail"
-                                    aria-pressed={isPinned}
-                                    className={[
-                                      styles.card,
-                                      group.slot.before
+                <tbody style={{ "--steps": steps } as CSSProperties}>
+                  <tr>
+                    <th scope="rowgroup" className={styles.axis}>
+                      <div className={styles.track}>
+                        {ticks.map((minute, i) => (
+                          <time
+                            key={minute}
+                            style={{ top: (i / steps) * 100 + "%" }}
+                          >
+                            {String(Math.floor(minute / 60)).padStart(2, "0")}:
+                            {minute % 60 === 0 ? "00" : "30"}
+                          </time>
+                        ))}
+                      </div>
+                    </th>
+                    {columns.map((c) => (
+                      <td key={c.label}>
+                        <div className={styles.track}>
+                          {c.blocks.map(
+                            ({ entry, start: from, end: to, lane, lanes }) => {
+                              const group = entry.group;
+                              const isPinned =
+                                pinned && selected?.key === entry.key;
+                              return (
+                                <button
+                                  type="button"
+                                  key={entry.key}
+                                  style={{
+                                    top:
+                                      ((from - start) / (end - start)) * 100 +
+                                      "%",
+                                    height:
+                                      ((to - from) / (end - start)) * 100 + "%",
+                                    left: (lane / lanes) * 100 + "%",
+                                    width: "calc(" + 100 / lanes + "% - 4px)",
+                                  }}
+                                  data-change={group ? "true" : undefined}
+                                  data-short={to - from < 15}
+                                  aria-controls="review-slot-detail"
+                                  aria-pressed={isPinned}
+                                  title={
+                                    entry.title + " · " + locationLabel(entry)
+                                  }
+                                  className={[
+                                    styles.card,
+                                    !group
+                                      ? styles.context
+                                      : group.slot.before
                                         ? styles.edited
                                         : styles.created,
-                                      entry.origin ? styles.origin : "",
-                                    ].join(" ")}
-                                    data-selected={selected?.key === entry.key}
-                                    onPointerEnter={() => {
-                                      if (!pinned) select(entry);
-                                    }}
-                                    onFocus={() => {
-                                      if (!pinned) select(entry);
-                                    }}
-                                    onClick={() => {
-                                      pin(!isPinned);
-                                      select(isPinned ? null : entry);
-                                    }}
-                                  >
+                                    entry.origin ? styles.origin : "",
+                                  ].join(" ")}
+                                  data-selected={selected?.key === entry.key}
+                                  onPointerEnter={() => {
+                                    if (!pinned) select(entry);
+                                  }}
+                                  onFocus={() => {
+                                    if (!pinned) select(entry);
+                                  }}
+                                  onClick={() => {
+                                    pin(!isPinned);
+                                    select(isPinned ? null : entry);
+                                  }}
+                                >
+                                  {group ? (
                                     <SlotContent entry={entry} group={group} />
-                                  </button>
-                                );
-                              })}
-                          </td>
-                        ))}
-                      </tr>
-                    </tbody>
-                  ))}
+                                  ) : (
+                                    <>
+                                      <small>{range(entry)}</small>
+                                      <strong>{entry.title}</strong>
+                                    </>
+                                  )}
+                                </button>
+                              );
+                            },
+                          )}
+                        </div>
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
               </TimetableDay>
             );
           })}
@@ -274,15 +317,14 @@ export default function ReviewTimetable({
             </button>
           )}
         </header>
+        {selected && (
+          <>
+            <strong>{selected.title}</strong>
+            <p>{locationLabel(selected)}</p>
+          </>
+        )}
         {active ? (
           <>
-            <p>
-              {locationLabel(
-                selected?.origin && active.slot.before
-                  ? active.slot.before
-                  : active.slot.after,
-              )}
-            </p>
             <dl>
               <dt>変更前の担当者</dt>
               <dd>
@@ -299,6 +341,8 @@ export default function ReviewTimetable({
             </dl>
             <Group group={active} />
           </>
+        ) : selected ? (
+          <p>既存の枠（変更なし）</p>
         ) : (
           <p>
             変更枠にポインターを合わせると詳細を表示します。クリックで固定、Escで閉じます。

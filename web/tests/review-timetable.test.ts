@@ -3,6 +3,7 @@ import test from "node:test";
 import type { SlotGroup } from "../lib/review-ranges";
 import {
   buildDays,
+  reviewDays,
   reviewMemberLabel,
   reviewTime,
   slotMoved,
@@ -36,13 +37,15 @@ test("a room rename and an equivalent start time keep changed and untouched card
     [{ ...before, key: "sessions/5", title: "案内" }],
   );
   const day = days.get("2026-12-06")!;
-  assert.deepEqual([...day.rooms.values()], [after.room]);
-  assert.deepEqual([...day.times.keys()], ["09:00"]);
-  const cells = [...day.times.values()][0];
-  assert.equal(cells.size, 1);
+  assert.equal(day.rooms.size, 1);
+  const room = day.rooms.get("12")!;
+  assert.equal(room.label, after.room);
   assert.deepEqual(
-    [...cells.values()][0].map((e) => e.key),
-    ["sessions/5", "sessions/4"],
+    room.blocks.map((b) => [b.entry.key, b.start]),
+    [
+      ["sessions/4", 540],
+      ["sessions/5", 540],
+    ],
   );
   assert.ok(slotMoved(before, { ...before, room: "受付 (#13)" }));
 });
@@ -53,7 +56,10 @@ test("a move across seconds keeps both positions and preserves stored precision"
     [{ ...group, slot: { before, after: changed } }],
     [],
   ).get("2026-12-06")!;
-  assert.deepEqual([...day.times.keys()], ["09:00", "09:00:30.0012"]);
+  assert.deepEqual(
+    day.rooms.get("12")!.blocks.map((b) => reviewTime(b.entry.start)),
+    ["09:00", "09:00:30.0012"],
+  );
   assert.equal(reviewTime(changed.start), "09:00:30.0012");
   assert.ok(slotMoved(before, { ...before, start: "2026-12-07T09:00" }));
 });
@@ -68,5 +74,89 @@ test("inline roster labels identify namesakes and role changes", () => {
   assert.deepEqual(
     members.map((m) => reviewMemberLabel(m, members)),
     ["佐藤 (#1)", "佐藤 (#2) · 担当", "佐藤 (#2) · リーダー", "鈴木"],
+  );
+});
+
+test("half-hour ticks enclose exact intervals; overlaps share a venue side by side", () => {
+  const times = (a: string, b: string) => ({
+    ...before,
+    start: "2026-12-06T" + a,
+    end: "2026-12-06T" + b,
+  });
+  const day = buildDays(
+    [{ ...group, slot: { before: null, after: times("07:55", "09:00") } }],
+    [
+      { ...times("08:00", "09:00"), key: "tea", title: "Welcome Tea & Coffee" },
+      {
+        ...times("08:00", "17:20"),
+        key: "registration",
+        title: "Registration",
+      },
+      { ...times("17:20", "17:30"), key: "close", title: "片付け" },
+    ],
+  ).get("2026-12-06")!;
+  assert.deepEqual([day.start, day.end], [450, 1050]);
+  const blocks = day.rooms.get("12")!.blocks;
+  assert.deepEqual(
+    blocks.map((b) => [b.start, b.end, b.lane, b.lanes]),
+    [
+      [475, 540, 0, 3],
+      [480, 1040, 1, 3],
+      [480, 540, 2, 3],
+      [1040, 1050, 0, 1],
+    ],
+  );
+});
+
+test("overnight intervals are clipped to their calendar days including prior-night context", () => {
+  const next = "2026-12-07";
+  const days = buildDays(
+    [
+      {
+        ...group,
+        slot: {
+          before: null,
+          after: { ...after, start: "2026-12-06T23:50", end: next + "T00:20" },
+        },
+      },
+    ],
+    [
+      {
+        ...before,
+        start: "2026-12-05T23:00",
+        end: "2026-12-06T00:10",
+        key: "night",
+        title: "夜間受付",
+      },
+    ],
+  );
+  assert.deepEqual([...days.keys()], ["2026-12-06", next]);
+  assert.deepEqual(
+    days
+      .get("2026-12-06")!
+      .rooms.get("12")!
+      .blocks.map((b) => [b.start, b.end]),
+    [
+      [0, 10],
+      [1430, 1440],
+    ],
+  );
+  assert.deepEqual(
+    days
+      .get(next)!
+      .rooms.get("12")!
+      .blocks.map((b) => [b.start, b.end]),
+    [[0, 20]],
+  );
+});
+
+test("long intervals include intervening event dates and exclude an end at midnight", () => {
+  const period = { ...after, end: "2029-01-01T00:00" };
+  assert.deepEqual(
+    reviewDays(
+      [{ slot: { before: null, after: period } }],
+      ["2026-12-07", "2029-01-01"],
+    ),
+    ["2026-12-06", "2026-12-07", "2028-12-31"],
   );
 });

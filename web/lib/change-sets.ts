@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { check, HttpError, snapshot, write, type Bindings } from "./db";
 import { adminSession, readForAdmin } from "./admin-session";
-import { eventDateTime } from "./event-time";
+import { reviewDays } from "./review-timetable";
+import { activityTimestamp, eventDateTime } from "./event-time";
 import { appOrigin } from "./app-origin";
 import {
   changePlan,
@@ -237,6 +238,7 @@ export async function reviewProposal(
   const { r, base } = await inspectProposal(env, actor, session, id, revision);
   let conflict = "",
     current: ChangeGroup[] = [];
+  let timetableDays: string[] = [];
   const surrounding: {
     key: string;
     title: string;
@@ -260,15 +262,12 @@ export async function reviewProposal(
     else {
       // Historical revisions only contain their own frozen changes. Surround
       // pending proposals with untouched sessions from the same preview snapshot.
-      const days = new Set(
-        base.groups.flatMap(({ slot }) =>
-          slot
-            ? [
-                slot.after.start,
-                ...(slot.before ? [slot.before.start] : []),
-              ].map((t) => t.slice(0, 10))
-            : [],
-        ),
+      timetableDays = reviewDays(
+        base.groups,
+        state.rows.event_days.map((d) => String(d.date)),
+      );
+      const days = timetableDays.map((day) =>
+        activityTimestamp(day + "T00:00"),
       );
       const affected = new Set(base.groups.map((g) => g.key));
       const rooms = new Map(
@@ -277,18 +276,27 @@ export async function reviewProposal(
       for (const session of state.rows.sessions) {
         const key = "sessions/" + session.id;
         const start = eventDateTime(String(session.start_time));
-        if (affected.has(key) || !days.has(start.slice(0, 10))) continue;
+        const end = eventDateTime(String(session.end_time));
+        const from = activityTimestamp(start),
+          to = activityTimestamp(end);
+        if (
+          affected.has(key) ||
+          !days.some(
+            (midnight) => from < midnight + 86_400_000 && to > midnight,
+          )
+        )
+          continue;
         surrounding.push({
           key,
           title: String(session.title),
           room: rooms.get(session.room_id) ?? null,
           start,
-          end: eventDateTime(String(session.end_time)),
+          end,
         });
       }
     }
   }
-  return { ...base, conflict, current, surrounding };
+  return { ...base, conflict, current, surrounding, timetableDays };
 }
 export async function applyProposal(
   env: Bindings,
