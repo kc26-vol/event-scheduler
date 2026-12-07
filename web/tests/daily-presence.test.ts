@@ -402,7 +402,7 @@ test("overnight work and FREE duty use daily attendance windows and overlap only
       workMinutes: days[0][0] + days[1][0],
       freeMinutes: days[0][1] + days[1][1],
     });
-    assert.deepEqual(totals.get(id), total);
+    assert.deepEqual(totals.get(id), { byDay, total });
   }
   assert.deepEqual(memberDailyWorkHours(data, null), {
     byDay: new Map(),
@@ -412,7 +412,7 @@ test("overnight work and FREE duty use daily attendance windows and overlap only
   data.sessions = [data.sessions.find((s) => s.id === 2)!];
   data.sessions[0].start_time = firstDay + "T23:59:40";
   data.sessions[0].end_time = secondDay + "T00:00:20";
-  assert.deepEqual(memberWorkHours(data).get(1), {
+  assert.deepEqual(memberWorkHours(data).get(1)?.total, {
     workMinutes: 1,
     freeMinutes: 0,
   });

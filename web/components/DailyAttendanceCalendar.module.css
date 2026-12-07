@@ -571,7 +571,7 @@ button.shiftBlock:hover {
 }
 
 .hoursScroll {
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--outline);
@@ -579,6 +579,9 @@ button.shiftBlock:hover {
 }
 
 .hoursTable {
+  --name-width: clamp(8rem, 21vw, 13rem);
+  table-layout: fixed;
+  width: max(100%, calc(var(--name-width) + var(--hours-columns) * 6.5rem));
   border-collapse: separate;
   border-spacing: 0;
   background: var(--surface);
@@ -586,8 +589,12 @@ button.shiftBlock:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.hoursNameColumn {
+  width: var(--name-width);
+}
+
 .hoursTable :is(th, td) {
-  padding: 0.38rem clamp(0.35rem, 1.5vw, 1.1rem);
+  padding: 0.38rem clamp(0.35rem, 0.75vw, 0.65rem);
   border: 0;
   border-bottom: 1px solid var(--outline);
 }
@@ -601,10 +608,9 @@ button.shiftBlock:hover {
 
 .hoursTable th[rowspan],
 .hoursTable th[scope="row"] {
+  z-index: 1;
   position: sticky;
   left: 0;
-  min-width: 7rem;
-  max-width: 14rem;
   text-align: left;
 }
 
