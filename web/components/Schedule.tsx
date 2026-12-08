@@ -1,5 +1,6 @@
 import { activityTimestamp, eventDateTime } from "@/lib/event-time";
-import { currentTimePercent } from "@/lib/timetable-clock";
+import { layoutDay } from "@/lib/timetable-layout";
+import { TimetableGrid } from "./TimetableGrid";
 import type { Schedule } from "@/lib/db";
 import {
   useEffect,
@@ -13,8 +14,8 @@ import { shortTime, staffFor } from "./client";
 import styles from "./VolunteerSchedule.module.css";
 import handoff from "./Handoff.module.css";
 import { StaffChip } from "./StaffChip";
-import { TimetableClockLabel, useTimetableViewport } from "./TimetableClock";
-import clockStyles from "./TimetableClock.module.css";
+import { useTimetableViewport } from "./TimetableClock";
+
 import { VenueLabel } from "./VenueLabel";
 
 function team(data: Schedule, session: Session) {
@@ -247,41 +248,28 @@ export function TimetableDay({
 
 export function Timetable({
   data,
+  dates,
   now,
   sessions,
   highlighted,
   open,
 }: {
   data: Schedule;
+  dates: string[];
   now: number;
   sessions: Session[];
   highlighted?: Set<number>;
   open: (s: Session) => void;
 }) {
   const categories = new Map(data.categories.map((item) => [item.key, item]));
-  const byDay = new Map<
-    string,
-    { times: Map<string, Map<number, Session[]>>; lastEnd: number }
-  >();
-  for (const session of sessions) {
-    const start = eventDateTime(session.start_time);
-    const day = start.slice(0, 10);
-    const time = shortTime(start);
-    const schedule = byDay.get(day) ?? {
-      times: new Map<string, Map<number, Session[]>>(),
-      lastEnd: 0,
-    };
-    const slots = schedule.times.get(time) ?? new Map<number, Session[]>();
-    const entries = slots.get(session.room_id) ?? [];
-    entries.push(session);
-    slots.set(session.room_id, entries);
-    schedule.times.set(time, slots);
-    schedule.lastEnd = Math.max(
-      schedule.lastEnd,
-      activityTimestamp(session.end_time),
-    );
-    byDay.set(day, schedule);
-  }
+  const visible = new Set(sessions.map((s) => s.id));
+  const entries = data.sessions.map((session) => ({
+    session,
+    key: String(session.id),
+    roomKey: String(session.room_id),
+    start: session.start_time,
+    end: session.end_time,
+  }));
   return (
     <section className="timetable" id="timetable">
       <div className="timetable-heading">
@@ -290,130 +278,88 @@ export function Timetable({
           印刷
         </button>
       </div>
-      {Array.from(byDay.keys())
-        .sort()
-        .map((day) => {
-          const { times, lastEnd } = byDay.get(day)!;
-          const dayEnd = Math.min(lastEnd, activityTimestamp(day + "T24:00"));
-          const activeRooms = new Set(
-            Array.from(times.values()).flatMap((slots) => [...slots.keys()]),
-          );
-          const rooms = data.rooms.filter((room) => activeRooms.has(room.id));
-          return (
-            <TimetableDay
-              key={day}
-              day={day}
+      {dates.map((day) => {
+        const grid = layoutDay(day, entries, (e) => visible.has(e.session.id));
+        if (!grid.rooms.size) return null;
+        const rooms = new Map(data.rooms.map((r) => [String(r.id), r]));
+        const keys = [...new Set([...rooms.keys(), ...grid.rooms.keys()])];
+        const columns = keys.flatMap((key) => grid.rooms.get(key) ?? []);
+        return (
+          <TimetableDay
+            key={day}
+            day={day}
+            now={now}
+            end={activityTimestamp(day + "T00:00") + grid.last * 60000}
+            roomCount={columns.reduce((n, c) => n + c.lanes, 0)}
+          >
+            <TimetableGrid
+              date={day}
+              bounds={grid}
+              columns={columns}
               now={now}
-              end={dayEnd}
-              roomCount={rooms.length}
-            >
-              <colgroup>
-                <col className="time-column" />
-                <col span={rooms.length} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col">開始</th>
-                  {rooms.map((r) => (
-                    <th scope="col" key={r.id}>
-                      <a href={`/rooms/${r.id}/roster?date=${day}`} title={r.name}>
-                        <VenueLabel room={r} />
-                      </a>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              {Array.from(times.keys())
-                .sort()
-                .map((time, slotIndex, startTimes) => {
-                  const slots = times.get(time)!;
-                  const nextTime = startTimes[slotIndex + 1];
-                  const position = currentTimePercent(
-                    now,
-                    activityTimestamp(day + "T" + time),
-                    nextTime ? activityTimestamp(day + "T" + nextTime) : dayEnd,
-                  );
-                  const clockStyle =
-                    position === null
-                      ? undefined
-                      : ({ "--now-position": position + "%" } as CSSProperties);
-                  const rowCount = Math.max(
-                    ...Array.from(slots.values(), (entries) => entries.length),
-                  );
-                  return (
-                    <tbody
-                      key={time}
-                      className={
-                        position === null ? undefined : clockStyles.currentRow
-                      }
-                      style={clockStyle}
-                    >
-                      {Array.from({ length: rowCount }, (_, index) => (
-                        <tr key={index}>
-                          {index === 0 && (
-                            <th
-                              scope="rowgroup"
-                              rowSpan={rowCount}
-                              style={clockStyle}
-                            >
-                              {time}
-                              {position !== null && (
-                                <TimetableClockLabel now={now} />
-                              )}
-                            </th>
-                          )}
-                          {rooms.map((room) => {
-                            const session = slots.get(room.id)?.[index];
-                            const category =
-                              session && categories.get(session.category);
-                            return (
-                              <td key={room.id}>
-                                {session && (
-                                  <button
-                                    type="button"
-                                    className="entry"
-                                    data-highlighted={highlighted?.has(
-                                      session.id,
-                                    )}
-                                    title={session.title}
-                                    style={
-                                      category &&
-                                      /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(
-                                        category.color,
-                                      )
-                                        ? ({
-                                            "--track-color": category.color,
-                                          } as CSSProperties)
-                                        : undefined
-                                    }
-                                    onClick={(event) => {
-                                      event.currentTarget.focus({
-                                        preventScroll: true,
-                                      });
-                                      open(session);
-                                    }}
-                                  >
-                                    <span>{session.title}</span>
-                                    <small>
-                                      ～{shortTime(eventDateTime(session.end_time))}　
-                                      {team(data, session) ||
-                                        [session.required_staff === 0 ? "配置不要" : "未配置", category?.label]
-                                          .filter(Boolean)
-                                          .join(" · ")}
-                                    </small>
-                                  </button>
-                                )}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  );
-                })}
-            </TimetableDay>
-          );
-        })}
+              header={(c) => {
+                const room = rooms.get(c.key);
+                return room ? (
+                  <a
+                    href={`/rooms/${room.id}/roster?date=${day}`}
+                    title={room.name}
+                  >
+                    <VenueLabel room={room} />
+                  </a>
+                ) : (
+                  "会場未設定"
+                );
+              }}
+              card={({ entry }, style) => {
+                const { session } = entry;
+                const category = categories.get(session.category);
+                const start = eventDateTime(entry.start);
+                const end = eventDateTime(entry.end);
+                return (
+                  <button
+                    key={entry.key}
+                    type="button"
+                    className="entry"
+                    data-highlighted={highlighted?.has(session.id)}
+                    title={session.title}
+                    style={
+                      {
+                        ...style,
+                        "--track-color":
+                          category &&
+                          /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(category.color)
+                            ? category.color
+                            : undefined,
+                      } as CSSProperties
+                    }
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      open(session);
+                    }}
+                  >
+                    <small>
+                      {shortTime(start)}–
+                      {end.slice(0, 10) !== start.slice(0, 10) &&
+                        end.slice(5, 10).replace("-", "/") + " "}
+                      {shortTime(end)}
+                    </small>
+                    <span>{session.title}</span>
+                    <small>
+                      {team(data, session) ||
+                        [
+                          session.required_staff === 0 ? "配置不要" : "未配置",
+                          category?.label,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                    </small>
+                  </button>
+                );
+              }}
+            />
+          </TimetableDay>
+        );
+      })}
     </section>
   );
 }

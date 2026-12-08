@@ -736,10 +736,12 @@ figure img {
 .timetable {
   --time-width: 4.25rem;
   --room-width: clamp(12rem, 18vw, 14rem);
-  --slot-height: 4.5rem;
   --table-line: #d6e1ee;
   min-width: 0;
   max-width: 100%;
+}
+@media (max-width: 40rem) {
+  #timetable { --step: 4rem; }
 }
 .timetable-heading {
   display: flex;
@@ -800,6 +802,7 @@ figure img {
 .timetable .scrolltable {
   max-width: 100%;
   max-height: min(62svh, 36rem);
+  scroll-padding: 3.25rem 0 0 var(--time-width);
   margin: 0;
   overflow: auto;
   border-radius: 0 0 0.7rem 0.7rem;
@@ -854,19 +857,13 @@ figure img {
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
 }
-.timetable td {
-  height: var(--slot-height);
-}
 .timetable .entry {
   --track-color: var(--primary);
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 0.15rem;
-  width: calc(100% - 0.375rem);
-  height: calc(var(--slot-height) - 0.375rem);
-  margin: 0.1875rem;
-  padding: 0.35rem 0.45rem;
+  padding: 0 0.45rem;
   background-color: color-mix(in srgb, var(--track-color) 7%, #eff5ff);
   color: var(--text);
   border: 0;
@@ -876,6 +873,9 @@ figure img {
   text-align: left;
   font-size: 0.875rem;
   line-height: 1.3;
+}
+.timetable .entry > * {
+  flex: none;
 }
 .timetable .entry:hover,
 .timetable .entry:focus-visible {
@@ -947,6 +947,9 @@ figure img {
   }
   .timetable table {
     width: 100%;
+  }
+  .timetable col:not(.time-column) {
+    width: auto !important;
   }
   .timetable .time-column {
     width: 3.5rem;

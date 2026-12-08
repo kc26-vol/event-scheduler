@@ -22,21 +22,35 @@ export function Dialog({
   className,
   close,
   dismissOnBackdrop = false,
+  revealTrigger = false,
   title,
 }: {
   children: ReactNode;
   className?: string;
   close: () => void;
   dismissOnBackdrop?: boolean;
+  revealTrigger?: boolean;
   title: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    const trigger = document.activeElement;
     dialog.showModal();
-    return () => dialog.close();
-  }, []);
+    return () => {
+      dialog.close();
+      if (revealTrigger && trigger instanceof HTMLElement)
+        requestAnimationFrame(() => {
+          if (document.activeElement === trigger)
+            trigger.scrollIntoView({
+              block: "nearest",
+              inline: "nearest",
+              behavior: "instant",
+            });
+        });
+    };
+  }, [revealTrigger]);
   return (
     <dialog
       ref={ref}

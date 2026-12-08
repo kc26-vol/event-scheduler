@@ -1,5 +1,6 @@
 "use client";
 
+import { occupiedDates } from "@/lib/timetable-layout";
 import { useSearchParams } from "next/navigation";
 import { DutyTimeline } from "./DutyTimeline";
 import { PersonalDutyTimeline } from "./PersonalDutyTimeline";
@@ -25,7 +26,7 @@ import { SessionAdminNav } from "./SessionAdminNav";
 import { MyShiftPreferences, ShiftPreferenceSummary } from "./ShiftPreferences";
 import Operations from "./Operations";
 import { activityDays } from "@/lib/activity-days";
-import { eventDateTime } from "@/lib/event-time";
+import { activityTimestamp, eventDateTime } from "@/lib/event-time";
 import {
   WorkspaceShell,
   sessionAdminPages,
@@ -153,13 +154,18 @@ export default function Workspace({
         : s.category === (bits[0] === "overall" ? "overall" : bits[1])),
   );
   const scopedAssign = isScoped && bits.at(-1) === "assign";
+  const isSchedule = path === "/schedule";
   const dates = [
     ...new Set([
-      ...(scopedAssign ? scoped : data.sessions).map((s) => s.start_time.slice(0, 10)),
+      ...(isSchedule
+        ? occupiedDates(
+            data.sessions.map(s => ({ start: s.start_time, end: s.end_time })),
+            data.eventDays.map(d => d.date),
+          )
+        : (scopedAssign ? scoped : data.sessions).map(s => s.start_time.slice(0, 10))),
       ...(path === "/schedule" ? volunteerDays.map((day) => day.date) : []),
     ]),
   ].sort();
-  const isSchedule = path === "/schedule";
   const scheduleDate =
     params.get("date") ?? eventDateTime(new Date(now).toISOString()).slice(0, 10);
   const date = isSchedule
@@ -189,9 +195,14 @@ export default function Workspace({
     : undefined;
   const query = search.trim().toLowerCase();
   const filtered = Boolean((date && !scopedAssign) || query || selectedStaff);
+  const midnight = date && isSchedule ? activityTimestamp(date + "T00:00") : 0;
   const displayed = scoped.filter(
     (s) =>
-      (!date || s.start_time.startsWith(date)) &&
+      (!date ||
+        (isSchedule
+          ? activityTimestamp(s.start_time) < midnight + 86_400_000 &&
+            activityTimestamp(s.end_time) > midnight
+          : s.start_time.startsWith(date))) &&
       (!id || bits[2] !== "roster" || s.room_id === id) &&
       (s.title + " " + s.speaker + " " + (s.room?.name ?? ""))
         .toLowerCase()
@@ -479,6 +490,7 @@ export default function Workspace({
             <Timetable
               data={data}
               now={now}
+              dates={date ? [date] : dates}
               sessions={displayed}
               open={setDetail}
               highlighted={highlighted}
@@ -544,6 +556,7 @@ export default function Workspace({
             clearFeedback();
             setDetail(null);
           }}
+          revealTrigger={isSchedule || path === "/program"}
           title={detail.title}
           dismissOnBackdrop
         >
