@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState } from "react";
 import type { ReviewSlot } from "@/lib/change-plan";
 import type { SlotGroup } from "@/lib/review-ranges";
 import {
@@ -11,6 +11,7 @@ import {
   reviewMemberLabel,
   type Entry,
 } from "@/lib/review-timetable";
+import { TimetableGrid } from "./TimetableGrid";
 import { Dialog } from "./Dialog";
 import { TimetableDay } from "./Schedule";
 import { Group, Roster } from "./ReviewDiff";
@@ -139,14 +140,9 @@ export default function ReviewTimetable({
         {Array.from(days.keys())
           .sort()
           .map((day) => {
-            const { rooms, start, end } = days.get(day)!;
-            const columns = [...rooms.values()].sort((a, b) =>
+            const grid = days.get(day)!;
+            const columns = [...grid.rooms.values()].sort((a, b) =>
               a.label.localeCompare(b.label, "ja", { numeric: true }),
-            );
-            const steps = (end - start) / 30;
-            const ticks = Array.from(
-              { length: steps + 1 },
-              (_, i) => start + i * 30,
             );
             return (
               <TimetableDay
@@ -154,100 +150,50 @@ export default function ReviewTimetable({
                 key={day}
                 roomCount={columns.reduce((total, c) => total + c.lanes, 0)}
               >
-                <colgroup>
-                  <col className="time-column" />
-                  {columns.map((c) => (
-                    <col
-                      key={c.label}
-                      style={{
-                        width: "calc(var(--room-width) * " + c.lanes + ")",
-                      }}
-                    />
-                  ))}
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th scope="col">時刻</th>
-                    {columns.map((c) => (
-                      <th scope="col" key={c.label}>
-                        {c.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody style={{ "--steps": steps } as CSSProperties}>
-                  <tr>
-                    <th scope="rowgroup" className={styles.axis}>
-                      <div className={styles.track}>
-                        {ticks.map((minute, i) => (
-                          <time
-                            key={minute}
-                            style={{ top: (i / steps) * 100 + "%" }}
-                          >
-                            {String(Math.floor(minute / 60)).padStart(2, "0")}:
-                            {minute % 60 === 0 ? "00" : "30"}
-                          </time>
-                        ))}
-                      </div>
-                    </th>
-                    {columns.map((c) => (
-                      <td key={c.label}>
-                        <div className={styles.track}>
-                          {c.blocks.map(
-                            ({ entry, start: from, end: to, lane, lanes }) => {
-                              const group = entry.group;
-                              return (
-                                <button
-                                  type="button"
-                                  key={entry.key}
-                                  style={{
-                                    top:
-                                      ((from - start) / (end - start)) * 100 +
-                                      "%",
-                                    height:
-                                      ((to - from) / (end - start)) * 100 + "%",
-                                    left: (lane / lanes) * 100 + "%",
-                                    width: "calc(" + 100 / lanes + "% - 4px)",
-                                  }}
-                                  data-change={group ? "true" : undefined}
-                                  data-short={to - from < 15}
-                                  aria-haspopup="dialog"
-                                  title={
-                                    entry.title + " · " + locationLabel(entry)
-                                  }
-                                  className={[
-                                    styles.card,
-                                    !group
-                                      ? styles.context
-                                      : group.slot.before
-                                        ? styles.edited
-                                        : styles.created,
-                                    entry.origin ? styles.origin : "",
-                                  ].join(" ")}
-                                  onClick={(event) => {
-                                    event.currentTarget.focus({
-                                      preventScroll: true,
-                                    });
-                                    select(entry);
-                                  }}
-                                >
-                                  {group ? (
-                                    <SlotContent entry={entry} group={group} />
-                                  ) : (
-                                    <>
-                                      <small>{range(entry)}</small>
-                                      <strong>{entry.title}</strong>
-                                    </>
-                                  )}
-                                </button>
-                              );
-                            },
-                          )}
-                        </div>
-                      </td>
-                    ))}
-                  </tr>
-                </tbody>
+                <TimetableGrid
+                  date={day}
+                  bounds={grid}
+                  columns={columns}
+                  header={(c) => c.label}
+                  card={({ entry, start: from, end: to }, style) => {
+                    const group = entry.group;
+                    return (
+                      <button
+                        type="button"
+                        key={entry.key}
+                        style={style}
+                        data-change={group ? "true" : undefined}
+                        data-short={to - from < 15}
+                        aria-haspopup="dialog"
+                        title={entry.title + " · " + locationLabel(entry)}
+                        className={[
+                          styles.card,
+                          !group
+                            ? styles.context
+                            : group.slot.before
+                              ? styles.edited
+                              : styles.created,
+                          entry.origin ? styles.origin : "",
+                        ].join(" ")}
+                        onClick={(event) => {
+                          event.currentTarget.focus({
+                            preventScroll: true,
+                          });
+                          select(entry);
+                        }}
+                      >
+                        {group ? (
+                          <SlotContent entry={entry} group={group} />
+                        ) : (
+                          <>
+                            <small>{range(entry)}</small>
+                            <strong>{entry.title}</strong>
+                          </>
+                        )}
+                      </button>
+                    );
+                  }}
+                />
               </TimetableDay>
             );
           })}
@@ -256,6 +202,7 @@ export default function ReviewTimetable({
         <Dialog
           title="枠の詳細"
           close={() => select(null)}
+          revealTrigger
           dismissOnBackdrop
           className={styles.detail}
         >

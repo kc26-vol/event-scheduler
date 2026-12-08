@@ -110,3 +110,24 @@ export async function expectTimetableStroke(
       : "an out-of-view stroke must not be painted",
   ).toBe(marker !== null);
 }
+
+// Measure against the painted half-hour axis, including sub-minute clock updates.
+export async function expectClockPosition(
+  table: Locator,
+  marker: Locator,
+  tick: string,
+  minutesAfter: number,
+) {
+  const geometry = await table.evaluate((table, tick) => {
+    const ticks = [...table.querySelectorAll("th time")];
+    const index = ticks.findIndex((el) => el.textContent === tick);
+    const y = ticks[index].getBoundingClientRect().top;
+    return { y, step: ticks[index + 1].getBoundingClientRect().top - y };
+  }, tick);
+  const box = (await marker.boundingBox())!;
+  expect(
+    Math.abs(
+      box.y + box.height / 2 - geometry.y - (geometry.step * minutesAfter) / 30,
+    ),
+  ).toBeLessThan(1);
+}

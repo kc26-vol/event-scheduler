@@ -11,27 +11,6 @@
 .layout :global(.timetable table) {
   min-width: 100%;
 }
-.track {
-  position: relative;
-  height: calc(var(--steps) * var(--step));
-  background: repeating-linear-gradient(
-    to bottom,
-    var(--table-line) 0 1px,
-    transparent 1px var(--step)
-  );
-  border-bottom: 1px solid var(--table-line);
-  box-sizing: content-box;
-  margin-bottom: 1rem;
-}
-.layout :global(.timetable) th.axis {
-  padding: 0;
-}
-.axis time {
-  position: absolute;
-  left: 0.35rem;
-  line-height: 1rem;
-  font-variant-numeric: tabular-nums;
-}
 .card {
   position: absolute;
   box-sizing: border-box;

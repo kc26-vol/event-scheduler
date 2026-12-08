@@ -1,6 +1,11 @@
 import type { Page } from "@playwright/test";
 import type { Schedule } from "../lib/db";
-import { expect, expectTimetableStroke, test } from "./fixture";
+import {
+  expect,
+  expectClockPosition,
+  expectTimetableStroke,
+  test,
+} from "./fixture";
 
 const keynote = "コミュニティ活動の始め方";
 const talk = "チームで進める開発";
@@ -85,13 +90,8 @@ test(
       "true",
     );
     const monday = region.getByRole("table", { name: /12月7日/ });
-    const slot = monday
-      .getByRole("row")
-      .filter({
-        has: page.getByRole("rowheader", { name: "09:15", exact: true }),
-      });
-    const mainCard = slot.getByRole("button", { name: keynote, exact: true });
-    const secondCard = slot.getByRole("button", { name: talk, exact: true });
+    const mainCard = monday.getByRole("button", { name: keynote, exact: true });
+    const secondCard = monday.getByRole("button", { name: talk, exact: true });
     for (const [card, roomName] of [
       [mainCard, "メインホール"],
       [secondCard, "交流ルーム"],
@@ -103,7 +103,10 @@ test(
         await card.evaluate((button) => button.closest("td")?.cellIndex),
       ).toBe(index);
     }
-    await expect(mainCard.locator("..")).toHaveAttribute("rowspan", "2");
+    const start = (await mainCard.boundingBox())!;
+    const longer = (await secondCard.boundingBox())!;
+    expect(Math.abs(start.y - longer.y)).toBeLessThan(1);
+    expect(start.height / longer.height).toBeCloseTo(35 / 75, 2);
     await expect(mainCard).toContainText("09:15");
     await expect(mainCard).toContainText("09:50");
     await expect(mainCard).not.toContainText("シフト枠");
@@ -112,13 +115,8 @@ test(
     await expect(secondCard).toContainText("10:30");
     await expect(secondCard).toContainText("シフト枠");
     await expect(secondCard).toContainText("検証 司");
-    const midnight = monday
-      .getByRole("row")
-      .filter({
-        has: page.getByRole("rowheader", { name: "00:10", exact: true }),
-      });
     await expect(
-      midnight.getByRole("button", { name: overnight, exact: true }),
+      monday.getByRole("button", { name: overnight, exact: true }),
     ).toContainText("00:40");
     for (const title of [volunteer, "運営全体の集合", "FREE", gathering])
       await expect(
@@ -126,7 +124,7 @@ test(
       ).toHaveCount(0);
 
     if (isMobile) {
-      const fixedTime = slot.getByRole("rowheader");
+      const fixedTime = monday.getByRole("rowheader");
       const delta = await fixedTime.evaluate((cell) => {
         const table = cell.closest("table")!;
         let scroller = table.parentElement;
@@ -238,19 +236,11 @@ test(
     async function expectLine(
       clock: string,
       rowStart: string,
-      percent: number,
+      minutesAfter: number,
     ) {
       await expect(marker).toHaveAccessibleName("現在時刻 " + clock);
       await expect(marker).toBeVisible();
-      const row = viewport.getByRole("row").filter({ has: marker });
-      await expect(row.getByRole("rowheader").locator("time")).toHaveText(
-        rowStart,
-      );
-      const position = await row.evaluate((el) =>
-        getComputedStyle(el).getPropertyValue("--now-position"),
-      );
-      expect(position.trim()).toMatch(/%$/);
-      expect(parseFloat(position)).toBeCloseTo(percent, 2);
+      await expectClockPosition(viewport, marker, rowStart, minutesAfter);
     }
 
     // Set wall time precisely while the app's ordinary 30-second interval delivers each update.
@@ -259,10 +249,10 @@ test(
       await page.clock.fastForward(30_000);
     }
 
-    await expectLine("09:22", "09:15", 50);
+    await expectLine("09:22", "09:00", 22.5);
     await expectTimetableStroke(viewport, marker);
     await tickAt("09:23:00");
-    await expectLine("09:23", "09:15", (8 / 15) * 100);
+    await expectLine("09:23", "09:00", 23);
     if (isMobile) {
       const before = await marker.boundingBox();
       const scrolled = await viewport.evaluate((el) => {
@@ -279,14 +269,14 @@ test(
     await expect(page.getByRole("table", { name: /12月8日/ })).toBeVisible();
     await expect(marker).toHaveCount(0);
     await page.getByRole("tab", { name: /12月7日/ }).click();
-    await expectLine("09:23", "09:15", (8 / 15) * 100);
+    await expectLine("09:23", "09:00", 23);
 
     await tickAt("00:09:59");
     await expect(marker).toHaveCount(0);
     await tickAt("00:10:00");
-    await expectLine("00:10", "00:10", 0);
+    await expectLine("00:10", "00:00", 10);
     await tickAt("12:15:00");
-    await expectLine("12:15", "12:00", 50);
+    await expectLine("12:15", "12:00", 15);
     await tickAt("12:30:00");
     await expect(marker).toHaveCount(0);
   },
