@@ -5,7 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { DutyTimeline } from "./DutyTimeline";
 import { PersonalDutyTimeline } from "./PersonalDutyTimeline";
 import { SidebarDuty, useDutyClock } from "./SidebarDuty";
-import { VenueLabel } from "./VenueLabel";
+import { VenueMaps } from "./VenueMaps";
+import { VenueMapLink } from "./VenueLabel";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { MemberSessionTable } from "./MemberSessionTable";
 import { Timetable, VolunteerSchedule } from "./Schedule";
@@ -64,7 +65,6 @@ export default function Workspace({
   const [path, setPath] = useState(initialPath);
   const params = useSearchParams();
   const now = useDutyClock();
-  const [mapId, setMapId] = useState<number | null>(null);
   const [savedAt, setSavedAt] = useState("");
   const [offlineSnapshot, setOfflineSnapshot] = useState(false);
   const preferenceEndpoint =
@@ -186,7 +186,6 @@ export default function Workspace({
   const own = data.staffs.find((s) => s.id === staffId);
   const ownSessions = sessionsFor(data, own);
   const roster = bits[2] === "roster";
-  const map = data.maps.find((m) => m.id === mapId);
   const selectedStaff = isSchedule
     ? data.staffs.find((s) => String(s.id) === params.get("staff"))
     : undefined;
@@ -360,25 +359,7 @@ export default function Workspace({
           endpoint={preferenceEndpoint}
         />
       ) : path === "/venue" ? (
-        <section>
-          {data.maps.map((m) => (
-            <figure key={m.id}>
-              <figcaption>{m.title}</figcaption>
-              {m.image ? (
-                <button
-                  className="map-thumbnail"
-                  aria-label={m.title + "を拡大"}
-                  onClick={() => setMapId(m.id)}
-                >
-                  <img src={m.image} alt={m.title} />
-                </button>
-              ) : (
-                <p>地図画像がありません。</p>
-              )}
-            </figure>
-          ))}
-          {!data.maps.length && <p>会場地図はまだ登録されていません。</p>}
-        </section>
+        <VenueMaps rooms={data.rooms} maps={data.maps} />
       ) : path === "/" ? (
         <PersonalDutyTimeline
           data={data}
@@ -513,9 +494,7 @@ export default function Workspace({
                     {s.room && (
                       <>
                         {s.speaker && " · "}
-                        <a href={"/rooms/" + s.room_id + "/roster"}>
-                          <VenueLabel room={s.room} />
-                        </a>
+                        <VenueMapLink room={s.room} />
                       </>
                     )}
                   </p>
@@ -536,19 +515,6 @@ export default function Workspace({
             </p>
           )}
         </>
-      )}
-      {map && (
-        <Dialog
-          title={map.title}
-          close={() => setMapId(null)}
-          dismissOnBackdrop
-          className="map-dialog"
-        >
-          <button className="light" onClick={() => setMapId(null)}>
-            閉じる
-          </button>
-          <img src={map.image} alt={map.title} />
-        </Dialog>
       )}
       {detail && (
         <Dialog

@@ -115,6 +115,8 @@ test(
     await expect(next).toContainText("あと30分");
     await expect(next).toBeInViewport();
     await next.getByRole("link", { name: "交流ルーム" }).click();
+    await expect(page).toHaveURL(/\/venue\?room=2&from=3$/);
+    await page.getByRole("link", {name: "この会場の担当表"}).click();
     await expect(page).toHaveURL(/roster\?from=3$/);
     await expect(page.locator('[data-duty="3"]')).toContainText("自分の担当");
   },

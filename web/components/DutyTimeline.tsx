@@ -13,7 +13,7 @@ import type { Session } from "@/lib/types";
 import { shortTime, staffFor } from "./client";
 import { StaffChip } from "./StaffChip";
 import { Handoff } from "./Schedule";
-import { VenueLabel } from "./VenueLabel";
+import { VenueMapLink } from "./VenueLabel";
 
 export function DutyTimeline({
   data,
@@ -179,13 +179,7 @@ export function DutyTimeline({
                       <p>
                         {s.speaker}{" "}
                         {s.room && (
-                          <a
-                            href={
-                              "/rooms/" + s.room_id + "/roster?from=" + s.id
-                            }
-                          >
-                            <VenueLabel room={s.room} />
-                          </a>
+                          <VenueMapLink room={s.room} from={s.id} />
                         )}
                       </p>
                       {staffId !== null &&

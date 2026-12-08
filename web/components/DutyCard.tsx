@@ -7,7 +7,7 @@ import { officialProgramTimeRange } from "./OfficialProgramTimeRange";
 import { shortTime, staffFor } from "./client";
 import { Handoff } from "./Schedule";
 import { StaffChip } from "./StaffChip";
-import { VenueLabel } from "./VenueLabel";
+import { VenueMapLink } from "./VenueLabel";
 import { isFreeDuty } from "@/lib/free-duty";
 import styles from "./DutyCard.module.css";
 
@@ -101,9 +101,7 @@ export function DutyCard({
         )}
         <div className={styles.meta}>
           {session.room && (
-            <a href={`/rooms/${session.room_id}/roster?from=${session.id}`}>
-              <VenueLabel room={session.room} />
-            </a>
+            <VenueMapLink room={session.room} from={session.id} />
           )}
           {session.room && <span aria-hidden="true">·</span>}
           <span>

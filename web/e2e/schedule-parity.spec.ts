@@ -35,6 +35,8 @@ test(
 
     await day.selectOption("2026-12-09");
     await page.getByRole("link", { name: "メインホール", exact: true }).click();
+    await expect(page).toHaveURL(/\/venue\?room=1&date=2026-12-09$/);
+    await page.getByRole("link", {name: "この会場の担当表"}).click();
     await expect(page).toHaveURL(/\/rooms\/1\/roster\?date=2026-12-09$/);
     await expect(day).toHaveValue("2026-12-09");
     await expect(page.locator("article[data-duty]")).toHaveCount(1);
