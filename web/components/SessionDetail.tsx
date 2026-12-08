@@ -1,6 +1,6 @@
 "use client";
 
-import { VenueLabel } from "./VenueLabel";
+import { VenueMapLink } from "./VenueLabel";
 import { officialProgramTimeRange } from "./OfficialProgramTimeRange";
 
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -474,9 +474,7 @@ export function SessionDetail({
           <div>
             <dt>会場</dt>
             <dd>
-              <a href={`/rooms/${session.room.id}/roster?from=${session.id}`}>
-                <VenueLabel room={session.room} />
-              </a>
+              <VenueMapLink room={session.room} from={session.id} />
             </dd>
           </div>
         )}

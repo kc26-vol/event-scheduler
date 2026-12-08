@@ -14,7 +14,7 @@ import { isFreeDuty } from "@/lib/free-duty";
 import type { Schedule } from "@/lib/db";
 import { sessionKind, type Session } from "@/lib/types";
 import { officialProgramTimes } from "./OfficialProgramTimeRange";
-import { VenueLabel } from "./VenueLabel";
+import { VenueMapLink } from "./VenueLabel";
 import { layoutDay, occupiedDates } from "@/lib/timetable-layout";
 import {
   localSpeakerPortrait,
@@ -275,7 +275,11 @@ export function MemberSessionTable({
                     columns={columns}
                     header={(column) => {
                       const room = column.blocks[0].entry.room;
-                      return room ? <VenueLabel room={room} /> : "会場未設定";
+                      return room ? (
+                        <VenueMapLink room={room} date={day} />
+                      ) : (
+                        "会場未設定"
+                      );
                     }}
                     card={({ entry }, style) => {
                       const { session, start, end, speakers } = entry;

@@ -11,6 +11,7 @@ import {
   reviewMemberLabel,
   type Entry,
 } from "@/lib/review-timetable";
+import { VenueMapLink } from "./VenueLabel";
 import { TimetableGrid } from "./TimetableGrid";
 import { Dialog } from "./Dialog";
 import { TimetableDay } from "./Schedule";
@@ -154,7 +155,18 @@ export default function ReviewTimetable({
                   date={day}
                   bounds={grid}
                   columns={columns}
-                  header={(c) => c.label}
+                  header={(c) =>
+                    / \(#\d+\)$/.test(c.label) ? (
+                      <VenueMapLink
+                        room={{ id: Number(c.key), name: c.label }}
+                        date={day}
+                      >
+                        {c.label}
+                      </VenueMapLink>
+                    ) : (
+                      c.label
+                    )
+                  }
                   card={({ entry, start: from, end: to }, style) => {
                     const group = entry.group;
                     return (

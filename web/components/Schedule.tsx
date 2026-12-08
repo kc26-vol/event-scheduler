@@ -16,7 +16,7 @@ import handoff from "./Handoff.module.css";
 import { StaffChip } from "./StaffChip";
 import { useTimetableViewport } from "./TimetableClock";
 
-import { VenueLabel } from "./VenueLabel";
+import { VenueMapLink } from "./VenueLabel";
 
 function team(data: Schedule, session: Session) {
   if (session.required_staff === -1) return "全員";
@@ -300,12 +300,7 @@ export function Timetable({
               header={(c) => {
                 const room = rooms.get(c.key);
                 return room ? (
-                  <a
-                    href={`/rooms/${room.id}/roster?date=${day}`}
-                    title={room.name}
-                  >
-                    <VenueLabel room={room} />
-                  </a>
+                  <VenueMapLink room={room} date={day} />
                 ) : (
                   "会場未設定"
                 );
