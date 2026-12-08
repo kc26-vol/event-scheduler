@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { siteTitle } from "@/lib/runtime";
+import GoogleAnalytics from "@/components/GoogleAnalytics";
+import { bindings, siteTitle } from "@/lib/runtime";
 import { shortSiteTitle } from "@/lib/site-title";
 import "./style.css";
 import SessionChanges from "@/components/SessionChanges";
@@ -20,10 +21,18 @@ export const viewport = {
   width: "device-width",
   initialScale: 1,
 };
-export default function Layout({ children }: { children: ReactNode }) {
+export default async function Layout({ children }: { children: ReactNode }) {
+  await connection();
+  const { GA_MEASUREMENT_ID, APP_ORIGIN } = bindings();
   return (
     <html lang="ja">
       <body>
+        {GA_MEASUREMENT_ID && APP_ORIGIN && (
+          <GoogleAnalytics
+            measurementId={GA_MEASUREMENT_ID}
+            origin={APP_ORIGIN}
+          />
+        )}
         <SessionChanges />
         {children}
       </body>

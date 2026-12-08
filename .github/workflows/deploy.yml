@@ -73,6 +73,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TARGET: ${{ github.event_name == 'release' && 'production' || inputs.target || 'staging' }}
           APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+          GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID }}
           VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
           VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT }}
           AUTH_EMAIL_FROM: ${{ vars.AUTH_EMAIL_FROM }}

@@ -21,6 +21,7 @@ GitHub の **Settings → Environments** で `staging` と `production` のそ�
 | Variable | `AUTH_EMAIL_FROM` | 登録リンクの送信元 `noreply@lfstaff.shion.dev` |
 | Variable | `APP_ORIGIN` | 任意。登録リンク・LINE コールバックに使う公開 URL。既定値はこの Worker の HTTPS workers.dev URL。カスタムドメインを使う場合は先に Worker へ割り当てる |
 | Variable | `FIREBASE_PROJECT_ID` / `FIREBASE_API_KEY` | Google 用の Firebase ウェブアプリ設定の `projectId` と `apiKey` |
+| Variable | `GA_MEASUREMENT_ID` | production 専用。GA4 ウェブストリームの測定 ID（`G-…`）。未設定時は計測を無効にする |
 | Variable | `FIREBASE_AUTH_DOMAIN` | 任意。既定値は `<projectId>.firebaseapp.com` |
 | Variable | `OAUTH_GITHUB_CLIENT_ID` | GitHub OAuth App の Client ID |
 | Secret | `OAUTH_GITHUB_CLIENT_SECRET` | 同じ GitHub OAuth App の Client secret |
